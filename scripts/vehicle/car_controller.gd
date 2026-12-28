@@ -2392,36 +2392,36 @@ func _apply_headlights() -> void:
 	var spot_atten: float = 1.35
 	var pitch_deg: float = -7.5
 	var spot_col: Color = Color(1.0, 0.84, 0.58)
-	if headlight_mode == 1: # Low Beam
+	if headlight_mode == 1: # Low Beam (clearly angled downward onto road, medium reach)
 		if has_hl_upg:
-			spot_rng = 76.0
-			spot_ang = 50.0
-			spot_e = 9.5
-			spot_atten = 1.25
-			pitch_deg = -6.5
-			spot_col = Color(1.0, 0.88, 0.66)
+			spot_rng = 48.0
+			spot_ang = 48.0
+			spot_e = 9.6
+			spot_atten = 1.32
+			pitch_deg = -8.5
+			spot_col = Color(1.0, 0.88, 0.68)
 		else:
-			spot_rng = 52.0
+			spot_rng = 38.0
 			spot_ang = 44.0
-			spot_e = 6.8
-			spot_atten = 1.35
-			pitch_deg = -7.5
-			spot_col = Color(1.0, 0.84, 0.58)
-	elif headlight_mode == 2: # High Beam
+			spot_e = 7.6
+			spot_atten = 1.42
+			pitch_deg = -9.0
+			spot_col = Color(1.0, 0.85, 0.60)
+	elif headlight_mode == 2: # High Beam (level straight-ahead aim, long reach, balanced natural brightness)
 		if has_hl_upg:
-			spot_rng = 135.0
-			spot_ang = 62.0
-			spot_e = 17.0
-			spot_atten = 1.12
-			pitch_deg = -1.8
-			spot_col = Color(1.0, 0.94, 0.82)
+			spot_rng = 132.0
+			spot_ang = 60.0
+			spot_e = 11.4
+			spot_atten = 1.06
+			pitch_deg = -0.4
+			spot_col = Color(1.0, 0.92, 0.76)
 		else:
-			spot_rng = 92.0
+			spot_rng = 108.0
 			spot_ang = 54.0
-			spot_e = 12.5
-			spot_atten = 1.18
-			pitch_deg = -2.2
-			spot_col = Color(1.0, 0.90, 0.72)
+			spot_e = 9.2
+			spot_atten = 1.12
+			pitch_deg = -0.5
+			spot_col = Color(1.0, 0.88, 0.68)
 	for hl: SpotLight3D in [_headlight_left, _headlight_right]:
 		if hl == null:
 			continue
