@@ -12,7 +12,7 @@
 
 ## 2. Araç Yolları ve Çalıştırma Kuralları
 - **Godot:** `C:\Users\mehme\Downloads\Godot_v4.8-stable_win64.exe\Godot_v4.8-stable_win64_console.exe`
-- **GitHub:** `https://github.com/Sidlarb/coastline-94.git` (`main` branch). *"Seans bitti"* / *"repoya gönder"* denildiğinde `docs/HANDOFF_SUMMARY.md` güncellenir → `commit` → `git pull --rebase origin main` → `git push origin main` uygulanır (çakışma olursa durup kullanıcıya bildirilir).
+- **GitHub:** `https://github.com/Sidlarb/coastline-94.git` (`main` branch). Seans başında `git pull --rebase origin main` sonrası `docs/AGENT_SYNC.md` (dosya kilitleri + mesaj panosu) okunur; *"seans bitti"* / *"repoya gönder"* denildiğinde `docs/AGENT_SYNC.md` ve `docs/HANDOFF_SUMMARY.md` güncellenir → `commit` → `git pull --rebase origin main` → `git push origin main` uygulanır (çakışma olursa durup kullanıcıya bildirilir).
 - **Blender:** `C:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe`
 - PowerShell'de tırnaklı exe yollarının başına `&` koy. Godot ve Blender komutları **sandbox dışında** çalışmalı (`BypassSandbox: true`); sandbox `coastline-94` klasörüne erişemiyor.
 - Blender'dan yeni `.glb` dışa aktardıktan sonra, preload etmeden önce **mutlaka** şunu çalıştır:
@@ -180,6 +180,7 @@
 | Denetim / test | `tools/playtest_audit.gd` (`_run_grand_tour_audit`) |
 | Blender scriptleri | `tools/blender/*.py`, `assets/blender/*.blend` |
 | Multiplayer tasarımı | `docs/MULTIPLAYER_ARCHITECTURE.md` |
+| Ajan senkronizasyonu | `docs/AGENT_SYNC.md`, `AGENTS.md` |
 
 ## 6. Kalıcı Tasarım Kararları
 - Oyuncuyu yavaşlatan şey motor değil, **trafik, virajlar ve eğimler** olmalı. Motor zamanla arızalanabilir ama bu hıza bağlı olmamalı.
