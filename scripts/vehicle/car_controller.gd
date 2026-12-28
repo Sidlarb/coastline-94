@@ -33,8 +33,22 @@ enum DriveType { RWD, FWD, AWD }
 @export var max_fuel: float = 45.0
 @export var fuel: float = 32.0
 
+const AMBIENT_TEMP_C: float = 22.0
+const TEMP_WARNING_C: float = 105.0
+const TEMP_STALL_C: float = 120.0
+const TEMP_RESTART_C: float = 105.0
+
 var engine_condition: float = 100.0
 var engine_heat: float = 38.0
+var engine_temp: float = 38.0
+var engine_overheat_stalled: bool = false
+var _overheat_warn_cd: float = 0.0
+var _sizzle_cd: float = 0.0
+var _steam_burst_timer: float = 0.0
+var _was_in_water_for_cool: bool = false
+var _rad_fan_player: AudioStreamPlayer3D = null
+var _steam_hiss_player: AudioStreamPlayer3D = null
+var _sizzle_player: AudioStreamPlayer3D = null
 var engine_rpm: float = 850.0
 var last_max_slip_angle: float = 0.0
 var last_max_slip_ratio: float = 0.0
@@ -282,6 +296,7 @@ func _ready() -> void:
 	_setup_vehicle_3d_audio()
 	_build_dome_light()
 	_build_engine_steam_particles()
+	_build_thermal_audio()
 	_build_hazard_splash_particles()
 	_build_fuel_cap_interactable()
 	_polish_rearview_mirror()
@@ -549,9 +564,8 @@ func _process(delta: float) -> void:
 			_hazard_timer = 0.0
 			_amber_mat.emission_energy_multiplier = 0.12
 
-	# Gentle radiator steam when engine needs roadside repair
-	if _steam_particles != null:
-		_steam_particles.emitting = engine_condition < 42.0
+	# Thermal steam wisps, radiator fan hum & stream sizzle feedback
+	_update_thermal_vfx_and_audio(delta)
 
 	# Throttled telemetry push to HUD
 	_telemetry_timer += delta
@@ -658,13 +672,15 @@ func _physics_process(delta: float) -> void:
 		if is_occupied and _empty_fuel_toast_cooldown <= 0.0:
 			GameState.show_toast("Out of gas! Fill up at a station or use your jerrycan.")
 			_empty_fuel_toast_cooldown = 4.0
+	if engine_overheat_stalled:
+		effective_throttle = 0.0
 
 	# Fuel consumption (cozy Grand Tour economy: ~36–45 km per 45 L tank; improved by 5-speed overdrive)
 	if is_occupied and absf(effective_throttle) > 0.05 and fuel > 0.0:
 		var burn_rate: float = (0.0055 + absf(effective_throttle) * 0.0125 + (car_speed * 0.00048)) * fuel_economy_multiplier
 		fuel = maxf(0.0, fuel - burn_rate * delta)
 
-	# Realistic distance-based wear & airflow radiator cooling (speed NEVER overheats or throttles!)
+	# Realistic distance-based wear & cozy thermal simulation
 	if is_occupied and car_speed > 0.5:
 		var step_dist: float = car_speed * delta
 		trip_odometer_km += step_dist / 1000.0
@@ -674,14 +690,10 @@ func _physics_process(delta: float) -> void:
 			_condition_warned = true
 			GameState.show_toast("Engine needs maintenance (low condition).")
 
-	var target_temp: float = 38.0
-	if is_occupied:
-		var airflow_cool: float = clampf(car_speed * 0.28 * cooling_efficiency, 0.0, 7.0 * cooling_efficiency)
-		var low_speed_load: float = absf(effective_throttle) * clampf(1.0 - car_speed / 12.0, 0.0, 1.0) * (3.6 if cooling_efficiency > 1.2 else 7.5)
-		var wear_warmth: float = maxf(0.0, 40.0 - engine_condition) * (0.10 if cooling_efficiency > 1.2 else 0.18)
-		var base_temp: float = 82.0 if cooling_efficiency > 1.2 else 86.0
-		target_temp = base_temp - airflow_cool + low_speed_load + wear_warmth
-	engine_heat = lerpf(engine_heat, target_temp, clampf(delta * 0.22, 0.0, 1.0))
+	var thermal_fwd: Vector3 = -global_basis.z
+	_update_engine_thermal(delta, car_speed, effective_throttle, thermal_fwd)
+	if engine_overheat_stalled:
+		effective_throttle = 0.0
 
 	# Explicit aerodynamic drag (natural cruising & hill balance)
 	if car_speed > 0.2:
@@ -1004,7 +1016,9 @@ func _physics_process(delta: float) -> void:
 	# Two-way engine RPM coupling ("chase the target" from driven wheels)
 	var avg_driven_omega: float = (driven_omega_sum / driven_weight_sum) if driven_weight_sum > 0.0 else (forward_speed / wheel_radius)
 	var target_rpm: float = idle_rpm
-	if not is_occupied:
+	if engine_overheat_stalled or fuel <= 0.01:
+		target_rpm = 0.0
+	elif not is_occupied:
 		target_rpm = idle_rpm * 0.82
 	elif current_gear_label == "N":
 		target_rpm = idle_rpm + absf(effective_throttle) * 2600.0
@@ -1095,15 +1109,27 @@ func _physics_process(delta: float) -> void:
 		if car_speed > 0.6:
 			var horiz_wv: Vector3 = Vector3(linear_velocity.x, 0.0, linear_velocity.z)
 			apply_central_force(-horiz_wv * car_speed * 2.25)
+		if not _was_in_water_for_cool and engine_heat > 98.0 and _sizzle_cd <= 0.0:
+			_sizzle_cd = 6.0
+			_steam_burst_timer = 1.6
+			if _sizzle_player != null:
+				_sizzle_player.play()
+			if is_occupied:
+				GameState.show_toast("*TSSSS!* Cool stream water is rapidly cooling the engine!")
 		if is_occupied and car_speed > 7.8 and _water_sputter_cd <= 0.0:
 			_sputter_timer = maxf(_sputter_timer, 1.15)
 			_water_sputter_cd = 5.0
 			engine_heat = minf(108.0, engine_heat + 3.5)
+			engine_temp = engine_heat
 			engine_condition = maxf(10.0, engine_condition - 1.5)
 			AudioManager.play_sfx("sputter", -5.5, randf_range(0.84, 0.96))
 			GameState.show_toast("Slow down in water crossings — engine sputtering!")
-		elif car_speed > 0.4 and car_speed <= 6.2:
-			dirt_level = maxf(0.0, dirt_level - delta * 0.065)
+		elif car_speed <= 7.8:
+			engine_heat = maxf(42.0, engine_heat - delta * 10.0)
+			engine_temp = engine_heat
+			if car_speed > 0.4 and car_speed <= 6.2:
+				dirt_level = maxf(0.0, dirt_level - delta * 0.065)
+	_was_in_water_for_cool = is_in_water_ford
 
 	var now_in_hazard: bool = is_in_mud or is_in_water_ford
 	if _was_in_mud_or_water and not now_in_hazard:
@@ -1254,7 +1280,8 @@ func _sample_engine_torque(rpm: float) -> float:
 	if rpm <= first.x:
 		var factor_low: float = first.y
 		var wear_low: float = lerpf(0.78, 1.0, clampf(engine_condition / 20.0, 0.0, 1.0)) if engine_condition < 20.0 else 1.0
-		return peak_engine_torque * factor_low * wear_low
+		var heat_low: float = lerpf(1.0, 0.72, clampf((engine_heat - TEMP_WARNING_C) / 15.0, 0.0, 1.0))
+		return peak_engine_torque * factor_low * wear_low * heat_low
 
 	var factor: float = (curve[curve.size() - 1] as Vector2).y
 	for i: int in range(curve.size() - 1):
@@ -1266,7 +1293,8 @@ func _sample_engine_torque(rpm: float) -> float:
 			break
 
 	var wear_mult: float = lerpf(0.78, 1.0, clampf(engine_condition / 20.0, 0.0, 1.0)) if engine_condition < 20.0 else 1.0
-	return peak_engine_torque * factor * wear_mult
+	var heat_mult: float = lerpf(1.0, 0.72, clampf((engine_heat - TEMP_WARNING_C) / 15.0, 0.0, 1.0))
+	return peak_engine_torque * factor * wear_mult * heat_mult
 
 
 func _update_automatic_gearbox(forward_speed: float, effective_throttle: float) -> void:
@@ -2913,6 +2941,204 @@ func _build_engine_steam_particles() -> void:
 	add_child(_steam_particles)
 
 
+func _update_engine_thermal(delta: float, car_speed: float, effective_throttle: float, forward_dir: Vector3) -> void:
+	if _overheat_warn_cd > 0.0:
+		_overheat_warn_cd = maxf(0.0, _overheat_warn_cd - delta)
+	if _sizzle_cd > 0.0:
+		_sizzle_cd = maxf(0.0, _sizzle_cd - delta)
+	if _steam_burst_timer > 0.0:
+		_steam_burst_timer = maxf(0.0, _steam_burst_timer - delta)
+
+	var running: bool = is_occupied and fuel > 0.01 and (not engine_overheat_stalled)
+	var hood_mult: float = 3.8 if is_hood_open else 1.0
+	if running:
+		var rpm_norm: float = clampf((engine_rpm - idle_rpm) / maxf(redline_rpm - idle_rpm, 1000.0), 0.0, 1.0)
+		var thr: float = absf(effective_throttle)
+		var uphill: float = clampf(forward_dir.y, 0.0, 0.35)
+		var cargo_load: float = clampf(maxf(0.0, mass - base_mass) / 220.0, 0.0, 1.5)
+		var mud_spin: float = 1.0 if (is_in_mud and thr > 0.4 and last_max_slip_ratio > 0.15) else (0.55 if (is_in_mud and thr > 0.4) else 0.0)
+		var has_turbo: bool = int(upgrade_levels.get("engine", 1)) >= 2
+		var turbo_stress: float = 1.38 if (has_turbo and cooling_efficiency < 1.2) else (1.14 if has_turbo else 1.0)
+		var wear_heat: float = maxf(0.0, 40.0 - engine_condition) * 0.028
+		var heat_gen: float = (2.1 + (thr * (1.2 + rpm_norm * 2.4) + thr * uphill * 14.5 + thr * cargo_load * 1.15 + mud_spin * 2.35) * turbo_stress + wear_heat) * 0.50
+
+		var thermostat: float = clampf((engine_heat - 83.0) / 9.0, 0.05, 1.0)
+		var airflow: float = 1.0 + clampf(car_speed / 16.0, 0.0, 1.65)
+		var fan_boost: float = clampf((engine_heat - 95.0) / 15.0, 0.0, 1.0) * 0.45
+		var cool_rate: float = (engine_heat - AMBIENT_TEMP_C) * 0.016 * thermostat * (airflow + fan_boost) * cooling_efficiency * hood_mult
+		engine_heat = clampf(engine_heat + (heat_gen - cool_rate) * delta, AMBIENT_TEMP_C, 124.0)
+	else:
+		var passive_cool: float = (engine_heat - AMBIENT_TEMP_C) * 0.0038 * cooling_efficiency * hood_mult
+		engine_heat = maxf(AMBIENT_TEMP_C, engine_heat - passive_cool * delta)
+
+	# Non-punishing soft protection stall (zero permanent engine_condition damage!)
+	if not engine_overheat_stalled and engine_heat >= TEMP_STALL_C:
+		engine_overheat_stalled = true
+		AudioManager.play_sfx("sputter", -6.0, 0.85)
+		GameState.show_toast("Engine overheated and stalled to protect itself! Pop the hood [E] or wait to cool below 105°C.")
+	elif engine_overheat_stalled and engine_heat < TEMP_RESTART_C:
+		engine_overheat_stalled = false
+		AudioManager.play_sfx("ignition", -9.0, 1.05)
+		GameState.show_toast("Engine cooled down — ready to drive!")
+	elif not engine_overheat_stalled and is_occupied and engine_heat >= TEMP_WARNING_C and _overheat_warn_cd <= 0.0:
+		_overheat_warn_cd = 14.0
+		GameState.show_toast("Engine running hot! Ease off the gas or pop the hood to cool down.")
+
+	engine_temp = engine_heat
+
+
+func _build_thermal_audio() -> void:
+	var sfx_bus: String = "SFX" if AudioServer.get_bus_index("SFX") != -1 else "Master"
+
+	_rad_fan_player = AudioStreamPlayer3D.new()
+	_rad_fan_player.name = "RadiatorFanAudio3D"
+	_rad_fan_player.position = Vector3(0.0, 0.36, -2.02)
+	_rad_fan_player.unit_size = 3.2
+	_rad_fan_player.max_distance = 16.0
+	_rad_fan_player.volume_db = -60.0
+	_rad_fan_player.bus = sfx_bus
+	_rad_fan_player.stream = _gen_radiator_fan_loop()
+	add_child(_rad_fan_player)
+
+	_steam_hiss_player = AudioStreamPlayer3D.new()
+	_steam_hiss_player.name = "SteamHissAudio3D"
+	_steam_hiss_player.position = Vector3(0.0, 0.50, -1.96)
+	_steam_hiss_player.unit_size = 2.8
+	_steam_hiss_player.max_distance = 14.0
+	_steam_hiss_player.volume_db = -60.0
+	_steam_hiss_player.bus = sfx_bus
+	_steam_hiss_player.stream = _gen_steam_hiss_loop()
+	add_child(_steam_hiss_player)
+
+	_sizzle_player = AudioStreamPlayer3D.new()
+	_sizzle_player.name = "StreamSizzleAudio3D"
+	_sizzle_player.position = Vector3(0.0, 0.42, -2.08)
+	_sizzle_player.unit_size = 4.0
+	_sizzle_player.max_distance = 18.0
+	_sizzle_player.volume_db = -6.0
+	_sizzle_player.bus = sfx_bus
+	_sizzle_player.stream = _gen_stream_sizzle_sfx()
+	add_child(_sizzle_player)
+
+
+func _gen_radiator_fan_loop() -> AudioStreamWAV:
+	var mix_rate: int = 22050
+	var num_samples: int = 11025 # 0.5 s seamless loop
+	var data: PackedByteArray = PackedByteArray()
+	data.resize(num_samples * 2)
+	var lp: float = 0.0
+	for i: int in range(num_samples):
+		var t: float = float(i) / float(mix_rate)
+		var hum: float = sin(t * TAU * 132.0) * 0.22 + sin(t * TAU * 264.0) * 0.09
+		var air_n: float = sin(float(i) * 2.171) * cos(float(i) * 0.731)
+		lp = lp * 0.88 + air_n * 0.12
+		var s: float = clampf((hum + lp * 0.32) * 0.55, -1.0, 1.0)
+		data.encode_s16(i * 2, int(s * 32767.0))
+	var wav: AudioStreamWAV = AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = mix_rate
+	wav.stereo = false
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_begin = 0
+	wav.loop_end = num_samples
+	wav.data = data
+	return wav
+
+
+func _gen_steam_hiss_loop() -> AudioStreamWAV:
+	var mix_rate: int = 22050
+	var num_samples: int = 11025
+	var data: PackedByteArray = PackedByteArray()
+	data.resize(num_samples * 2)
+	var prev: float = 0.0
+	for i: int in range(num_samples):
+		var n: float = sin(float(i) * 12.9898) * 43758.5453
+		n = n - floor(n)
+		var white: float = n * 2.0 - 1.0
+		var hp: float = white - prev * 0.72
+		prev = white
+		var s: float = clampf(hp * 0.26, -1.0, 1.0)
+		data.encode_s16(i * 2, int(s * 32767.0))
+	var wav: AudioStreamWAV = AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = mix_rate
+	wav.stereo = false
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_begin = 0
+	wav.loop_end = num_samples
+	wav.data = data
+	return wav
+
+
+func _gen_stream_sizzle_sfx() -> AudioStreamWAV:
+	var mix_rate: int = 22050
+	var num_samples: int = 26460 # 1.2 s crisp decay
+	var data: PackedByteArray = PackedByteArray()
+	data.resize(num_samples * 2)
+	var prev: float = 0.0
+	for i: int in range(num_samples):
+		var t_norm: float = float(i) / float(num_samples)
+		var env: float = clampf(t_norm / 0.04, 0.0, 1.0) * pow(1.0 - t_norm, 1.65)
+		var n: float = sin(float(i) * 19.317 + 0.7) * 28411.13
+		n = n - floor(n)
+		var white: float = n * 2.0 - 1.0
+		var hp: float = white - prev * 0.62
+		prev = white
+		var s: float = clampf(hp * env * 0.58, -1.0, 1.0)
+		data.encode_s16(i * 2, int(s * 32767.0))
+	var wav: AudioStreamWAV = AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = mix_rate
+	wav.stereo = false
+	wav.loop_mode = AudioStreamWAV.LOOP_DISABLED
+	wav.data = data
+	return wav
+
+
+func _update_thermal_vfx_and_audio(delta: float) -> void:
+	var burst_active: bool = _steam_burst_timer > 0.0
+	var hood_hot_steam: bool = is_hood_open and engine_heat > 98.0
+	var hot_seam_steam: bool = (not is_hood_open) and engine_heat >= TEMP_WARNING_C
+	var worn_steam: bool = engine_condition < 42.0
+
+	if _steam_particles != null:
+		var emit_now: bool = burst_active or hood_hot_steam or hot_seam_steam or worn_steam
+		_steam_particles.emitting = emit_now
+		if burst_active:
+			_steam_particles.position = Vector3(0.0, 0.54, -2.14)
+			_steam_particles.amount_ratio = 1.0
+		elif hood_hot_steam:
+			_steam_particles.position = Vector3(0.0, 0.48, -1.85)
+			_steam_particles.amount_ratio = clampf((engine_heat - 96.0) / 22.0, 0.35, 1.0)
+		elif hot_seam_steam:
+			_steam_particles.position = Vector3(0.0, 0.56, -2.02)
+			_steam_particles.amount_ratio = clampf((engine_heat - 103.0) / 16.0, 0.25, 0.85)
+		else:
+			_steam_particles.position = Vector3(0.0, 0.62, -1.70)
+			_steam_particles.amount_ratio = 0.50
+
+	if _rad_fan_player != null:
+		var fan_on: bool = (is_occupied or engine_overheat_stalled) and engine_heat >= 98.0
+		var fan_norm: float = clampf((engine_heat - 98.0) / 20.0, 0.0, 1.0)
+		var fan_target_db: float = lerpf(-34.0, -14.0, fan_norm) if fan_on else -60.0
+		if fan_on and not _rad_fan_player.playing:
+			_rad_fan_player.play()
+		_rad_fan_player.pitch_scale = lerpf(0.92, 1.24, fan_norm)
+		_rad_fan_player.volume_db = lerpf(_rad_fan_player.volume_db, fan_target_db, clampf(delta * 6.0, 0.0, 1.0))
+		if not fan_on and _rad_fan_player.playing and _rad_fan_player.volume_db <= -55.0:
+			_rad_fan_player.stop()
+
+	if _steam_hiss_player != null:
+		var hiss_on: bool = burst_active or engine_heat >= 106.0
+		var hiss_norm: float = 0.85 if burst_active else clampf((engine_heat - 106.0) / 14.0, 0.0, 1.0)
+		var hiss_target_db: float = lerpf(-36.0, -17.0, hiss_norm) if hiss_on else -60.0
+		if hiss_on and not _steam_hiss_player.playing:
+			_steam_hiss_player.play()
+		_steam_hiss_player.volume_db = lerpf(_steam_hiss_player.volume_db, hiss_target_db, clampf(delta * 8.0, 0.0, 1.0))
+		if not hiss_on and _steam_hiss_player.playing and _steam_hiss_player.volume_db <= -55.0:
+			_steam_hiss_player.stop()
+
+
 func _mud_timer_reset_stuck() -> void:
 	_mud_stuck_timer = 0.0
 
@@ -3102,7 +3328,7 @@ func _setup_engine_bay_visuals() -> void:
 
 
 func _update_engine_bay_animation(delta: float) -> void:
-	var running: bool = fuel > 0.01 and engine_rpm > 100.0
+	var running: bool = (not engine_overheat_stalled) and fuel > 0.01 and engine_rpm > 100.0
 	if running:
 		var omega: float = (engine_rpm / 60.0) * TAU * 0.25
 		var d_angle: float = omega * delta

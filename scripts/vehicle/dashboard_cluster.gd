@@ -83,6 +83,10 @@ func get_rpm_needle_deg() -> float:
 	return _rpm_deg
 
 
+func get_temp_needle_deg() -> float:
+	return _temp_deg
+
+
 func update_gauges(
 	speed_kmh: float,
 	rpm: float,
@@ -105,7 +109,7 @@ func update_gauges(
 	var target_speed_deg: float = lerpf(-130.0, 130.0, spd_clamped / SPEED_MAX)
 	var target_rpm_deg: float = lerpf(-130.0, 130.0, rpm_clamped / RPM_MAX) + jitter
 	var target_fuel_deg: float = lerpf(-110.0, 110.0, clampf(fuel_ratio, 0.0, 1.0)) if occupied else -110.0
-	var heat_norm: float = clampf((heat_c - 40.0) / 75.0, 0.0, 1.0)
+	var heat_norm: float = clampf((heat_c - 40.0) / 85.0, 0.0, 1.0)
 	var target_temp_deg: float = lerpf(-110.0, 110.0, heat_norm) if occupied else -110.0
 
 	var fast_t: float = clampf(delta * 12.0, 0.0, 1.0)
@@ -140,7 +144,7 @@ func update_gauges(
 	_set_lamp(_lamp_headlights, headlights_on, Color(0.24, 0.72, 1.0), 2.4)
 	_set_lamp(_lamp_hazards, hazard_lit, Color(1.0, 0.62, 0.10), 2.6)
 	_set_lamp(_lamp_fuel, occupied and fuel_ratio < 0.20, Color(1.0, 0.36, 0.08), 2.4)
-	_set_lamp(_lamp_engine, occupied and engine_cond < 45.0, Color(1.0, 0.16, 0.12), 2.6)
+	_set_lamp(_lamp_engine, occupied and (engine_cond < 45.0 or heat_c >= 105.0), Color(1.0, 0.16, 0.12), 2.6)
 
 
 func _set_lamp(mat: StandardMaterial3D, active: bool, on_col: Color, energy: float) -> void:
