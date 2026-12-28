@@ -1,0 +1,30 @@
+# Default LF line endings for cross-machine consistency
+* text=auto eol=lf
+
+# Text / code / Godot project formats
+*.gd text eol=lf
+*.tscn text eol=lf
+*.tres text eol=lf
+*.godot text eol=lf
+*.gdshader text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.cfg text eol=lf
+*.import text eol=lf
+*.py text eol=lf
+*.svg text eol=lf
+
+# Binary assets
+*.glb binary
+*.gltf binary
+*.blend binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.wav binary
+*.ogg binary
+*.mp3 binary
+*.ttf binary
+*.otf binary
+*.ico binary

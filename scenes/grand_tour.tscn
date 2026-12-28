@@ -1,0 +1,70 @@
+[gd_scene load_steps=9 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/grand_tour_world.gd" id="1_gt"]
+[ext_resource type="PackedScene" path="res://scenes/vehicle/car.tscn" id="2_car"]
+[ext_resource type="PackedScene" path="res://scenes/player/player.tscn" id="3_player"]
+[ext_resource type="PackedScene" path="res://scenes/ui/hud.tscn" id="4_hud"]
+[ext_resource type="Shader" path="res://resources/shaders/coastline_sky.gdshader" id="5_sky"]
+
+[sub_resource type="ShaderMaterial" id="SkyMat_gt"]
+shader = ExtResource("5_sky")
+shader_parameter/sky_top_color = Color(0.18, 0.48, 0.82, 1)
+shader_parameter/sky_horizon_color = Color(0.95, 0.78, 0.58, 1)
+shader_parameter/ground_bottom_color = Color(0.14, 0.28, 0.40, 1)
+shader_parameter/ground_horizon_color = Color(0.84, 0.70, 0.54, 1)
+shader_parameter/sun_dir = Vector3(-0.55, 0.32, -0.76)
+shader_parameter/sun_color = Color(1, 0.88, 0.64, 1)
+shader_parameter/cloud_coverage = 0.44
+shader_parameter/cloud_warmth = 0.68
+shader_parameter/star_intensity = 0.0
+shader_parameter/haze_strength = 0.42
+
+[sub_resource type="Sky" id="Sky_gt"]
+sky_material = SubResource("SkyMat_gt")
+
+[sub_resource type="Environment" id="Env_gt"]
+background_mode = 2
+sky = SubResource("Sky_gt")
+ambient_light_source = 3
+ambient_light_color = Color(0.68, 0.76, 0.90, 1)
+ambient_light_sky_contribution = 0.36
+ambient_light_energy = 0.52
+tonemap_mode = 2
+tonemap_exposure = 0.92
+ssao_enabled = false
+glow_enabled = true
+glow_normalized = true
+glow_intensity = 0.34
+glow_strength = 0.78
+glow_bloom = 0.08
+glow_hdr_threshold = 1.05
+fog_enabled = true
+fog_light_color = Color(0.86, 0.76, 0.64, 1)
+fog_sun_scatter = 0.34
+fog_density = 0.00095
+fog_aerial_perspective = 0.68
+adjustment_enabled = true
+adjustment_brightness = 1.0
+adjustment_contrast = 1.05
+adjustment_saturation = 1.15
+
+[node name="GrandTour" type="Node3D"]
+script = ExtResource("1_gt")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Env_gt")
+
+[node name="SunLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.766044, -0.321394, 0.55667, 0, 0.866025, 0.5, -0.642788, -0.383022, 0.663414, 0, 40, 0)
+light_color = Color(1, 0.88, 0.66, 1)
+light_energy = 1.65
+shadow_enabled = true
+directional_shadow_max_distance = 160.0
+
+[node name="Car" parent="." instance=ExtResource("2_car")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.2, 0.82, -6.0)
+
+[node name="Player" parent="." instance=ExtResource("3_player")]
+transform = Transform3D(0.766044, 0, 0.642788, 0, 1, 0, -0.642788, 0, 0.766044, 6.2, 0.4, -3.5)
+
+[node name="HUD" parent="." instance=ExtResource("4_hud")]

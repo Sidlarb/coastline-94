@@ -1,0 +1,457 @@
+class_name PauseMenu
+extends Control
+
+var _paper_map: Control = null
+var _card: PanelContainer = null
+var _main_panel: VBoxContainer = null
+var _audio_panel: VBoxContainer = null
+var _subtitle_label: Label = null
+var _status_label: Label = null
+var _btn_load: Button = null
+var _custom_tapes_label: Label = null
+var _sliders: Dictionary = {}
+var _pct_labels: Dictionary = {}
+var _prev_mouse_mode: int = Input.MOUSE_MODE_CAPTURED
+var _dim_rect: ColorRect = null
+var _center_box: CenterContainer = null
+
+
+func _ready() -> void:
+	name = "PauseMenu"
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	z_index = 40
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	visible = false
+	_build_ui()
+	_fit_to_viewport()
+	var vp: Viewport = get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_fit_to_viewport):
+		vp.size_changed.connect(_fit_to_viewport)
+
+
+func _fit_to_viewport() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if _dim_rect != null:
+		_dim_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if _center_box != null:
+		_center_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+
+func set_paper_map_ref(paper_map: Control) -> void:
+	_paper_map = paper_map
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if GameState.is_map_editor_active:
+		return
+	var is_esc: bool = event.is_action_pressed("toggle_cursor")
+	if not is_esc and event is InputEventKey:
+		var ke: InputEventKey = event as InputEventKey
+		is_esc = ke.pressed and not ke.echo and ke.keycode == KEY_ESCAPE
+	if not is_esc:
+		return
+
+	if not visible and _paper_map != null and _paper_map.visible:
+		_paper_map.toggle_visible()
+		get_viewport().set_input_as_handled()
+		return
+
+	if visible and _audio_panel != null and _audio_panel.visible:
+		show_main_panel()
+		get_viewport().set_input_as_handled()
+		return
+
+	toggle_pause()
+	get_viewport().set_input_as_handled()
+
+
+func is_menu_open() -> bool:
+	return visible
+
+
+func toggle_pause() -> void:
+	if visible:
+		close_menu()
+	else:
+		open_menu(false)
+
+
+func open_menu(show_audio: bool = false) -> void:
+	if DisplayServer.get_name() != "headless":
+		_prev_mouse_mode = Input.mouse_mode
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	visible = true
+	_fit_to_viewport()
+	get_tree().paused = true
+	_refresh_status_header()
+	if _status_label != null:
+		_status_label.text = ""
+	if _btn_load != null:
+		_btn_load.disabled = not GameState.has_save_file()
+	_sync_sliders_from_audio()
+	if show_audio:
+		show_audio_panel()
+	else:
+		show_main_panel()
+	AudioManager.play_sfx("radio_click", -10.0, 0.92)
+
+
+func close_menu() -> void:
+	visible = false
+	get_tree().paused = false
+	if DisplayServer.get_name() != "headless":
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	AudioManager.play_sfx("radio_click", -10.0, 1.08)
+
+
+func show_main_panel() -> void:
+	if _main_panel != null:
+		_main_panel.visible = true
+	if _audio_panel != null:
+		_audio_panel.visible = false
+	_refresh_status_header()
+
+
+func show_audio_panel() -> void:
+	if _main_panel != null:
+		_main_panel.visible = false
+	if _audio_panel != null:
+		_audio_panel.visible = true
+	_sync_sliders_from_audio()
+	_update_custom_tapes_label()
+
+
+func _refresh_status_header() -> void:
+	if _subtitle_label == null:
+		return
+	var cam: Camera3D = get_viewport().get_camera_3d()
+	var region_lbl: String = GameState.get_region_name_for_pos(cam.global_position) if cam != null else "Cove Coast"
+	var cur_s: Node = get_tree().current_scene
+	if cur_s != null and cur_s.has_method("get_loaded_chunk_indices"):
+		var mode_tag: String = "Endless"
+		var p_var: Variant = cur_s.get("peninsula")
+		if p_var != null and p_var.has_method("is_expedition_mode") and bool(p_var.call("is_expedition_mode")):
+			mode_tag = "Coast to Cape • Leg %d/5" % (GameState.expedition_leg_index + 1)
+		_subtitle_label.text = "%s • %s • %s • $%d • Seed #%d" % [mode_tag, region_lbl, GameState.format_clock(), GameState.money, GameState.world_seed]
+	else:
+		_subtitle_label.text = "%s • %s • $%d" % [region_lbl, GameState.format_clock(), GameState.money]
+
+
+func _update_custom_tapes_label() -> void:
+	if _custom_tapes_label != null:
+		_custom_tapes_label.text = "Custom Tapes (user://music/): %d loaded" % AudioManager.get_custom_tape_count()
+
+
+func _sync_sliders_from_audio() -> void:
+	for key: String in _sliders.keys():
+		var val: float = AudioManager.get_bus_volume(key)
+		var sl: HSlider = _sliders[key] as HSlider
+		if sl != null:
+			sl.set_value_no_signal(val)
+		var lbl: Label = _pct_labels.get(key) as Label
+		if lbl != null:
+			lbl.text = "%d%%" % roundi(val * 100.0)
+
+
+func _make_card_style() -> StyleBoxFlat:
+	var st: StyleBoxFlat = StyleBoxFlat.new()
+	st.bg_color = Color(0.08, 0.09, 0.11, 0.94)
+	st.border_width_left = 2
+	st.border_width_top = 2
+	st.border_width_right = 2
+	st.border_width_bottom = 2
+	st.border_color = Color(0.90, 0.72, 0.42, 0.72)
+	st.corner_radius_top_left = 10
+	st.corner_radius_top_right = 10
+	st.corner_radius_bottom_right = 10
+	st.corner_radius_bottom_left = 10
+	st.content_margin_left = 26.0
+	st.content_margin_top = 22.0
+	st.content_margin_right = 26.0
+	st.content_margin_bottom = 22.0
+	return st
+
+
+func _make_button_style(bg: Color, border: Color) -> StyleBoxFlat:
+	var st: StyleBoxFlat = StyleBoxFlat.new()
+	st.bg_color = bg
+	st.border_width_left = 1
+	st.border_width_top = 1
+	st.border_width_right = 1
+	st.border_width_bottom = 1
+	st.border_color = border
+	st.corner_radius_top_left = 6
+	st.corner_radius_top_right = 6
+	st.corner_radius_bottom_right = 6
+	st.corner_radius_bottom_left = 6
+	st.content_margin_left = 12.0
+	st.content_margin_top = 9.0
+	st.content_margin_right = 12.0
+	st.content_margin_bottom = 9.0
+	return st
+
+
+func _make_menu_button(text: String, primary: bool = false) -> Button:
+	var b: Button = Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(0.0, 38.0)
+	b.add_theme_font_size_override("font_size", 15)
+	var base_bg: Color = Color(0.24, 0.19, 0.12, 0.96) if primary else Color(0.14, 0.15, 0.17, 0.96)
+	var hov_bg: Color = Color(0.36, 0.27, 0.15, 0.98) if primary else Color(0.22, 0.23, 0.26, 0.98)
+	var border_col: Color = Color(0.95, 0.76, 0.42, 0.85) if primary else Color(0.70, 0.62, 0.46, 0.48)
+	b.add_theme_stylebox_override("normal", _make_button_style(base_bg, border_col))
+	b.add_theme_stylebox_override("hover", _make_button_style(hov_bg, Color(1.0, 0.84, 0.50, 0.95)))
+	b.add_theme_stylebox_override("pressed", _make_button_style(Color(0.42, 0.30, 0.14, 1.0), Color(1.0, 0.84, 0.50, 1.0)))
+	b.add_theme_stylebox_override("disabled", _make_button_style(Color(0.10, 0.10, 0.12, 0.65), Color(0.35, 0.35, 0.38, 0.35)))
+	b.add_theme_color_override("font_color", Color(0.98, 0.92, 0.80))
+	b.add_theme_color_override("font_hover_color", Color(1.0, 0.97, 0.88))
+	b.add_theme_color_override("font_disabled_color", Color(0.55, 0.55, 0.55, 0.75))
+	return b
+
+
+func _build_ui() -> void:
+	_dim_rect = ColorRect.new()
+	_dim_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_dim_rect.color = Color(0.03, 0.04, 0.06, 0.72)
+	_dim_rect.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(_dim_rect)
+
+	_center_box = CenterContainer.new()
+	_center_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(_center_box)
+
+	_card = PanelContainer.new()
+	_card.custom_minimum_size = Vector2(440.0, 0.0)
+	_card.add_theme_stylebox_override("panel", _make_card_style())
+	_center_box.add_child(_card)
+
+	var root_vbox: VBoxContainer = VBoxContainer.new()
+	root_vbox.add_theme_constant_override("separation", 12)
+	_card.add_child(root_vbox)
+
+	var title: Label = Label.new()
+	title.text = "COASTLINE '94"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 28)
+	title.add_theme_color_override("font_color", Color(0.98, 0.80, 0.44))
+	root_vbox.add_child(title)
+
+	_subtitle_label = Label.new()
+	_subtitle_label.text = "Cove Coast • 16:30 • $120"
+	_subtitle_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_subtitle_label.add_theme_font_size_override("font_size", 13)
+	_subtitle_label.add_theme_color_override("font_color", Color(0.76, 0.86, 0.88, 0.92))
+	root_vbox.add_child(_subtitle_label)
+
+	var sep: HSeparator = HSeparator.new()
+	root_vbox.add_child(sep)
+
+	# --- MAIN PANEL ---
+	_main_panel = VBoxContainer.new()
+	_main_panel.name = "MainPanel"
+	_main_panel.add_theme_constant_override("separation", 9)
+	root_vbox.add_child(_main_panel)
+
+	var btn_resume: Button = _make_menu_button("Resume", true)
+	btn_resume.pressed.connect(close_menu)
+	_main_panel.add_child(btn_resume)
+
+	var btn_save: Button = _make_menu_button("Save Game")
+	btn_save.pressed.connect(_on_save_pressed)
+	_main_panel.add_child(btn_save)
+
+	_btn_load = _make_menu_button("Load Last Save")
+	_btn_load.pressed.connect(_on_load_pressed)
+	_main_panel.add_child(_btn_load)
+
+	var btn_audio: Button = _make_menu_button("Audio Settings")
+	btn_audio.pressed.connect(show_audio_panel)
+	_main_panel.add_child(btn_audio)
+
+	var btn_new_exp: Button = _make_menu_button("New Coast to Cape Expedition (220 km)")
+	btn_new_exp.pressed.connect(_on_new_expedition_pressed)
+	_main_panel.add_child(btn_new_exp)
+
+	var btn_new_endless: Button = _make_menu_button("New Endless Highway (Free Roam)")
+	btn_new_endless.pressed.connect(_on_new_endless_pressed)
+	_main_panel.add_child(btn_new_endless)
+
+	var btn_quit: Button = _make_menu_button("Quit to Desktop")
+	btn_quit.pressed.connect(_on_quit_pressed)
+	_main_panel.add_child(btn_quit)
+
+	_status_label = Label.new()
+	_status_label.text = ""
+	_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_status_label.add_theme_font_size_override("font_size", 13)
+	_status_label.add_theme_color_override("font_color", Color(0.96, 0.82, 0.44))
+	_main_panel.add_child(_status_label)
+
+	# --- AUDIO SETTINGS PANEL ---
+	_audio_panel = VBoxContainer.new()
+	_audio_panel.name = "AudioPanel"
+	_audio_panel.visible = false
+	_audio_panel.add_theme_constant_override("separation", 9)
+	root_vbox.add_child(_audio_panel)
+
+	var audio_hdr: Label = Label.new()
+	audio_hdr.text = "AUDIO MIXER"
+	audio_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	audio_hdr.add_theme_font_size_override("font_size", 16)
+	audio_hdr.add_theme_color_override("font_color", Color(0.96, 0.86, 0.62))
+	_audio_panel.add_child(audio_hdr)
+
+	var rows: Array = [
+		["master", "Master Volume"],
+		["vehicle", "Engine & Vehicle"],
+		["radio", "Radio & Cassettes"],
+		["ambience", "Nature & Ambience"],
+		["sfx", "Sound Effects (SFX)"]
+	]
+	for r: Array in rows:
+		var key: String = str(r[0])
+		var label_txt: String = str(r[1])
+		var row_box: VBoxContainer = VBoxContainer.new()
+		row_box.add_theme_constant_override("separation", 2)
+		_audio_panel.add_child(row_box)
+
+		var top_h: HBoxContainer = HBoxContainer.new()
+		row_box.add_child(top_h)
+
+		var lbl: Label = Label.new()
+		lbl.text = label_txt
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lbl.add_theme_font_size_override("font_size", 13)
+		lbl.add_theme_color_override("font_color", Color(0.90, 0.88, 0.82))
+		top_h.add_child(lbl)
+
+		var pct: Label = Label.new()
+		pct.text = "85%"
+		pct.add_theme_font_size_override("font_size", 13)
+		pct.add_theme_color_override("font_color", Color(0.96, 0.80, 0.44))
+		top_h.add_child(pct)
+		_pct_labels[key] = pct
+
+		var sl: HSlider = HSlider.new()
+		sl.name = "Slider_" + key
+		sl.min_value = 0.0
+		sl.max_value = 1.0
+		sl.step = 0.02
+		sl.value = AudioManager.get_bus_volume(key)
+		sl.value_changed.connect(_on_slider_changed.bind(key))
+		row_box.add_child(sl)
+		_sliders[key] = sl
+
+	var tape_box: PanelContainer = PanelContainer.new()
+	tape_box.add_theme_stylebox_override("panel", _make_button_style(Color(0.11, 0.12, 0.14, 0.90), Color(0.76, 0.66, 0.44, 0.38)))
+	_audio_panel.add_child(tape_box)
+
+	var tape_v: VBoxContainer = VBoxContainer.new()
+	tape_v.add_theme_constant_override("separation", 6)
+	tape_box.add_child(tape_v)
+
+	_custom_tapes_label = Label.new()
+	_custom_tapes_label.text = "Custom Tapes (user://music/): 0 loaded"
+	_custom_tapes_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_custom_tapes_label.add_theme_font_size_override("font_size", 12)
+	_custom_tapes_label.add_theme_color_override("font_color", Color(0.78, 0.88, 0.86))
+	tape_v.add_child(_custom_tapes_label)
+
+	var tape_btns: HBoxContainer = HBoxContainer.new()
+	tape_btns.add_theme_constant_override("separation", 8)
+	tape_v.add_child(tape_btns)
+
+	var btn_open_dir: Button = _make_menu_button("Open Music Folder")
+	btn_open_dir.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_open_dir.custom_minimum_size = Vector2(0.0, 32.0)
+	btn_open_dir.add_theme_font_size_override("font_size", 12)
+	btn_open_dir.pressed.connect(_on_open_music_folder)
+	tape_btns.add_child(btn_open_dir)
+
+	var btn_reload: Button = _make_menu_button("Reload Tapes")
+	btn_reload.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_reload.custom_minimum_size = Vector2(0.0, 32.0)
+	btn_reload.add_theme_font_size_override("font_size", 12)
+	btn_reload.pressed.connect(_on_reload_tapes)
+	tape_btns.add_child(btn_reload)
+
+	var foot_btns: HBoxContainer = HBoxContainer.new()
+	foot_btns.add_theme_constant_override("separation", 8)
+	_audio_panel.add_child(foot_btns)
+
+	var btn_reset: Button = _make_menu_button("Reset Defaults")
+	btn_reset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_reset.pressed.connect(_on_reset_defaults)
+	foot_btns.add_child(btn_reset)
+
+	var btn_back: Button = _make_menu_button("Back", true)
+	btn_back.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_back.pressed.connect(show_main_panel)
+	foot_btns.add_child(btn_back)
+
+
+func _on_slider_changed(val: float, key: String) -> void:
+	AudioManager.set_bus_volume(key, val, true)
+	var lbl: Label = _pct_labels.get(key) as Label
+	if lbl != null:
+		lbl.text = "%d%%" % roundi(val * 100.0)
+
+
+func _on_save_pressed() -> void:
+	var ok: bool = GameState.save_game()
+	AudioManager.play_sfx("radio_click", -8.0, 1.15 if ok else 0.72)
+	if _status_label != null:
+		_status_label.text = "Game saved!" if ok else "Save unavailable in audit mode."
+	if _btn_load != null:
+		_btn_load.disabled = not GameState.has_save_file()
+
+
+func _on_load_pressed() -> void:
+	if not GameState.has_save_file():
+		if _status_label != null:
+			_status_label.text = "No save file found."
+		return
+	var ok: bool = GameState.load_game("", true)
+	if ok:
+		close_menu()
+		GameState.show_toast("Last save loaded.")
+	elif _status_label != null:
+		_status_label.text = "Failed to load save."
+
+
+func _on_new_expedition_pressed() -> void:
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.randomize()
+	var next_seed: int = rng.randi_range(1000, 9999)
+	GameState.start_expedition("coast_to_cape", next_seed)
+
+
+func _on_new_endless_pressed() -> void:
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.randomize()
+	var next_seed: int = rng.randi_range(1000, 9999)
+	GameState.start_expedition("endless_highway", next_seed)
+
+
+func _on_quit_pressed() -> void:
+	get_tree().paused = false
+	get_tree().quit()
+
+
+func _on_open_music_folder() -> void:
+	var dir_path: String = AudioManager.get_custom_music_dir()
+	OS.shell_open(dir_path)
+
+
+func _on_reload_tapes() -> void:
+	var cnt: int = AudioManager.reload_custom_tapes()
+	_update_custom_tapes_label()
+	AudioManager.play_sfx("cassette_insert", -8.0, 1.0)
+	GameState.show_toast("Loaded %d custom tape(s)." % cnt)
+
+
+func _on_reset_defaults() -> void:
+	AudioManager.reset_audio_defaults()
+	_sync_sliders_from_audio()
+	AudioManager.play_sfx("radio_click", -8.0, 1.0)

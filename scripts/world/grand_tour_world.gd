@@ -1,0 +1,3762 @@
+class_name GrandTourWorld
+extends Node3D
+
+const ATMOSPHERE_SCRIPT: Script = preload("res://scripts/world/atmosphere_controller.gd")
+const ROAD_VICES_SCRIPT: Script = preload("res://scripts/player/road_vices.gd")
+const FUEL_PUMP_SCRIPT: Script = preload("res://scripts/world/fuel_pump.gd")
+const COVE_MINI_MART_SCRIPT: Script = preload("res://scripts/world/cove_mini_mart.gd")
+const MOTEL_ROOM4_SCRIPT: Script = preload("res://scripts/world/motel_room4.gd")
+const DINER_PIE_PLATE_SCRIPT: Script = preload("res://scripts/world/diner_pie_plate.gd")
+const PAYPHONE_BOOTH_SCRIPT: Script = preload("res://scripts/world/payphone_booth.gd")
+const JOB_BOARD_SCRIPT: Script = preload("res://scripts/world/job_board.gd")
+const DELIVERY_ZONE_SCRIPT: Script = preload("res://scripts/world/delivery_zone.gd")
+const PARTS_SHOP_ITEM_SCRIPT: Script = preload("res://scripts/world/parts_shop_item.gd")
+const ROAD_GEAR_ITEM_SCRIPT: Script = preload("res://scripts/world/road_gear_item.gd")
+const SCENIC_BENCH_SCRIPT: Script = preload("res://scripts/world/scenic_bench.gd")
+const TRAFFIC_CAR_SCRIPT: Script = preload("res://scripts/world/traffic_car.gd")
+const ROADSIDE_SALVAGE_SCRIPT: Script = preload("res://scripts/world/roadside_salvage.gd")
+
+const GAS_CANOPY_MODEL: PackedScene = preload("res://assets/models/gas_canopy.glb")
+const FUEL_PUMP_MODEL: PackedScene = preload("res://assets/models/fuel_pump.glb")
+const MOTEL_BUILDING_MODEL: PackedScene = preload("res://assets/models/motel_building.glb")
+const MOTEL_NEON_SIGN_MODEL: PackedScene = preload("res://assets/models/motel_neon_sign.glb")
+const PINECREST_DINER_MODEL: PackedScene = preload("res://assets/models/pinecrest_diner_annex.glb")
+const HARBOR_TAVERN_MODEL: PackedScene = preload("res://assets/models/harbor_tavern.glb")
+const JOB_BOARD_MODEL: PackedScene = preload("res://assets/models/job_board.glb")
+const PALLET_MODEL: PackedScene = preload("res://assets/models/pallet.glb")
+const WORKBENCH_MODEL: PackedScene = preload("res://assets/models/workbench.glb")
+const TREE_OLIVE_MODEL: PackedScene = preload("res://assets/models/tree_olive.glb")
+const TREE_CYPRESS_MODEL: PackedScene = preload("res://assets/models/tree_cypress.glb")
+const TREE_PINE_MODEL: PackedScene = preload("res://assets/models/tree_pine.glb")
+const TREE_AUTUMN_GOLD_MODEL: PackedScene = preload("res://assets/models/tree_autumn_gold.glb")
+const TREE_AUTUMN_RUST_MODEL: PackedScene = preload("res://assets/models/tree_autumn_rust.glb")
+const TREE_UMBRELLA_PINE_MODEL: PackedScene = preload("res://assets/models/tree_umbrella_pine.glb")
+const TREE_REDWOOD_MODEL: PackedScene = preload("res://assets/models/tree_redwood.glb")
+const TREE_BIRCH_AUTUMN_MODEL: PackedScene = preload("res://assets/models/tree_birch_autumn.glb")
+const TREE_DESERT_JUNIPER_MODEL: PackedScene = preload("res://assets/models/tree_desert_juniper.glb")
+const BUSH_MED_MODEL: PackedScene = preload("res://assets/models/bush_mediterranean.glb")
+const BUSH_AUTUMN_MODEL: PackedScene = preload("res://assets/models/bush_autumn.glb")
+const ROADSIDE_BOULDER_MODEL: PackedScene = preload("res://assets/models/roadside_boulder.glb")
+const STONE_COTTAGE_MODEL: PackedScene = preload("res://assets/models/stone_cottage.glb")
+const STONE_WALL_LOW_MODEL: PackedScene = preload("res://assets/models/stone_wall_low.glb")
+const WOOD_GUARDRAIL_MODEL: PackedScene = preload("res://assets/models/wood_guardrail.glb")
+const STONE_WELL_MODEL: PackedScene = preload("res://assets/models/stone_well.glb")
+const FISHING_BOAT_MODEL: PackedScene = preload("res://assets/models/fishing_boat.glb")
+const LOG_STACK_MODEL: PackedScene = preload("res://assets/models/log_stack.glb")
+const COFFEE_KIOSK_MODEL: PackedScene = preload("res://assets/models/coffee_kiosk.glb")
+const HARBOR_FISH_SHED_MODEL: PackedScene = preload("res://assets/models/harbor_fish_shed.glb")
+const BOBBING_BOAT_SCRIPT: Script = preload("res://scripts/world/bobbing_boat.gd")
+const TRAFFIC_SEDAN_MODEL: PackedScene = preload("res://assets/models/traffic_sedan.glb")
+const TRAFFIC_PICKUP_MODEL: PackedScene = preload("res://assets/models/traffic_pickup.glb")
+const PART_TURBO_MODEL: PackedScene = preload("res://assets/models/part_turbo_manifold.glb")
+const PART_RADIATOR_MODEL: PackedScene = preload("res://assets/models/part_alu_radiator.glb")
+const PART_GEARBOX_MODEL: PackedScene = preload("res://assets/models/part_gearbox_5spd.glb")
+const PART_EXHAUST_MODEL: PackedScene = preload("res://assets/models/part_sport_exhaust.glb")
+const TRAFFIC_HATCHBACK_MODEL: PackedScene = preload("res://assets/models/traffic_hatchback.glb")
+const LIGHTHOUSE_TOWER_MODEL: PackedScene = preload("res://assets/models/lighthouse_tower.glb")
+const LIGHTHOUSE_BEACON_SCRIPT: Script = preload("res://scripts/world/lighthouse_beacon.gd")
+const OCEAN_SHADER: Shader = preload("res://resources/shaders/aegean_ocean.gdshader")
+const TERRAIN_SHADER: Shader = preload("res://resources/shaders/grand_tour_terrain.gdshader")
+const HORIZON_SHADER: Shader = preload("res://resources/shaders/coastline_horizon.gdshader")
+const VALLEY_MIST_SHADER: Shader = preload("res://resources/shaders/coastline_valley_mist.gdshader")
+const ROAD_SHADER: Shader = preload("res://resources/shaders/coastline_road.gdshader")
+const ARCH_SHADER: Shader = preload("res://resources/shaders/coastline_arch.gdshader")
+const MUD_BOG_SHADER: Shader = preload("res://resources/shaders/road_mud_bog.gdshader")
+const WATER_FORD_SHADER: Shader = preload("res://resources/shaders/road_water_ford.gdshader")
+const SAND_DRIFT_SHADER: Shader = preload("res://resources/shaders/road_sand_drift.gdshader")
+const WASHBOARD_SHADER: Shader = preload("res://resources/shaders/road_washboard.gdshader")
+const VIGNETTES_SCRIPT: Script = preload("res://scripts/world/grand_tour_vignettes.gd")
+const ARCHITECTURE_SCRIPT: Script = preload("res://scripts/world/grand_tour_architecture.gd")
+const TOWNS_SCRIPT: Script = preload("res://scripts/world/grand_tour_towns.gd")
+const SET_PIECES_SCRIPT: Script = preload("res://scripts/world/grand_tour_set_pieces.gd")
+const STAMPS_SCRIPT: Script = preload("res://scripts/world/grand_tour_stamps.gd")
+
+const ROAD_SEGS: int = 54
+const GRID_STEP: float = 10.0
+const TERRAIN_VIS_HALF_X: float = 192.0
+const TERRAIN_COL_HALF_X: float = 52.0
+const LOOKAHEAD_CHUNKS: int = 5
+const KEEP_BEHIND_CHUNKS: int = 2
+const TRAFFIC_COUNT: int = 4
+
+var peninsula: GrandTourRules = null # Named 'peninsula' for CarController/AtmosphereController compatibility
+
+var _chunks_root: Node3D = null
+var _traffic_root: Node3D = null
+var _ocean_mesh: MeshInstance3D = null
+var _sky_clouds_root: Node3D = null
+var _horizon_root: Node3D = null
+var _loaded_chunks: Dictionary = {} # chunk_idx -> Node3D
+var _pending_chunk_queue: Array[int] = []
+var _last_center_idx: int = -1
+var _traffic_cars: Array[RigidBody3D] = []
+var _traffic_spline_start_idx: int = -1
+var _traffic_spline_end_idx: int = -1
+var _prop_mesh_cache: Dictionary = {} # kind -> Array[Mesh]
+var _prop_mat_cache: Dictionary = {} # kind -> Array[Material]
+
+var _mat_asphalt: ShaderMaterial
+var _mat_dirt: ShaderMaterial
+var _mat_dirt_std: StandardMaterial3D
+var _mat_parking_lot: ShaderMaterial
+var _mat_stripe: StandardMaterial3D
+var _mat_edge_white: StandardMaterial3D
+var _mat_bridge: ShaderMaterial
+var _mat_terrain_vcol: ShaderMaterial
+var _mat_rock_tunnel: Material
+var _mat_valley_mist_woods: ShaderMaterial
+var _mat_valley_mist_coast: ShaderMaterial
+var _ground_cover_mesh: ArrayMesh = null
+var _reed_cover_mesh: ArrayMesh = null
+var _mat_wood: StandardMaterial3D
+var _mat_cone: StandardMaterial3D
+var _mat_dark_patch: StandardMaterial3D
+var _mat_post_white: StandardMaterial3D
+var _mat_sign_green: StandardMaterial3D
+var _mat_sign_warn: StandardMaterial3D
+var _mat_wire: StandardMaterial3D
+var _mat_zone_glow: StandardMaterial3D
+var _mat_ocean: ShaderMaterial
+var _mat_mud_bog: ShaderMaterial
+var _mat_water_ford: ShaderMaterial
+var _mat_sand_drift: ShaderMaterial
+var _mat_washboard: ShaderMaterial
+var _road_mats: Dictionary = {}
+var _shoulder_mats: Dictionary = {}
+var _vignettes: RefCounted = null
+var _arch: RefCounted = null
+var _towns: RefCounted = null
+var _set_pieces: RefCounted = null
+var _stamps: RefCounted = null
+var _vignette_models: Dictionary = {}
+var _town_models: Dictionary = {}
+var _set_piece_models: Dictionary = {}
+var _set_piece_mats: Dictionary = {}
+var _stamp_models: Dictionary = {}
+var _stamp_mats: Dictionary = {}
+var _windmill_hubs: Array[Node3D] = []
+var _horizon_mats: Array[ShaderMaterial] = []
+var _last_leg_idx: int = -1
+var _finish_pos: Vector3 = Vector3.ZERO
+var _has_finish_pos: bool = false
+
+
+func _ready() -> void:
+	add_to_group("world_peninsula")
+	_init_materials()
+	_cache_foliage_meshes()
+	_vignettes = VIGNETTES_SCRIPT.new() as RefCounted
+	_vignettes.call("init_materials")
+	_arch = ARCHITECTURE_SCRIPT.new() as RefCounted
+	_arch.call("init_materials")
+	_towns = TOWNS_SCRIPT.new() as RefCounted
+	_towns.call("init_materials")
+	_set_pieces = SET_PIECES_SCRIPT.new() as RefCounted
+	_set_pieces.call("init_materials")
+	_stamps = STAMPS_SCRIPT.new() as RefCounted
+	_stamps.call("init_materials")
+	_vignette_models = {
+		"stone_cottage": STONE_COTTAGE_MODEL,
+		"tree_cypress": TREE_CYPRESS_MODEL,
+		"tree_pine": TREE_PINE_MODEL,
+		"tree_autumn_gold": TREE_AUTUMN_GOLD_MODEL,
+		"tree_autumn_rust": TREE_AUTUMN_RUST_MODEL,
+		"tree_umbrella_pine": TREE_UMBRELLA_PINE_MODEL,
+		"tree_redwood": TREE_REDWOOD_MODEL,
+		"tree_birch_autumn": TREE_BIRCH_AUTUMN_MODEL,
+		"tree_desert_juniper": TREE_DESERT_JUNIPER_MODEL,
+		"fishing_boat": FISHING_BOAT_MODEL,
+		"log_stack": LOG_STACK_MODEL,
+		"harbor_fish_shed": HARBOR_FISH_SHED_MODEL,
+		"boulder": ROADSIDE_BOULDER_MODEL
+	}
+	_town_models = {
+		"fishing_boat": FISHING_BOAT_MODEL,
+		"traffic_hatchback": TRAFFIC_HATCHBACK_MODEL,
+		"traffic_pickup": TRAFFIC_PICKUP_MODEL,
+		"traffic_sedan": TRAFFIC_SEDAN_MODEL
+	}
+	_set_piece_models = {
+		"boulder": ROADSIDE_BOULDER_MODEL,
+		"log_stack": LOG_STACK_MODEL,
+		"olive": TREE_OLIVE_MODEL,
+		"bush_med": BUSH_MED_MODEL
+	}
+	_set_piece_mats = {
+		"mud": _mat_mud_bog,
+		"water": _mat_water_ford,
+		"wood": _mat_wood,
+		"dirt": _mat_dirt_std,
+		"post_white": _mat_post_white,
+		"cone": _mat_cone,
+		"warn": _mat_sign_warn
+	}
+	_stamp_models = {
+		"stone_wall": STONE_WALL_LOW_MODEL,
+		"olive": TREE_OLIVE_MODEL,
+		"bush_med": BUSH_MED_MODEL,
+		"fishing_boat": FISHING_BOAT_MODEL,
+		"boulder": ROADSIDE_BOULDER_MODEL,
+		"desert_juniper": TREE_DESERT_JUNIPER_MODEL
+	}
+	_stamp_mats = {
+		"wood": _mat_wood
+	}
+
+	var active_exp_id: String = "endless_highway" if GameState._is_audit_mode() else GameState.expedition_id
+	peninsula = GrandTourRules.new(GameState.world_seed, active_exp_id)
+
+	var atm: Node3D = ATMOSPHERE_SCRIPT.new() as Node3D
+	atm.name = "AtmosphereController"
+	add_child(atm)
+
+	var vices: Node3D = ROAD_VICES_SCRIPT.new() as Node3D
+	vices.name = "RoadVices"
+	add_child(vices)
+
+	_chunks_root = Node3D.new()
+	_chunks_root.name = "StreamedChunks"
+	add_child(_chunks_root)
+
+	_traffic_root = Node3D.new()
+	_traffic_root.name = "TrafficRoot"
+	add_child(_traffic_root)
+
+	_build_endless_ocean()
+	_build_sky_clouds()
+	_build_horizon_backdrop()
+
+	# Synchronously build initial highway vista (chunks 0..4 ~ 1.8 km)
+	peninsula.ensure_generated_through(LOOKAHEAD_CHUNKS)
+	for ci: int in range(5):
+		_spawn_chunk(ci)
+	_last_center_idx = 0
+	_rebuild_traffic_corridor()
+
+	if not GameState._is_audit_mode():
+		GameState.apply_loaded_world_snapshot()
+
+	if peninsula.is_expedition_mode():
+		var init_leg: Dictionary = peninsula.get_leg_info_at_chunk(0)
+		_last_leg_idx = int(init_leg.get("leg_index", 0))
+		GameState.expedition_leg_index = _last_leg_idx
+		GameState.expedition_leg_changed.emit(
+			_last_leg_idx,
+			str(init_leg.get("leg_name", "")),
+			int(init_leg.get("leg_count", 5)),
+			float(init_leg.get("display_km_to_finish", 220.0))
+		)
+		GameState.show_toast("Coast to Cape: Grand Tour (220 km • Seed #%d) — Leg 1/%d: %s" % [
+			GameState.world_seed,
+			int(init_leg.get("leg_count", 5)),
+			str(init_leg.get("leg_name", "Southern Aegean Coast"))
+		])
+	else:
+		GameState.show_toast("Coastline '94: Grand Tour (Seed #%d) — [Tab] Roadbook • [Esc] Menu • Endless Highway Ahead!" % GameState.world_seed)
+
+
+func _process(delta: float) -> void:
+	for wi: int in range(_windmill_hubs.size() - 1, -1, -1):
+		var wm: Node3D = _windmill_hubs[wi]
+		if is_instance_valid(wm):
+			wm.rotate_z(delta * 0.45)
+		else:
+			_windmill_hubs.remove_at(wi)
+
+	var anchor: Vector3 = _get_stream_anchor()
+	if _ocean_mesh != null:
+		var ox: float = floor(anchor.x / 24.0) * 24.0
+		var oz: float = floor(anchor.z / 24.0) * 24.0
+		_ocean_mesh.global_position = Vector3(ox, GrandTourRules.OCEAN_Y, oz)
+	if _sky_clouds_root != null:
+		var cx: float = floor(anchor.x / 120.0) * 120.0
+		var cz: float = floor(anchor.z / 120.0) * 120.0
+		_sky_clouds_root.global_position = Vector3(cx, 0.0, cz)
+	if _horizon_root != null:
+		_horizon_root.global_position = Vector3(anchor.x, 0.0, anchor.z)
+
+	var center_idx: int = peninsula.get_chunk_index_near(anchor)
+	if center_idx != _last_center_idx:
+		_last_center_idx = center_idx
+		_update_stream_window(center_idx)
+
+	if peninsula.is_expedition_mode() and not GameState.expedition_completed_flag and not GameState.is_map_editor_active:
+		GameState.expedition_elapsed_sec += delta
+		var leg_info: Dictionary = peninsula.get_leg_info_at_chunk(center_idx)
+		var l_idx: int = int(leg_info.get("leg_index", 0))
+		if l_idx != _last_leg_idx:
+			_last_leg_idx = l_idx
+			GameState.expedition_leg_index = l_idx
+			var fin_lbl: String = str(peninsula.get_expedition_def().get("finish_name", "North Cape Lighthouse"))
+			GameState.expedition_leg_changed.emit(
+				l_idx,
+				str(leg_info.get("leg_name", "")),
+				int(leg_info.get("leg_count", 5)),
+				float(leg_info.get("display_km_to_finish", 0.0))
+			)
+			if l_idx > 0:
+				GameState.show_toast("LEG %d/%d — %s  •  ~%.0f km to %s" % [
+					l_idx + 1,
+					int(leg_info.get("leg_count", 5)),
+					str(leg_info.get("leg_name", "")),
+					float(leg_info.get("display_km_to_finish", 0.0)),
+					fin_lbl
+				])
+				if not GameState._is_audit_mode():
+					var w_pool: Array = leg_info.get("weather_pool", ["sunny"]) as Array
+					if not w_pool.is_empty():
+						var w_pick: String = str(w_pool[(peninsula.world_seed + l_idx) % w_pool.size()])
+						var atm_n: Node = get_tree().get_first_node_in_group("atmosphere_controller")
+						if atm_n != null and atm_n.has_method("set_time_and_weather"):
+							atm_n.call("set_time_and_weather", GameState.time_of_day, w_pick)
+		if _has_finish_pos and anchor.distance_to(_finish_pos) <= 28.0:
+			var total_disp_km: float = float(peninsula.get_finish_chunk_index()) * (GrandTourRules.CHUNK_LEN_BASE / 1000.0) * peninsula.get_display_scale()
+			var fin_name: String = str(peninsula.get_expedition_def().get("finish_name", "North Cape Lighthouse"))
+			GameState.complete_expedition(fin_name, total_disp_km)
+			AudioManager.play_sfx("horn_long", -3.0, 1.05)
+
+	# Stream at most 1 chunk per frame while driving so FPS stays rock-solid
+	if not _pending_chunk_queue.is_empty():
+		var next_ci: int = _pending_chunk_queue.pop_front()
+		if not _loaded_chunks.has(next_ci) and next_ci >= maxi(0, center_idx - KEEP_BEHIND_CHUNKS):
+			_spawn_chunk(next_ci)
+			if _pending_chunk_queue.is_empty():
+				_rebuild_traffic_corridor()
+
+
+func _get_stream_anchor() -> Vector3:
+	var car: Node3D = get_tree().get_first_node_in_group("player_vehicle") as Node3D
+	if car != null:
+		return car.global_position
+	var cam: Camera3D = get_viewport().get_camera_3d()
+	if cam != null:
+		return cam.global_position
+	return Vector3.ZERO
+
+
+func _update_stream_window(center_idx: int) -> void:
+	var min_keep: int = maxi(0, center_idx - KEEP_BEHIND_CHUNKS)
+	var max_want: int = center_idx + LOOKAHEAD_CHUNKS
+	peninsula.ensure_generated_through(max_want + 1)
+
+	# Unload far-behind chunks
+	var to_unload: Array[int] = []
+	for ci_var: Variant in _loaded_chunks.keys():
+		var ci: int = int(ci_var)
+		if ci < min_keep or ci > max_want + 2:
+			to_unload.append(ci)
+	for ci: int in to_unload:
+		_unload_chunk(ci)
+
+	# Queue needed upcoming chunks in nearest-first order
+	for ci: int in range(min_keep, max_want + 1):
+		if not _loaded_chunks.has(ci) and not _pending_chunk_queue.has(ci):
+			_pending_chunk_queue.append(ci)
+
+
+func force_stream_around(world_pos: Vector3) -> void:
+	# Ensure rules have generated far enough along -Z before picking nearest chunk
+	var safety_cap: int = 120
+	while peninsula.get_chunk_count() < safety_cap:
+		var last_idx: int = peninsula.get_chunk_count() - 1
+		if last_idx < 0:
+			peninsula.ensure_generated_through(LOOKAHEAD_CHUNKS)
+			continue
+		if peninsula.is_expedition_mode() and last_idx >= peninsula.get_finish_chunk_index():
+			break
+		var last_end: Vector3 = (peninsula.get_chunk(last_idx)["end_pos"] as Vector3)
+		if last_end.z <= world_pos.z - 800.0:
+			break
+		peninsula.ensure_generated_through(last_idx + 2)
+	var center_idx: int = peninsula.get_chunk_index_near(world_pos)
+	_last_center_idx = center_idx
+	var min_keep: int = maxi(0, center_idx - KEEP_BEHIND_CHUNKS)
+	var max_want: int = center_idx + LOOKAHEAD_CHUNKS
+	peninsula.ensure_generated_through(max_want + 1)
+	var to_unload: Array[int] = []
+	for ci_var: Variant in _loaded_chunks.keys():
+		var ci: int = int(ci_var)
+		if ci < min_keep or ci > max_want + 2:
+			to_unload.append(ci)
+	for ci: int in to_unload:
+		_unload_chunk(ci)
+	for ci: int in range(min_keep, max_want + 1):
+		if not _loaded_chunks.has(ci):
+			_spawn_chunk(ci)
+	_pending_chunk_queue.clear()
+	_rebuild_traffic_corridor()
+
+
+func get_loaded_chunk_indices() -> Array[int]:
+	var res: Array[int] = []
+	for k: Variant in _loaded_chunks.keys():
+		res.append(int(k))
+	res.sort()
+	return res
+
+
+func get_region_name_at(world_pos: Vector3) -> String:
+	if peninsula != null:
+		return peninsula.get_region_name_at(world_pos)
+	return "Grand Tour"
+
+
+func _unload_chunk(idx: int) -> void:
+	if _loaded_chunks.has(idx):
+		var n: Node3D = _loaded_chunks[idx] as Node3D
+		if is_instance_valid(n):
+			n.queue_free()
+		_loaded_chunks.erase(idx)
+	peninsula.roads.erase("gt_chunk_%d" % idx)
+
+
+func _spawn_chunk(idx: int) -> void:
+	if _loaded_chunks.has(idx):
+		return
+	var chunk: Dictionary = peninsula.get_chunk(idx)
+	if chunk.is_empty():
+		return
+	var root: Node3D = _build_chunk_node(chunk)
+	_chunks_root.add_child(root)
+	_loaded_chunks[idx] = root
+	peninsula.roads["gt_chunk_%d" % idx] = {
+		"curve": chunk["curve"],
+		"surface": chunk["surface"],
+		"width": chunk["width"]
+	}
+
+
+func _make_road_mat(kind: int, base_col: Color, edge_col: Color, grain: float = 0.085, wear: float = 0.14) -> ShaderMaterial:
+	var m: ShaderMaterial = ShaderMaterial.new()
+	m.shader = ROAD_SHADER
+	m.set_shader_parameter("road_kind", kind)
+	m.set_shader_parameter("base_color", base_col)
+	m.set_shader_parameter("edge_color", edge_col)
+	m.set_shader_parameter("wetness", 0.0)
+	m.set_shader_parameter("grain_strength", grain)
+	m.set_shader_parameter("wear_strength", wear)
+	return m
+
+
+func _init_materials() -> void:
+	_mat_asphalt = _make_road_mat(0, Color(0.24, 0.25, 0.27), Color(0.42, 0.37, 0.29), 0.09, 0.16)
+	_mat_dirt = _make_road_mat(1, Color(0.58, 0.40, 0.26), Color(0.48, 0.33, 0.22), 0.10, 0.18)
+	_mat_dirt_std = _make_simple_mat(Color(0.52, 0.38, 0.26), 0.96)
+	_mat_parking_lot = _make_road_mat(4, Color(0.29, 0.29, 0.28), Color(0.46, 0.41, 0.34), 0.095, 0.14)
+
+	_mat_stripe = StandardMaterial3D.new()
+	_mat_stripe.albedo_color = Color(0.88, 0.70, 0.26)
+	_mat_stripe.roughness = 0.85
+
+	_mat_edge_white = StandardMaterial3D.new()
+	_mat_edge_white.albedo_color = Color(0.82, 0.80, 0.74)
+	_mat_edge_white.roughness = 0.86
+
+	_mat_bridge = _make_road_mat(3, Color(0.58, 0.57, 0.56), Color(0.44, 0.42, 0.40), 0.08, 0.12)
+
+	_mat_terrain_vcol = ShaderMaterial.new()
+	_mat_terrain_vcol.shader = TERRAIN_SHADER
+
+	var tun_mat: ShaderMaterial = ShaderMaterial.new()
+	tun_mat.shader = ARCH_SHADER
+	tun_mat.set_shader_parameter("mat_style", 5)
+	tun_mat.set_shader_parameter("base_color", Color(0.42, 0.39, 0.38))
+	tun_mat.set_shader_parameter("alt_color", Color(0.25, 0.23, 0.24))
+	tun_mat.set_shader_parameter("ao_strength", 0.08)
+	tun_mat.set_shader_parameter("rough_base", 0.94)
+	_mat_rock_tunnel = tun_mat
+
+	_mat_valley_mist_woods = ShaderMaterial.new()
+	_mat_valley_mist_woods.shader = VALLEY_MIST_SHADER
+	_mat_valley_mist_woods.render_priority = 1
+	_mat_valley_mist_woods.set_shader_parameter("mist_color", Color(0.76, 0.82, 0.84))
+	_mat_valley_mist_woods.set_shader_parameter("opacity", 0.24)
+	_mat_valley_mist_woods.set_shader_parameter("drift_speed", 0.016)
+	_mat_valley_mist_woods.set_shader_parameter("noise_scale", 0.022)
+
+	_mat_valley_mist_coast = ShaderMaterial.new()
+	_mat_valley_mist_coast.shader = VALLEY_MIST_SHADER
+	_mat_valley_mist_coast.render_priority = 1
+	_mat_valley_mist_coast.set_shader_parameter("mist_color", Color(0.88, 0.84, 0.78))
+	_mat_valley_mist_coast.set_shader_parameter("opacity", 0.14)
+	_mat_valley_mist_coast.set_shader_parameter("drift_speed", 0.014)
+	_mat_valley_mist_coast.set_shader_parameter("noise_scale", 0.018)
+
+	_build_ground_cover_mesh()
+	_build_reed_cover_mesh()
+
+	_mat_wood = StandardMaterial3D.new()
+	_mat_wood.albedo_color = Color(0.38, 0.26, 0.16)
+	_mat_wood.roughness = 0.92
+
+	_mat_cone = StandardMaterial3D.new()
+	_mat_cone.albedo_color = Color(0.96, 0.36, 0.08)
+	_mat_cone.roughness = 0.45
+
+	_mat_dark_patch = StandardMaterial3D.new()
+	_mat_dark_patch.albedo_color = Color(0.09, 0.09, 0.10)
+	_mat_dark_patch.roughness = 0.94
+
+	_mat_post_white = StandardMaterial3D.new()
+	_mat_post_white.albedo_color = Color(0.90, 0.89, 0.85)
+	_mat_post_white.roughness = 0.78
+
+	_mat_sign_green = StandardMaterial3D.new()
+	_mat_sign_green.albedo_color = Color(0.14, 0.36, 0.24)
+	_mat_sign_green.roughness = 0.65
+
+	_mat_sign_warn = StandardMaterial3D.new()
+	_mat_sign_warn.albedo_color = Color(0.95, 0.72, 0.18)
+	_mat_sign_warn.roughness = 0.55
+
+	_mat_wire = StandardMaterial3D.new()
+	_mat_wire.albedo_color = Color(0.08, 0.09, 0.11)
+	_mat_wire.roughness = 0.90
+	_mat_wire.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	_mat_zone_glow = StandardMaterial3D.new()
+	_mat_zone_glow.albedo_color = Color(0.96, 0.74, 0.26, 0.55)
+	_mat_zone_glow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_mat_zone_glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_mat_zone_glow.render_priority = 2
+
+	_mat_ocean = ShaderMaterial.new()
+	_mat_ocean.shader = OCEAN_SHADER
+
+	_mat_mud_bog = ShaderMaterial.new()
+	_mat_mud_bog.shader = MUD_BOG_SHADER
+	_mat_mud_bog.render_priority = 1
+
+	_mat_water_ford = ShaderMaterial.new()
+	_mat_water_ford.shader = WATER_FORD_SHADER
+	_mat_water_ford.render_priority = 1
+
+	_mat_sand_drift = ShaderMaterial.new()
+	_mat_sand_drift.shader = SAND_DRIFT_SHADER
+	_mat_sand_drift.render_priority = 1
+
+	_mat_washboard = ShaderMaterial.new()
+	_mat_washboard.shader = WASHBOARD_SHADER
+	_mat_washboard.render_priority = 1
+
+	# Pack 11B-1 -> Pack 13: Procedural textured road & shoulder shaders (sun-bleached 90s aggregate, wheel tracks, feathered dust)
+	_road_mats = {
+		"aegean_sunbleached": _make_road_mat(0, Color(0.35, 0.33, 0.30), Color(0.62, 0.55, 0.42), 0.10, 0.16),
+		"forest_wet_highway": _mat_asphalt,
+		"canyon_ochre_track": _make_road_mat(1, Color(0.60, 0.35, 0.22), Color(0.50, 0.29, 0.18), 0.11, 0.20),
+		"canyon_cracked_hwy": _make_road_mat(0, Color(0.31, 0.27, 0.24), Color(0.58, 0.37, 0.24), 0.11, 0.22),
+		"alpine_pass_asphalt": _make_road_mat(0, Color(0.29, 0.30, 0.33), Color(0.49, 0.49, 0.50), 0.09, 0.16),
+		"lagoon_timber_causeway": _make_road_mat(0, Color(0.36, 0.34, 0.31), Color(0.66, 0.60, 0.46), 0.09, 0.14),
+		"orchard_country_lane": _make_road_mat(0, Color(0.28, 0.26, 0.24), Color(0.48, 0.36, 0.22), 0.10, 0.18),
+		"viaduct_concrete": _mat_bridge
+	}
+	_shoulder_mats = {
+		"aegean_sunbleached": _make_road_mat(2, Color(0.62, 0.55, 0.41), Color(0.46, 0.45, 0.29), 0.10, 0.10),
+		"forest_wet_highway": _make_road_mat(2, Color(0.35, 0.29, 0.20), Color(0.23, 0.30, 0.19), 0.10, 0.10),
+		"canyon_ochre_track": _make_road_mat(2, Color(0.58, 0.34, 0.20), Color(0.62, 0.39, 0.24), 0.11, 0.12),
+		"canyon_cracked_hwy": _make_road_mat(2, Color(0.56, 0.33, 0.20), Color(0.60, 0.37, 0.23), 0.11, 0.12),
+		"alpine_pass_asphalt": _make_road_mat(2, Color(0.46, 0.46, 0.47), Color(0.36, 0.38, 0.33), 0.10, 0.10),
+		"lagoon_timber_causeway": _make_road_mat(2, Color(0.68, 0.62, 0.47), Color(0.58, 0.54, 0.38), 0.09, 0.10),
+		"orchard_country_lane": _make_road_mat(2, Color(0.48, 0.35, 0.20), Color(0.40, 0.31, 0.16), 0.10, 0.10),
+		"viaduct_concrete": _mat_bridge
+	}
+
+
+func _build_ground_cover_mesh() -> void:
+	# Feathery 9-blade slender wild-grass cluster (zero wide paper-tent triangles!)
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var base_c: Color = Color(0.68, 0.66, 0.56)
+	var tip_c: Color = Color(0.98, 0.98, 0.90)
+	var up_n: Vector3 = Vector3(0.0, 1.0, 0.0)
+	for bi: int in range(9):
+		var ang: float = float(bi) * (TAU / 9.0) + 0.17
+		var dx: float = cos(ang)
+		var dz: float = sin(ang)
+		var r_off: float = 0.08 + float(bi % 3) * 0.11
+		var cx: float = dx * r_off
+		var cz: float = dz * r_off
+		var hw: float = 0.085
+		var top_hw: float = 0.015
+		var splay: float = 0.14 + float(bi % 3) * 0.09
+		var ox: float = dx * splay
+		var oz: float = dz * splay
+		var h: float = 0.34 + float(bi % 4) * 0.10
+		var tx: float = -dz
+		var tz: float = dx
+		var bl: Vector3 = Vector3(cx - tx * hw, 0.0, cz - tz * hw)
+		var br: Vector3 = Vector3(cx + tx * hw, 0.0, cz + tz * hw)
+		var tl: Vector3 = Vector3(cx + ox - tx * top_hw, h, cz + oz - tz * top_hw)
+		var tr: Vector3 = Vector3(cx + ox + tx * top_hw, h, cz + oz + tz * top_hw)
+		st.set_normal(up_n)
+		st.set_color(base_c)
+		st.add_vertex(bl)
+		st.set_normal(up_n)
+		st.set_color(tip_c)
+		st.add_vertex(tr)
+		st.set_normal(up_n)
+		st.set_color(tip_c)
+		st.add_vertex(tl)
+		st.set_normal(up_n)
+		st.set_color(base_c)
+		st.add_vertex(bl)
+		st.set_normal(up_n)
+		st.set_color(base_c)
+		st.add_vertex(br)
+		st.set_normal(up_n)
+		st.set_color(tip_c)
+		st.add_vertex(tr)
+	var mesh: ArrayMesh = st.commit()
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.roughness = 0.92
+	mat.backlight_enabled = true
+	mat.backlight = Color(0.28, 0.32, 0.18)
+	mesh.surface_set_material(0, mat)
+	_ground_cover_mesh = mesh
+
+
+func _build_reed_cover_mesh() -> void:
+	# 7 tall slender coastal reed / dune-grass stalks curving outward gracefully
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var base_c: Color = Color(0.62, 0.64, 0.46)
+	var tip_c: Color = Color(0.96, 0.92, 0.72)
+	var up_n: Vector3 = Vector3(0.0, 0.92, 0.0)
+	for bi: int in range(7):
+		var ang: float = float(bi) * (TAU / 7.0) + 0.21
+		var dx: float = cos(ang)
+		var dz: float = sin(ang)
+		var r_off: float = 0.14 if bi > 0 else 0.0
+		var cx: float = dx * r_off
+		var cz: float = dz * r_off
+		var hw: float = 0.08
+		var top_hw: float = 0.025
+		var splay: float = 0.22 + float(bi % 3) * 0.08
+		var ox: float = dx * splay
+		var oz: float = dz * splay
+		var h: float = 0.95 + float(bi % 4) * 0.20
+		var tx: float = -dz
+		var tz: float = dx
+		var bl: Vector3 = Vector3(cx - tx * hw, 0.0, cz - tz * hw)
+		var br: Vector3 = Vector3(cx + tx * hw, 0.0, cz + tz * hw)
+		var tl: Vector3 = Vector3(cx + ox - tx * top_hw, h, cz + oz - tz * top_hw)
+		var tr: Vector3 = Vector3(cx + ox + tx * top_hw, h, cz + oz + tz * top_hw)
+		var n_b: Vector3 = (up_n + Vector3(ox * 0.6, 0.0, oz * 0.6)).normalized()
+		st.set_normal(n_b)
+		st.set_color(base_c)
+		st.add_vertex(bl)
+		st.set_normal(n_b)
+		st.set_color(tip_c)
+		st.add_vertex(tr)
+		st.set_normal(n_b)
+		st.set_color(tip_c)
+		st.add_vertex(tl)
+		st.set_normal(n_b)
+		st.set_color(base_c)
+		st.add_vertex(bl)
+		st.set_normal(n_b)
+		st.set_color(base_c)
+		st.add_vertex(br)
+		st.set_normal(n_b)
+		st.set_color(tip_c)
+		st.add_vertex(tr)
+	var mesh: ArrayMesh = st.commit()
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.roughness = 0.88
+	mat.backlight_enabled = true
+	mat.backlight = Color(0.42, 0.40, 0.24)
+	mesh.surface_set_material(0, mat)
+	_reed_cover_mesh = mesh
+
+
+func _make_simple_mat(col: Color, rough: float) -> StandardMaterial3D:
+	var m: StandardMaterial3D = StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = rough
+	return m
+
+
+func _cache_foliage_meshes() -> void:
+	var map: Dictionary = {
+		"olive": TREE_OLIVE_MODEL,
+		"cypress": TREE_CYPRESS_MODEL,
+		"pine": TREE_PINE_MODEL,
+		"autumn_gold": TREE_AUTUMN_GOLD_MODEL,
+		"autumn_rust": TREE_AUTUMN_RUST_MODEL,
+		"umbrella_pine": TREE_UMBRELLA_PINE_MODEL,
+		"redwood": TREE_REDWOOD_MODEL,
+		"birch_autumn": TREE_BIRCH_AUTUMN_MODEL,
+		"desert_juniper": TREE_DESERT_JUNIPER_MODEL,
+		"bush_med": BUSH_MED_MODEL,
+		"bush_autumn": BUSH_AUTUMN_MODEL,
+		"boulder": ROADSIDE_BOULDER_MODEL,
+		"stone_wall": STONE_WALL_LOW_MODEL,
+		"guardrail": WOOD_GUARDRAIL_MODEL
+	}
+	var tint_keys: Array[String] = [
+		"olive", "cypress", "pine", "autumn_gold", "autumn_rust",
+		"umbrella_pine", "redwood", "birch_autumn", "desert_juniper",
+		"bush_med", "bush_autumn"
+	]
+	for k: String in map.keys():
+		var scene: PackedScene = map[k] as PackedScene
+		if scene == null:
+			continue
+		var inst: Node = scene.instantiate()
+		var mi: MeshInstance3D = inst.find_child("*", true, false) as MeshInstance3D
+		if mi == null and inst is MeshInstance3D:
+			mi = inst as MeshInstance3D
+		if mi == null:
+			for c: Node in inst.find_children("*", "MeshInstance3D", true, false):
+				mi = c as MeshInstance3D
+				if mi != null:
+					break
+		if mi != null and mi.mesh != null:
+			if k in tint_keys:
+				var dup_m: Mesh = mi.mesh.duplicate(true) as Mesh
+				for si: int in range(dup_m.get_surface_count()):
+					var src_mat: Material = dup_m.surface_get_material(si)
+					if src_mat is StandardMaterial3D:
+						var mname: String = src_mat.resource_name.to_lower()
+						if mname.contains("bark") or mname.contains("trunk") or mname.contains("wood") or mname.contains("stone") or mname.contains("iron"):
+							continue
+						var dup_mat: StandardMaterial3D = (src_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+						dup_mat.vertex_color_use_as_albedo = true
+						dup_m.surface_set_material(si, dup_mat)
+				_prop_mesh_cache[k] = dup_m
+			else:
+				_prop_mesh_cache[k] = mi.mesh
+		inst.queue_free()
+
+
+func _build_endless_ocean() -> void:
+	_ocean_mesh = MeshInstance3D.new()
+	_ocean_mesh.name = "EndlessAegeanOcean"
+	_ocean_mesh.add_to_group("ocean_surface")
+	var pm: PlaneMesh = PlaneMesh.new()
+	pm.size = Vector2(4600.0, 4600.0)
+	pm.subdivide_width = 96
+	pm.subdivide_depth = 96
+	_ocean_mesh.mesh = pm
+	_ocean_mesh.material_override = _mat_ocean
+	_ocean_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_ocean_mesh.position = Vector3(0.0, GrandTourRules.OCEAN_Y, -300.0)
+	add_child(_ocean_mesh)
+
+
+func _build_horizon_backdrop() -> void:
+	_horizon_root = Node3D.new()
+	_horizon_root.name = "HorizonBackdrop"
+	add_child(_horizon_root)
+
+	# 3-layer 96-segment organic FBM ridged mountain ranges positioned cleanly beyond streamed terrain
+	var ring_specs: Array = [
+		[2200.0, 250.0, 0.34, 96, 0.13],
+		[2750.0, 360.0, 0.58, 96, 1.37],
+		[3350.0, 500.0, 0.80, 96, 2.71]
+	]
+	for rs: Array in ring_specs:
+		var rad: float = float(rs[0])
+		var peak_h: float = float(rs[1])
+		var haze_m: float = float(rs[2])
+		var segs: int = int(rs[3])
+		var phase: float = float(rs[4])
+		var st: SurfaceTool = SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for i: int in range(segs):
+			var a0: float = lerpf(-PI, PI, float(i) / float(segs))
+			var a1: float = lerpf(-PI, PI, float(i + 1) / float(segs))
+			var h0: float = _horizon_ridge_height(a0, peak_h, phase)
+			var h1: float = _horizon_ridge_height(a1, peak_h, phase)
+			var p0_b: Vector3 = Vector3(sin(a0) * rad, -140.0, -cos(a0) * rad)
+			var p1_b: Vector3 = Vector3(sin(a1) * rad, -140.0, -cos(a1) * rad)
+			var p0_t: Vector3 = Vector3(sin(a0) * rad, h0, -cos(a0) * rad)
+			var p1_t: Vector3 = Vector3(sin(a1) * rad, h1, -cos(a1) * rad)
+			st.add_vertex(p0_b)
+			st.add_vertex(p0_t)
+			st.add_vertex(p1_t)
+			st.add_vertex(p0_b)
+			st.add_vertex(p1_t)
+			st.add_vertex(p1_b)
+		st.generate_normals()
+		var rmat: ShaderMaterial = ShaderMaterial.new()
+		rmat.shader = HORIZON_SHADER
+		rmat.set_shader_parameter("haze_mix", haze_m)
+		rmat.set_shader_parameter("max_height", peak_h + 24.0)
+		_horizon_mats.append(rmat)
+		var rmi: MeshInstance3D = MeshInstance3D.new()
+		rmi.mesh = st.commit()
+		rmi.material_override = rmat
+		rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_horizon_root.add_child(rmi)
+
+
+func _horizon_ridge_height(ang: float, peak_h: float, phase: float) -> float:
+	var n1: float = 0.5 + 0.5 * sin(ang * 3.0 + phase)
+	var n2: float = 0.5 + 0.5 * cos(ang * 7.0 - phase * 1.3)
+	var n3: float = 1.0 - absf(sin(ang * 11.0 + phase * 2.1))
+	var n4: float = 1.0 - absf(sin(ang * 19.0 - phase * 0.7))
+	var shaped: float = pow(n1 * 0.44 + n2 * 0.24 + n3 * 0.20 + n4 * 0.12, 1.38)
+	return peak_h * (0.14 + 0.86 * shaped)
+
+
+func _build_sky_clouds() -> void:
+	# Keep SkyClouds node alive (referenced by world richness audit).
+	# Layered cumulus & wispy cirrus clouds render seamlessly in coastline_sky.gdshader
+	# with zero geometric quad seams or low-poly sphere pancakes!
+	_sky_clouds_root = Node3D.new()
+	_sky_clouds_root.name = "SkyClouds"
+	add_child(_sky_clouds_root)
+
+
+func _add_quad_uv(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, ua: Vector2, ub: Vector2, uc: Vector2, ud: Vector2) -> void:
+	st.set_uv(ua)
+	st.add_vertex(a)
+	st.set_uv(ud)
+	st.add_vertex(d)
+	st.set_uv(uc)
+	st.add_vertex(c)
+	st.set_uv(ua)
+	st.add_vertex(a)
+	st.set_uv(uc)
+	st.add_vertex(c)
+	st.set_uv(ub)
+	st.add_vertex(b)
+
+
+func _add_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+	st.add_vertex(a)
+	st.add_vertex(d)
+	st.add_vertex(c)
+	st.add_vertex(a)
+	st.add_vertex(c)
+	st.add_vertex(b)
+
+
+func _add_quad_col_uv(
+	st: SurfaceTool,
+	a: Vector3, b: Vector3, c: Vector3, d: Vector3,
+	ca: Color, cb: Color, cc: Color, cd: Color,
+	ua: Vector2, ub: Vector2, uc: Vector2, ud: Vector2
+) -> void:
+	st.set_color(ca)
+	st.set_uv(ua)
+	st.add_vertex(a)
+	st.set_color(cd)
+	st.set_uv(ud)
+	st.add_vertex(d)
+	st.set_color(cc)
+	st.set_uv(uc)
+	st.add_vertex(c)
+	st.set_color(ca)
+	st.set_uv(ua)
+	st.add_vertex(a)
+	st.set_color(cc)
+	st.set_uv(uc)
+	st.add_vertex(c)
+	st.set_color(cb)
+	st.set_uv(ub)
+	st.add_vertex(b)
+
+
+func _biome_ground_color(biome: String, y: float, lat_signed: float, is_bridge: bool, wx: float = 0.0, wz: float = 0.0) -> Color:
+	var c_verge: Color = Color(0.54, 0.48, 0.34)
+	var c_olive_hill: Color = Color(0.36, 0.44, 0.24)
+	var c_cliff: Color = Color(0.58, 0.48, 0.36)
+	var c_pine: Color = Color(0.18, 0.28, 0.18)
+	var c_rust: Color = Color(0.38, 0.24, 0.13)
+	var c_gravel: Color = Color(0.40, 0.30, 0.19)
+	var jitter: float = sin(wx * 0.083 + wz * 0.067) * 0.065 + cos(wx * 0.041 - wz * 0.097) * 0.035
+	var base: Color = c_verge
+	if is_bridge:
+		base = c_cliff.lerp(c_pine, 0.50)
+	else:
+		match biome:
+			"aegean_coast", "coastal_descent":
+				if lat_signed < 0.0 and y < 2.2:
+					base = c_cliff
+				else:
+					base = c_verge.lerp(c_olive_hill, clampf(absf(lat_signed) / 58.0, 0.0, 1.0))
+			"switchback_climb":
+				base = c_olive_hill.lerp(c_rust, clampf(y / 44.0, 0.18, 0.78))
+			"pinecrest_pass":
+				var patch: float = 0.5 + 0.5 * sin(wx * 0.031 + wz * 0.027)
+				base = c_pine.lerp(c_rust, patch * 0.48)
+			"broken_gravel":
+				base = c_gravel.lerp(c_rust, 0.32)
+	return Color(
+		clampf(base.r + jitter, 0.06, 0.92),
+		clampf(base.g + jitter * 0.92, 0.06, 0.92),
+		clampf(base.b + jitter * 0.75, 0.06, 0.92)
+	)
+
+
+func _build_chunk_node(chunk: Dictionary) -> Node3D:
+	var idx: int = int(chunk["idx"])
+	var biome: String = str(chunk["biome"])
+	var surface: String = str(chunk["surface"])
+	var width: float = float(chunk["width"])
+	var start_hw: float = float(chunk.get("start_width", width)) * 0.5
+	var half_w: float = width * 0.5
+	var road_style: String = str(chunk.get("road_style", "forest_wet_highway"))
+	var vig_kind: String = str(chunk.get("vignette_kind", ""))
+	var is_bridge: bool = bool(chunk["is_bridge"])
+	var curve: Curve3D = chunk["curve"] as Curve3D
+	var c_len: float = float(chunk["length_m"])
+	var stop_info: Dictionary = chunk["stop"] as Dictionary
+	var has_stop: bool = not stop_info.is_empty()
+	var stop_dist: float = float(stop_info.get("dist_m", -999.0))
+
+	var root: Node3D = Node3D.new()
+	root.name = "Chunk_%03d_%s" % [idx, biome]
+	root.set_meta("chunk_idx", idx)
+
+	# 1. Road Ribbon + Sloped Driveable Shoulders + Centerline / Edge Markings + Viaduct Deck
+	var road_st: SurfaceTool = SurfaceTool.new()
+	road_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var shoulder_st: SurfaceTool = SurfaceTool.new()
+	shoulder_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var stripe_st: SurfaceTool = SurfaceTool.new()
+	stripe_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var edge_st: SurfaceTool = SurfaceTool.new()
+	edge_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var terr_st: SurfaceTool = SurfaceTool.new()
+	terr_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var prev_l: Vector3 = Vector3.ZERO
+	var prev_r: Vector3 = Vector3.ZERO
+	var prev_sl: Vector3 = Vector3.ZERO
+	var prev_sr: Vector3 = Vector3.ZERO
+	var min_road_x: float = INF
+	var max_road_x: float = -INF
+
+	for i: int in range(ROAD_SEGS + 1):
+		var u: float = float(i) / float(ROAD_SEGS)
+		var d: float = u * c_len
+		var pos: Vector3 = curve.sample_baked(d)
+		min_road_x = minf(min_road_x, pos.x)
+		max_road_x = maxf(max_road_x, pos.x)
+		var p0: Vector3 = curve.sample_baked(maxf(0.0, d - 2.0))
+		var p1: Vector3 = curve.sample_baked(minf(c_len, d + 2.0))
+		var fwd: Vector3 = Vector3(p1.x - p0.x, 0.0, p1.z - p0.z)
+		if fwd.length_squared() < 0.0001:
+			fwd = Vector3(0.0, 0.0, -1.0)
+		fwd = fwd.normalized()
+		var right: Vector3 = fwd.cross(Vector3.UP).normalized()
+
+		var seg_hw: float = lerpf(start_hw, half_w, smoothstep(0.0, 48.0, d))
+		var cur_l: Vector3 = pos - right * seg_hw
+		var cur_r: Vector3 = pos + right * seg_hw
+		var cur_sl: Vector3
+		var cur_sr: Vector3
+		if is_bridge:
+			cur_sl = cur_l + Vector3(0.0, -0.45, 0.0)
+			cur_sr = cur_r + Vector3(0.0, -0.45, 0.0)
+		else:
+			# Gentle 6.9 deg driveable gravel shoulder ramp (eliminates vertical asphalt curb!)
+			cur_sl = cur_l - right * 3.6 + Vector3(0.0, -0.44, 0.0)
+			cur_sr = cur_r + right * 3.6 + Vector3(0.0, -0.44, 0.0)
+
+		if i > 0:
+			var v0: float = float(i - 1) / float(ROAD_SEGS)
+			var v1: float = u
+			_add_quad_uv(road_st, prev_l, prev_r, cur_r, cur_l, Vector2(0.0, v0), Vector2(1.0, v0), Vector2(1.0, v1), Vector2(0.0, v1))
+			if is_bridge:
+				_add_quad_uv(road_st, prev_sl, prev_l, cur_l, cur_sl, Vector2(0.0, v0), Vector2(0.1, v0), Vector2(0.1, v1), Vector2(0.0, v1))
+				_add_quad_uv(road_st, prev_r, prev_sr, cur_sr, cur_r, Vector2(0.9, v0), Vector2(1.0, v0), Vector2(1.0, v1), Vector2(0.9, v1))
+			else:
+				_add_quad_uv(shoulder_st, prev_sl, prev_l, cur_l, cur_sl, Vector2(1.0, v0), Vector2(0.0, v0), Vector2(0.0, v1), Vector2(1.0, v1))
+				_add_quad_uv(shoulder_st, prev_r, prev_sr, cur_sr, cur_r, Vector2(0.0, v0), Vector2(1.0, v0), Vector2(1.0, v1), Vector2(0.0, v1))
+
+			if surface == "asphalt":
+				var c0: Vector3 = (prev_l + prev_r) * 0.5 + Vector3(0.0, 0.03, 0.0)
+				var c1: Vector3 = (cur_l + cur_r) * 0.5 + Vector3(0.0, 0.03, 0.0)
+				if road_style == "forest_wet_highway":
+					# Classic Twin Peaks double solid yellow centerline
+					for off_s: float in [-0.22, 0.22]:
+						var a0: Vector3 = c0 + right * off_s
+						var a1: Vector3 = c1 + right * off_s
+						_add_quad(stripe_st, a0 - right * 0.08, a0 + right * 0.08, a1 + right * 0.08, a1 - right * 0.08)
+				elif road_style != "aegean_sunbleached":
+					if i % 2 == 0:
+						_add_quad(stripe_st, c0 - right * 0.13, c0 + right * 0.13, c1 + right * 0.13, c1 - right * 0.13)
+				var e0l: Vector3 = prev_l + right * 0.25 + Vector3(0.0, 0.03, 0.0)
+				var e1l: Vector3 = cur_l + right * 0.25 + Vector3(0.0, 0.03, 0.0)
+				_add_quad(edge_st, e0l - right * 0.09, e0l + right * 0.09, e1l + right * 0.09, e1l - right * 0.09)
+				var e0r: Vector3 = prev_r - right * 0.25 + Vector3(0.0, 0.03, 0.0)
+				var e1r: Vector3 = cur_r - right * 0.25 + Vector3(0.0, 0.03, 0.0)
+				_add_quad(edge_st, e0r - right * 0.09, e0r + right * 0.09, e1r + right * 0.09, e1r - right * 0.09)
+
+		prev_l = cur_l
+		prev_r = cur_r
+		prev_sl = cur_sl
+		prev_sr = cur_sr
+
+	road_st.generate_normals()
+	var road_mat: Material = _road_mats.get(road_style, _mat_dirt if surface == "dirt" else (_mat_bridge if is_bridge else _mat_asphalt)) as Material
+	var surf_grp: String = "surface_dirt" if surface == "dirt" else "surface_asphalt"
+	_add_mesh_body(root, "MainRoadSurface", road_st.commit(), road_mat, true, surf_grp)
+
+	if not is_bridge:
+		shoulder_st.generate_normals()
+		var sh_mat: Material = _shoulder_mats.get(road_style, _mat_dirt) as Material
+		_add_mesh_body(root, "RoadShoulders", shoulder_st.commit(), sh_mat, true, "surface_dirt")
+
+	if surface == "asphalt":
+		stripe_st.generate_normals()
+		edge_st.generate_normals()
+		_add_mesh_body(root, "CenterStripes", stripe_st.commit(), _mat_stripe, false, "")
+		_add_mesh_body(root, "EdgeLines", edge_st.commit(), _mat_edge_white, false, "")
+
+	# Continuous seam-free world-space lattice terrain (ZERO tears across chunk borders!)
+	_build_chunk_terrain_grid(root, chunk, min_road_x, max_road_x)
+
+	# 2. Bridge Viaduct Parapets & Piers
+	if is_bridge:
+		_build_bridge_structure(root, curve, c_len, half_w)
+
+	# 2b. Rock-Cut Cliff Tunnel OR Alpine Pillar Rock Gallery
+	if bool(chunk.get("is_tunnel", false)):
+		if bool(chunk.get("gallery_mode", false)):
+			var gal_open_side: float = -1.0 if float(chunk.get("asymmetry", 0.0)) >= 0.0 else 1.0
+			_build_alpine_rock_gallery(root, curve, c_len, half_w, gal_open_side)
+		else:
+			_build_rock_tunnel(root, curve, c_len, half_w)
+
+	# 2c. Golden-Ratio Framed Hero Landmarks
+	if bool(chunk.get("is_finish", false)):
+		_build_finish_cape_plaza(root, chunk)
+	var vf: Dictionary = chunk.get("vista_frame", {}) as Dictionary
+	var v_kind: String = str(vf.get("kind", chunk.get("vista_kind", "")))
+	match v_kind:
+		"lighthouse_cove":
+			_build_headland_lighthouse(root, chunk)
+		"aegean_windmill_bluff":
+			_build_aegean_windmill(root, vf)
+		"red_rock_arch":
+			_build_red_rock_arch(root, vf)
+		"firewatch_tower":
+			_build_firewatch_tower(root, vf)
+		"lagoon_stilt_pier":
+			_build_lagoon_stilt_pier(root, vf)
+
+	# 3. Forked Dirt Shortcut
+	if bool(chunk["has_fork"]) and chunk["fork_curve"] is Curve3D:
+		_build_dirt_fork(root, curve, chunk["fork_curve"] as Curve3D, str(chunk["fork_salvage_kind"]))
+
+	# 4. KM Milestone Posts
+	for m_var: Variant in (chunk["km_markers"] as Array):
+		var md: Dictionary = m_var as Dictionary
+		_spawn_km_post(root, md["pos"] as Vector3, md["fwd"] as Vector3, float(md["km"]), half_w)
+
+	# 5. Hazards & Scenic Pullouts
+	for hz_var: Variant in (chunk["hazards"] as Array):
+		var hd: Dictionary = hz_var as Dictionary
+		var h_kind: String = str(hd["kind"])
+		var h_dist: float = float(hd["dist_m"])
+		var h_side: float = float(hd["side"])
+		match h_kind:
+			"pothole_cluster":
+				RoadHazardBuilder.spawn_pothole_cluster(root, curve, h_dist, h_side, _mat_dark_patch, _mat_dirt_std)
+			"rockslide":
+				RoadHazardBuilder.spawn_rockslide(root, curve, h_dist, h_side, ROADSIDE_BOULDER_MODEL, _mat_cone)
+			"fallen_log":
+				RoadHazardBuilder.spawn_fallen_log(root, curve, h_dist, h_side, _mat_wood)
+			"broken_traffic":
+				RoadHazardBuilder.spawn_broken_traffic(root, curve, h_dist, h_side, TRAFFIC_SEDAN_MODEL)
+			"mud_bog":
+				RoadHazardBuilder.spawn_mud_bog(root, curve, h_dist, half_w, _mat_mud_bog, _mat_wood, _mat_sign_warn)
+			"water_ford":
+				RoadHazardBuilder.spawn_water_ford(root, curve, h_dist, half_w, _mat_water_ford, _mat_dirt_std, _mat_post_white, _mat_sign_warn, peninsula)
+			"landslide_pinch":
+				RoadHazardBuilder.spawn_landslide_pinch(root, curve, h_dist, h_side, half_w, ROADSIDE_BOULDER_MODEL, _mat_cone, _mat_dirt_std, _mat_sign_warn)
+			"sand_drift":
+				RoadHazardBuilder.spawn_sand_drift(root, curve, h_dist, half_w, _mat_sand_drift, _mat_wood, _mat_sign_warn)
+			"washboard_corrugation":
+				RoadHazardBuilder.spawn_washboard(root, curve, h_dist, half_w, _mat_washboard, _mat_wood, _mat_sign_warn)
+			"scenic_pullout":
+				_build_scenic_pullout(root, curve, h_dist, h_side, half_w, str(hd.get("salvage_kind", "fuel_stash")))
+
+	# 6. Continuous Roadside Infrastructure (utility poles, catenary wires, walls/guardrails, advisory signs)
+	_build_roadside_infrastructure(root, chunk)
+
+	# 6b. Pack 11B-1 Intra-Biome Micro-Scene Vignette OR Pack 11C Town Hub OR Pack 14C Set-Piece
+	var sp_kind_c: String = str(chunk.get("set_piece_kind", ""))
+	var has_sp_c: bool = (not sp_kind_c.is_empty()) and (sp_kind_c != "finish_cape_lighthouse")
+	var town_kind: String = str(chunk.get("town_kind", ""))
+	if has_sp_c and _set_pieces != null:
+		_set_pieces.call("build_set_piece", root, chunk, peninsula, _set_piece_models, _set_piece_mats)
+	elif not town_kind.is_empty() and _towns != null:
+		_towns.call("build_town_hub", root, chunk, peninsula, _town_models)
+	elif _vignettes != null:
+		_vignettes.call("build_vignette", root, chunk, peninsula, _vignette_models)
+
+	# 7. Dense Layered MultiMesh Foliage Groves
+	_populate_chunk_foliage(root, chunk)
+
+	# 7b. Pack 14C Handcrafted Slope-Verified Roadside Nature Stamps
+	if _stamps != null and not has_sp_c:
+		_stamps.call("populate_stamps", root, chunk, peninsula, _stamp_models, _stamp_mats)
+
+	# 8. Living Coastal & Forest Micro-Landmarks (skip when bespoke vignette, town hub, or set-piece owns the verge)
+	var skip_micro: bool = has_sp_c or (not town_kind.is_empty()) or (vig_kind in ["aegean_village_pass", "aegean_cliff_overlook", "canyon_abandoned_gas", "orchard_red_barn", "orchard_cider_stand", "woods_logging_camp", "woods_covered_bridge", "woods_sawmill_yard", "alpine_stone_chalet_pass", "alpine_snow_shed", "lagoon_boat_dock", "cape_weather_station"])
+	if not skip_micro:
+		_populate_chunk_micro_landmarks(root, chunk)
+
+	# 9. Service Stop (Start Station / Gas & Mini-Mart / Motel & Diner / Harbor Outpost)
+	if has_stop:
+		_build_stop_in_chunk(root, stop_info)
+
+	return root
+
+
+func _build_chunk_terrain_grid(parent: Node3D, chunk: Dictionary, min_road_x: float, max_road_x: float) -> void:
+	var s_pos: Vector3 = chunk["start_pos"] as Vector3
+	var e_pos: Vector3 = chunk["end_pos"] as Vector3
+	var gz_min: int = int(floor(minf(s_pos.z, e_pos.z) / GRID_STEP))
+	var gz_max: int = int(floor(maxf(s_pos.z, e_pos.z) / GRID_STEP))
+	if gz_max <= gz_min:
+		gz_max = gz_min + 1
+	var gx_min: int = int(floor((min_road_x - TERRAIN_VIS_HALF_X) / GRID_STEP))
+	var gx_max: int = int(ceil((max_road_x + TERRAIN_VIS_HALF_X + 16.0) / GRID_STEP))
+	var col_x_min: float = min_road_x - TERRAIN_COL_HALF_X
+	var col_x_max: float = max_road_x + TERRAIN_COL_HALF_X + 12.0
+
+	var cols: int = gx_max - gx_min
+	var rows: int = gz_max - gz_min
+	var vis_st: SurfaceTool = SurfaceTool.new()
+	vis_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var col_st: SurfaceTool = SurfaceTool.new()
+	col_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# Pre-sample lattice rows so every adjacent chunk shares exact identical vertices!
+	var grid_v: Array = []
+	var grid_c: Array = []
+	var grid_uv: Array = []
+	for rz: int in range(rows + 1):
+		var wz: float = float(gz_min + rz) * GRID_STEP
+		var rv: Array[Vector3] = []
+		var rc: Array[Color] = []
+		var ruv: Array[Vector2] = []
+		for rx: int in range(cols + 1):
+			var wx: float = float(gx_min + rx) * GRID_STEP
+			var sample: Dictionary = peninsula.sample_world_terrain(wx, wz)
+			var wy: float = float(sample["y"])
+			var bcol: Color = sample["color"] as Color
+			var cmask: float = float(sample["coastal_mask"])
+			var arid: float = float(sample.get("aridity", 0.45))
+			var elev_n: float = float(sample.get("elevation", 0.25))
+			rv.append(Vector3(wx, wy, wz))
+			rc.append(Color(bcol.r, bcol.g, bcol.b, cmask))
+			ruv.append(Vector2(arid, elev_n))
+		grid_v.append(rv)
+		grid_c.append(rc)
+		grid_uv.append(ruv)
+
+	for rz: int in range(rows):
+		var r0: Array[Vector3] = grid_v[rz] as Array[Vector3]
+		var r1: Array[Vector3] = grid_v[rz + 1] as Array[Vector3]
+		var c0: Array[Color] = grid_c[rz] as Array[Color]
+		var c1: Array[Color] = grid_c[rz + 1] as Array[Color]
+		var u0: Array[Vector2] = grid_uv[rz] as Array[Vector2]
+		var u1: Array[Vector2] = grid_uv[rz + 1] as Array[Vector2]
+		for rx: int in range(cols):
+			var a: Vector3 = r0[rx]
+			var b: Vector3 = r0[rx + 1]
+			var c: Vector3 = r1[rx + 1]
+			var d: Vector3 = r1[rx]
+			# CW winding from +Y (Godot front-face convention) so terrain normals face UP
+			_add_quad_col_uv(vis_st, d, c, b, a, c1[rx], c1[rx + 1], c0[rx + 1], c0[rx], u1[rx], u1[rx + 1], u0[rx + 1], u0[rx])
+			if a.x >= col_x_min and b.x <= col_x_max:
+				_add_quad(col_st, d, c, b, a)
+
+	vis_st.generate_normals()
+	_add_mesh_body(parent, "SideTerrainVisual", vis_st.commit(), _mat_terrain_vcol, false, "")
+	var col_mesh: ArrayMesh = col_st.commit()
+	if col_mesh != null and col_mesh.get_surface_count() > 0:
+		var sb: StaticBody3D = StaticBody3D.new()
+		sb.name = "SideTerrainCollision"
+		sb.collision_layer = 1
+		sb.add_to_group("surface_dirt")
+		parent.add_child(sb)
+		var cs: CollisionShape3D = CollisionShape3D.new()
+		cs.shape = col_mesh.create_trimesh_shape()
+		sb.add_child(cs)
+
+
+func _build_rock_tunnel(parent: Node3D, curve: Curve3D, c_len: float, half_w: float) -> void:
+	var tun_root: Node3D = Node3D.new()
+	tun_root.name = "RockTunnel"
+	tun_root.add_to_group("gt_rock_tunnels")
+	parent.add_child(tun_root)
+
+	var d_start: float = c_len * 0.18
+	var d_end: float = c_len * 0.40
+	var segs: int = 8
+	var clear_hw: float = half_w + 1.4
+	var clear_h: float = 5.6
+	for i: int in range(segs):
+		var d0: float = lerpf(d_start, d_end, float(i) / float(segs))
+		var d1: float = lerpf(d_start, d_end, float(i + 1) / float(segs))
+		var dm: float = (d0 + d1) * 0.5
+		var p0: Vector3 = curve.sample_baked(d0)
+		var p1: Vector3 = curve.sample_baked(d1)
+		var pm: Vector3 = (p0 + p1) * 0.5
+		var seg_vec: Vector3 = p1 - p0
+		var seg_len: float = seg_vec.length() + 0.6
+		var fwd: Vector3 = Vector3(seg_vec.x, 0.0, seg_vec.z).normalized()
+		var right: Vector3 = fwd.cross(Vector3.UP).normalized()
+		var yaw: float = atan2(-fwd.x, -fwd.z)
+
+		# Side rock walls with collision
+		for side: float in [-1.0, 1.0]:
+			var wall: StaticBody3D = StaticBody3D.new()
+			wall.collision_layer = 1
+			wall.position = pm + right * (side * (clear_hw + 1.6)) + Vector3(0.0, clear_h * 0.5 - 0.3, 0.0)
+			wall.rotation.y = yaw
+			tun_root.add_child(wall)
+			var wmi: MeshInstance3D = MeshInstance3D.new()
+			var wbm: BoxMesh = BoxMesh.new()
+			wbm.size = Vector3(3.2, clear_h + 1.2, seg_len)
+			wmi.mesh = wbm
+			wmi.material_override = _mat_rock_tunnel
+			wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			wall.add_child(wmi)
+			var wc: CollisionShape3D = CollisionShape3D.new()
+			var wbs: BoxShape3D = BoxShape3D.new()
+			wbs.size = wbm.size
+			wc.shape = wbs
+			wall.add_child(wc)
+
+		# Rugged arched rocky roof overhead (generous clearance >= 5.6m)
+		var roof: MeshInstance3D = MeshInstance3D.new()
+		var rbm: BoxMesh = BoxMesh.new()
+		rbm.size = Vector3(clear_hw * 2.0 + 7.2, 4.4, seg_len)
+		roof.mesh = rbm
+		roof.position = pm + Vector3(0.0, clear_h + 2.2, 0.0)
+		roof.rotation.y = yaw
+		roof.material_override = _mat_rock_tunnel
+		roof.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		tun_root.add_child(roof)
+
+		# Warm amber interior tunnel lights every 2 segments
+		if i % 2 == 1:
+			var lamp: OmniLight3D = OmniLight3D.new()
+			lamp.position = curve.sample_baked(dm) + Vector3(0.0, clear_h - 0.65, 0.0)
+			lamp.light_color = Color(1.0, 0.64, 0.26)
+			lamp.light_energy = 3.2
+			lamp.omni_range = 16.0
+			lamp.shadow_enabled = false
+			tun_root.add_child(lamp)
+
+
+func _build_alpine_rock_gallery(parent: Node3D, curve: Curve3D, c_len: float, half_w: float, open_side: float = -1.0) -> void:
+	var gal_root: Node3D = Node3D.new()
+	gal_root.name = "AlpineRockGallery"
+	gal_root.add_to_group("gt_rock_tunnels")
+	gal_root.add_to_group("gt_hero_vistas")
+	parent.add_child(gal_root)
+
+	var d_start: float = c_len * 0.18
+	var d_end: float = c_len * 0.42
+	var segs: int = 10
+	var clear_hw: float = half_w + 1.5
+	var clear_h: float = 5.8
+	var concrete_mat: Material = _mat_bridge
+	var rock_side: float = -open_side
+	for i: int in range(segs):
+		var d0: float = lerpf(d_start, d_end, float(i) / float(segs))
+		var d1: float = lerpf(d_start, d_end, float(i + 1) / float(segs))
+		var p0: Vector3 = curve.sample_baked(d0)
+		var p1: Vector3 = curve.sample_baked(d1)
+		var pm: Vector3 = (p0 + p1) * 0.5
+		var seg_vec: Vector3 = p1 - p0
+		var seg_len: float = seg_vec.length() + 0.5
+		var fwd: Vector3 = Vector3(seg_vec.x, 0.0, seg_vec.z).normalized()
+		var right: Vector3 = fwd.cross(Vector3.UP).normalized()
+		var yaw: float = atan2(-fwd.x, -fwd.z)
+
+		# Solid mountain rock retaining wall on cliff side (-open_side)
+		var wall: StaticBody3D = StaticBody3D.new()
+		wall.collision_layer = 1
+		wall.position = pm + right * (rock_side * (clear_hw + 1.5)) + Vector3(0.0, clear_h * 0.5 - 0.2, 0.0)
+		wall.rotation.y = yaw
+		gal_root.add_child(wall)
+		var wmi: MeshInstance3D = MeshInstance3D.new()
+		var wbm: BoxMesh = BoxMesh.new()
+		wbm.size = Vector3(3.0, clear_h + 1.4, seg_len)
+		wmi.mesh = wbm
+		wmi.material_override = _mat_rock_tunnel
+		wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		wall.add_child(wmi)
+		var wc: CollisionShape3D = CollisionShape3D.new()
+		var wbs: BoxShape3D = BoxShape3D.new()
+		wbs.size = wbm.size
+		wc.shape = wbs
+		wall.add_child(wc)
+
+		# Open-sided colonnade pillar on abyss side (open_side) so light shafts rake across the road!
+		var pil: StaticBody3D = StaticBody3D.new()
+		pil.collision_layer = 1
+		pil.position = p0 + right * (open_side * (clear_hw + 0.45)) + Vector3(0.0, clear_h * 0.5 - 0.2, 0.0)
+		pil.rotation.y = yaw
+		gal_root.add_child(pil)
+		var pmi: MeshInstance3D = MeshInstance3D.new()
+		var pbm: BoxMesh = BoxMesh.new()
+		pbm.size = Vector3(0.95, clear_h + 0.8, 1.05)
+		pmi.mesh = pbm
+		pmi.material_override = concrete_mat
+		pmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pil.add_child(pmi)
+		var pc: CollisionShape3D = CollisionShape3D.new()
+		var pbs: BoxShape3D = BoxShape3D.new()
+		pbs.size = pbm.size
+		pc.shape = pbs
+		pil.add_child(pc)
+
+		# Heavy overhanging slab roof
+		var roof: MeshInstance3D = MeshInstance3D.new()
+		var rbm: BoxMesh = BoxMesh.new()
+		rbm.size = Vector3(clear_hw * 2.0 + 4.8, 2.2, seg_len)
+		roof.mesh = rbm
+		roof.position = pm + Vector3(0.0, clear_h + 1.0, 0.0)
+		roof.rotation.y = yaw
+		roof.material_override = concrete_mat
+		roof.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		gal_root.add_child(roof)
+
+		# Subtle warm gallery ceiling lamps so rock gallery stays architectural & legible
+		if i % 3 == 1:
+			var glamp: OmniLight3D = OmniLight3D.new()
+			glamp.position = pm + Vector3(0.0, clear_h - 0.55, 0.0)
+			glamp.light_color = Color(1.0, 0.80, 0.52)
+			glamp.light_energy = 2.2
+			glamp.omni_range = 18.0
+			glamp.shadow_enabled = false
+			gal_root.add_child(glamp)
+
+
+func _build_aegean_windmill(parent: Node3D, vf: Dictionary) -> void:
+	var pos: Vector3 = vf.get("pos", Vector3.ZERO) as Vector3
+	if pos == Vector3.ZERO:
+		return
+	var root: Node3D = Node3D.new()
+	root.name = "AegeanWindmill"
+	root.add_to_group("gt_hero_vistas")
+	var sy: float = float(peninsula.sample_world_terrain(pos.x, pos.z)["y"])
+	root.position = Vector3(pos.x, sy - 0.5, pos.z)
+	root.rotation.y = float(vf.get("yaw", 0.0)) + PI * 0.25
+	parent.add_child(root)
+
+	var white_mat: ShaderMaterial = ShaderMaterial.new()
+	white_mat.shader = ARCH_SHADER
+	white_mat.set_shader_parameter("mat_style", 0)
+	white_mat.set_shader_parameter("base_color", Color(0.93, 0.91, 0.85))
+	white_mat.set_shader_parameter("alt_color", Color(0.76, 0.72, 0.64))
+	white_mat.set_shader_parameter("ao_strength", 0.28)
+	white_mat.set_shader_parameter("rough_base", 0.90)
+	var blue_mat: StandardMaterial3D = StandardMaterial3D.new()
+	blue_mat.albedo_color = Color(0.18, 0.42, 0.68)
+	blue_mat.roughness = 0.72
+	var sail_mat: StandardMaterial3D = StandardMaterial3D.new()
+	sail_mat.albedo_color = Color(0.96, 0.93, 0.82)
+	sail_mat.roughness = 0.82
+
+	var tower: MeshInstance3D = MeshInstance3D.new()
+	var tm: CylinderMesh = CylinderMesh.new()
+	tm.bottom_radius = 4.2
+	tm.top_radius = 3.0
+	tm.height = 12.5
+	tm.radial_segments = 10
+	tower.mesh = tm
+	tower.position = Vector3(0.0, 6.25, 0.0)
+	tower.material_override = white_mat
+	tower.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(tower)
+
+	var cap: MeshInstance3D = MeshInstance3D.new()
+	var cm: CylinderMesh = CylinderMesh.new()
+	cm.bottom_radius = 3.4
+	cm.top_radius = 0.3
+	cm.height = 3.6
+	cm.radial_segments = 10
+	cap.mesh = cm
+	cap.position = Vector3(0.0, 14.3, 0.0)
+	cap.material_override = blue_mat
+	cap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(cap)
+
+	var hub: Node3D = Node3D.new()
+	hub.name = "WindmillBlades"
+	hub.add_to_group("rotating_windmills")
+	_windmill_hubs.append(hub)
+	hub.position = Vector3(0.0, 11.8, 3.55)
+	root.add_child(hub)
+	for bi: int in range(4):
+		var blade_wrap: Node3D = Node3D.new()
+		blade_wrap.rotation.z = float(bi) * (PI * 0.5)
+		hub.add_child(blade_wrap)
+		var spar: MeshInstance3D = MeshInstance3D.new()
+		var sbm: BoxMesh = BoxMesh.new()
+		sbm.size = Vector3(0.28, 7.6, 0.16)
+		spar.mesh = sbm
+		spar.position = Vector3(0.0, 3.8, 0.0)
+		spar.material_override = _mat_wood
+		spar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		blade_wrap.add_child(spar)
+		var cloth: MeshInstance3D = MeshInstance3D.new()
+		var cbm: BoxMesh = BoxMesh.new()
+		cbm.size = Vector3(1.15, 5.4, 0.06)
+		cloth.mesh = cbm
+		cloth.position = Vector3(0.55, 4.4, 0.06)
+		cloth.material_override = sail_mat
+		cloth.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		blade_wrap.add_child(cloth)
+
+	var lamp: OmniLight3D = OmniLight3D.new()
+	lamp.position = Vector3(0.0, 3.0, 4.6)
+	lamp.light_color = Color(1.0, 0.72, 0.34)
+	lamp.light_energy = 2.4
+	lamp.omni_range = 16.0
+	lamp.shadow_enabled = false
+	lamp.set_meta("base_energy", 2.6)
+	lamp.add_to_group("dusk_lights")
+	root.add_child(lamp)
+
+
+func _build_red_rock_arch(parent: Node3D, vf: Dictionary) -> void:
+	var pos: Vector3 = vf.get("pos", Vector3.ZERO) as Vector3
+	if pos == Vector3.ZERO:
+		return
+	var root: Node3D = Node3D.new()
+	root.name = "RedRockArch"
+	root.add_to_group("gt_hero_vistas")
+	var sy: float = float(peninsula.sample_world_terrain(pos.x, pos.z)["y"])
+	var arch_yaw: float = float(vf.get("yaw", 0.0)) + PI * 0.35
+	var ax: Vector3 = Basis(Vector3.UP, arch_yaw) * Vector3(12.2, 0.0, 0.0)
+	var sy_l: float = float(peninsula.sample_world_terrain(pos.x - ax.x, pos.z - ax.z)["y"])
+	var sy_r: float = float(peninsula.sample_world_terrain(pos.x + ax.x, pos.z + ax.z)["y"])
+	var sy_min: float = minf(sy, minf(sy_l, sy_r))
+	root.position = Vector3(pos.x, sy_min - 4.0, pos.z)
+	root.rotation.y = arch_yaw
+	parent.add_child(root)
+
+	var terra_hi: ShaderMaterial = ShaderMaterial.new()
+	terra_hi.shader = ARCH_SHADER
+	terra_hi.set_shader_parameter("mat_style", 5)
+	terra_hi.set_shader_parameter("base_color", Color(0.70, 0.35, 0.20))
+	terra_hi.set_shader_parameter("alt_color", Color(0.49, 0.23, 0.14))
+	terra_hi.set_shader_parameter("ao_strength", 0.22)
+	terra_hi.set_shader_parameter("rough_base", 0.94)
+	var terra_lo: ShaderMaterial = ShaderMaterial.new()
+	terra_lo.shader = ARCH_SHADER
+	terra_lo.set_shader_parameter("mat_style", 5)
+	terra_lo.set_shader_parameter("base_color", Color(0.56, 0.27, 0.16))
+	terra_lo.set_shader_parameter("alt_color", Color(0.38, 0.18, 0.11))
+	terra_lo.set_shader_parameter("ao_strength", 0.28)
+	terra_lo.set_shader_parameter("rough_base", 0.96)
+
+	var top_h: float = maxf(24.0, (sy - sy_min) + 22.0)
+	# Twin tapered sandstone buttresses anchored below the lowest leg terrain height
+	for side: float in [-1.0, 1.0]:
+		var leg: MeshInstance3D = MeshInstance3D.new()
+		var lcm: CylinderMesh = CylinderMesh.new()
+		lcm.top_radius = 4.0
+		lcm.bottom_radius = 6.2
+		lcm.height = top_h + 12.0
+		lcm.radial_segments = 6
+		leg.mesh = lcm
+		leg.position = Vector3(side * 12.2, (top_h + 12.0) * 0.5 - 10.0, 0.0)
+		leg.rotation.z = side * 0.12
+		leg.material_override = terra_lo
+		leg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(leg)
+
+		var shoulder: MeshInstance3D = MeshInstance3D.new()
+		var scm: CylinderMesh = CylinderMesh.new()
+		scm.top_radius = 3.6
+		scm.bottom_radius = 4.6
+		scm.height = 10.0
+		scm.radial_segments = 6
+		shoulder.mesh = scm
+		shoulder.position = Vector3(side * 7.8, top_h - 1.5, 0.0)
+		shoulder.rotation.z = side * 0.58
+		shoulder.material_override = terra_hi
+		shoulder.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(shoulder)
+
+	var span: MeshInstance3D = MeshInstance3D.new()
+	var spcm: CylinderMesh = CylinderMesh.new()
+	spcm.top_radius = 3.3
+	spcm.bottom_radius = 3.7
+	spcm.height = 19.0
+	spcm.radial_segments = 6
+	span.mesh = spcm
+	span.position = Vector3(0.0, top_h + 1.6, 0.0)
+	span.rotation.z = PI * 0.5
+	span.material_override = terra_hi
+	span.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(span)
+
+
+func _build_firewatch_tower(parent: Node3D, vf: Dictionary) -> void:
+	var pos: Vector3 = vf.get("pos", Vector3.ZERO) as Vector3
+	if pos == Vector3.ZERO:
+		return
+	var root: Node3D = Node3D.new()
+	root.name = "FirewatchTower"
+	root.add_to_group("gt_hero_vistas")
+	var sy: float = float(peninsula.sample_world_terrain(pos.x, pos.z)["y"])
+	root.position = Vector3(pos.x, sy - 0.8, pos.z)
+	root.rotation.y = float(vf.get("yaw", 0.0)) + PI * 0.25
+	parent.add_child(root)
+
+	var timber_dark: StandardMaterial3D = StandardMaterial3D.new()
+	timber_dark.albedo_color = Color(0.28, 0.19, 0.13)
+	timber_dark.roughness = 0.92
+	var cabin_mat: StandardMaterial3D = StandardMaterial3D.new()
+	cabin_mat.albedo_color = Color(0.58, 0.54, 0.45)
+	cabin_mat.roughness = 0.86
+	var glass_glow: StandardMaterial3D = StandardMaterial3D.new()
+	glass_glow.albedo_color = Color(1.0, 0.78, 0.36)
+	glass_glow.emission_enabled = true
+	glass_glow.emission = Color(1.0, 0.68, 0.24)
+	glass_glow.emission_energy_multiplier = 2.6
+
+	# 4 splayed heavy timber stilts + cross landings
+	for sx: float in [-1.0, 1.0]:
+		for sz: float in [-1.0, 1.0]:
+			var stilt: MeshInstance3D = MeshInstance3D.new()
+			var sbm: BoxMesh = BoxMesh.new()
+			sbm.size = Vector3(0.42, 13.5, 0.42)
+			stilt.mesh = sbm
+			stilt.position = Vector3(sx * 2.15, 6.6, sz * 2.15)
+			stilt.rotation = Vector3(-sz * 0.06, 0.0, sx * 0.06)
+			stilt.material_override = timber_dark
+			stilt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(stilt)
+
+	var deck: MeshInstance3D = MeshInstance3D.new()
+	var dbm: BoxMesh = BoxMesh.new()
+	dbm.size = Vector3(5.8, 0.4, 5.8)
+	deck.mesh = dbm
+	deck.position = Vector3(0.0, 13.1, 0.0)
+	deck.material_override = timber_dark
+	deck.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(deck)
+
+	var cab: MeshInstance3D = MeshInstance3D.new()
+	var cbm: BoxMesh = BoxMesh.new()
+	cbm.size = Vector3(3.8, 2.8, 3.8)
+	cab.mesh = cbm
+	cab.position = Vector3(0.0, 14.7, 0.0)
+	cab.material_override = cabin_mat
+	cab.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(cab)
+
+	var win_band: MeshInstance3D = MeshInstance3D.new()
+	var wbm: BoxMesh = BoxMesh.new()
+	wbm.size = Vector3(3.96, 1.05, 3.96)
+	win_band.mesh = wbm
+	win_band.position = Vector3(0.0, 15.0, 0.0)
+	win_band.material_override = glass_glow
+	win_band.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(win_band)
+
+	var roof: MeshInstance3D = MeshInstance3D.new()
+	var rm: CylinderMesh = CylinderMesh.new()
+	rm.bottom_radius = 3.55
+	rm.top_radius = 0.25
+	rm.height = 1.9
+	rm.radial_segments = 4
+	roof.mesh = rm
+	roof.position = Vector3(0.0, 17.0, 0.0)
+	roof.rotation.y = PI * 0.25
+	roof.material_override = timber_dark
+	roof.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(roof)
+
+	var lamp: OmniLight3D = OmniLight3D.new()
+	lamp.position = Vector3(0.0, 15.2, 0.0)
+	lamp.light_color = Color(1.0, 0.68, 0.26)
+	lamp.light_energy = 3.0
+	lamp.omni_range = 24.0
+	lamp.shadow_enabled = false
+	lamp.set_meta("base_energy", 3.4)
+	lamp.add_to_group("dusk_lights")
+	root.add_child(lamp)
+
+
+func _build_lagoon_stilt_pier(parent: Node3D, vf: Dictionary) -> void:
+	var pos: Vector3 = vf.get("pos", Vector3.ZERO) as Vector3
+	if pos == Vector3.ZERO:
+		return
+	var root: Node3D = Node3D.new()
+	root.name = "LagoonStiltPier"
+	root.add_to_group("gt_hero_vistas")
+	root.position = Vector3(pos.x, GrandTourRules.OCEAN_Y + 0.55, pos.z)
+	root.rotation.y = float(vf.get("yaw", 0.0)) + PI * 0.5
+	parent.add_child(root)
+
+	# Weathered timber boardwalk + stilts
+	var plank: MeshInstance3D = MeshInstance3D.new()
+	var pbm: BoxMesh = BoxMesh.new()
+	pbm.size = Vector3(22.0, 0.32, 3.6)
+	plank.mesh = pbm
+	plank.position = Vector3(0.0, 1.0, 0.0)
+	plank.material_override = _mat_wood
+	plank.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(plank)
+	for px: float in [-9.0, -3.0, 3.0, 9.0]:
+		for pz: float in [-1.5, 1.5]:
+			var pile: MeshInstance3D = MeshInstance3D.new()
+			var pm: CylinderMesh = CylinderMesh.new()
+			pm.top_radius = 0.22
+			pm.bottom_radius = 0.26
+			pm.height = 4.5
+			pm.radial_segments = 6
+			pile.mesh = pm
+			pile.position = Vector3(px, -0.5, pz)
+			pile.material_override = _mat_wood
+			pile.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(pile)
+
+	var shack: Node3D = HARBOR_FISH_SHED_MODEL.instantiate() as Node3D
+	shack.position = Vector3(6.5, 1.15, 0.0)
+	shack.rotation.y = PI * 0.5
+	root.add_child(shack)
+
+	var lamp: OmniLight3D = OmniLight3D.new()
+	lamp.position = Vector3(-9.5, 3.0, 0.0)
+	lamp.light_color = Color(1.0, 0.72, 0.34)
+	lamp.light_energy = 2.6
+	lamp.omni_range = 18.0
+	lamp.shadow_enabled = false
+	lamp.set_meta("base_energy", 2.8)
+	lamp.add_to_group("dusk_lights")
+	root.add_child(lamp)
+
+	for bi: int in range(2):
+		var bw: Node3D = BOBBING_BOAT_SCRIPT.new() as Node3D
+		bw.position = Vector3(-6.0 + float(bi) * 14.0, -0.45, 5.5 + float(bi) * 2.5)
+		bw.rotation.y = 0.35 + float(bi) * 0.9
+		root.add_child(bw)
+		bw.add_child(FISHING_BOAT_MODEL.instantiate() as Node3D)
+
+
+func _build_finish_cape_plaza(parent: Node3D, chunk: Dictionary) -> void:
+	var curve: Curve3D = chunk["curve"] as Curve3D
+	var c_len: float = float(chunk["length_m"])
+	var dist: float = maxf(24.0, c_len - 18.0)
+	var p: Vector3 = curve.sample_baked(dist)
+	var p0: Vector3 = curve.sample_baked(maxf(0.0, dist - 4.0))
+	var fwd: Vector3 = Vector3(p.x - p0.x, 0.0, p.z - p0.z)
+	if fwd.length_squared() < 0.0001:
+		fwd = Vector3(0.0, 0.0, -1.0)
+	fwd = fwd.normalized()
+	var yaw: float = atan2(-fwd.x, -fwd.z)
+
+	_finish_pos = p
+	_has_finish_pos = true
+
+	var f_root: Node3D = Node3D.new()
+	f_root.name = "NorthCapeFinishPlaza"
+	f_root.add_to_group("gt_finish_landmark")
+	f_root.add_to_group("gt_hero_vistas")
+	f_root.position = Vector3(p.x, p.y + 0.05, p.z)
+	f_root.rotation.y = yaw
+	parent.add_child(f_root)
+
+	# 1. Cobble/flagstone cliffside turnaround plaza (26m x 30m) + deep plinth + collision
+	var cobble_mat: ShaderMaterial = ShaderMaterial.new()
+	cobble_mat.shader = ARCH_SHADER
+	cobble_mat.set_shader_parameter("mat_style", 3)
+	cobble_mat.set_shader_parameter("base_color", Color(0.74, 0.70, 0.62))
+	cobble_mat.set_shader_parameter("alt_color", Color(0.54, 0.50, 0.43))
+	cobble_mat.set_shader_parameter("ao_strength", 0.0)
+	cobble_mat.set_shader_parameter("rough_base", 0.92)
+
+	var plinth_mat: ShaderMaterial = ShaderMaterial.new()
+	plinth_mat.shader = ARCH_SHADER
+	plinth_mat.set_shader_parameter("mat_style", 2)
+	plinth_mat.set_shader_parameter("base_color", Color(0.56, 0.54, 0.50))
+	plinth_mat.set_shader_parameter("alt_color", Color(0.38, 0.36, 0.34))
+	plinth_mat.set_shader_parameter("ao_strength", 0.25)
+	plinth_mat.set_shader_parameter("rough_base", 0.95)
+
+	var pad_body: StaticBody3D = StaticBody3D.new()
+	pad_body.collision_layer = 1
+	pad_body.add_to_group("surface_dirt")
+	f_root.add_child(pad_body)
+	var pad_mi: MeshInstance3D = MeshInstance3D.new()
+	var pad_bm: BoxMesh = BoxMesh.new()
+	pad_bm.size = Vector3(26.0, 0.34, 30.0)
+	pad_mi.mesh = pad_bm
+	pad_mi.position = Vector3(0.0, -0.17, 0.0)
+	pad_mi.material_override = cobble_mat
+	pad_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pad_body.add_child(pad_mi)
+	var plinth_mi: MeshInstance3D = MeshInstance3D.new()
+	var plinth_bm: BoxMesh = BoxMesh.new()
+	plinth_bm.size = Vector3(25.6, 8.0, 29.6)
+	plinth_mi.mesh = plinth_bm
+	plinth_mi.position = Vector3(0.0, -4.34, 0.0)
+	plinth_mi.material_override = plinth_mat
+	plinth_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pad_body.add_child(plinth_mi)
+	var pad_col: CollisionShape3D = CollisionShape3D.new()
+	var pad_bs: BoxShape3D = BoxShape3D.new()
+	pad_bs.size = Vector3(26.0, 0.36, 30.0)
+	pad_col.shape = pad_bs
+	pad_col.position = Vector3(0.0, -0.17, 0.0)
+	pad_body.add_child(pad_col)
+
+	# 2. Timber FINISH ARCH spanning the highway entrance (local +Z side)
+	var arch_z: float = 12.2
+	for px: float in [-5.5, 5.5]:
+		var post: MeshInstance3D = MeshInstance3D.new()
+		var pbm: BoxMesh = BoxMesh.new()
+		pbm.size = Vector3(0.46, 5.6, 0.46)
+		post.mesh = pbm
+		post.position = Vector3(px, 2.8, arch_z)
+		post.material_override = _mat_wood
+		post.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		f_root.add_child(post)
+	var beam: MeshInstance3D = MeshInstance3D.new()
+	var bbm: BoxMesh = BoxMesh.new()
+	bbm.size = Vector3(12.2, 0.72, 0.56)
+	beam.mesh = bbm
+	beam.position = Vector3(0.0, 5.65, arch_z)
+	beam.material_override = _mat_wood
+	beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	f_root.add_child(beam)
+
+	var banner_mat: StandardMaterial3D = StandardMaterial3D.new()
+	banner_mat.albedo_color = Color(0.76, 0.20, 0.14)
+	banner_mat.roughness = 0.76
+	var banner: MeshInstance3D = MeshInstance3D.new()
+	var bn_bm: BoxMesh = BoxMesh.new()
+	bn_bm.size = Vector3(10.8, 1.45, 0.22)
+	banner.mesh = bn_bm
+	banner.position = Vector3(0.0, 5.62, arch_z + 0.30)
+	banner.material_override = banner_mat
+	banner.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	f_root.add_child(banner)
+
+	var fin_name_lbl: String = str(peninsula.get_expedition_def().get("finish_name", "North Cape Lighthouse")).to_upper()
+	var total_disp_km: float = float(peninsula.get_finish_chunk_index()) * (GrandTourRules.CHUNK_LEN_BASE / 1000.0) * peninsula.get_display_scale()
+	var banner_txt: String = "%s\nGRAND TOUR FINISH — %.0f KM" % [fin_name_lbl, total_disp_km]
+	for side_z: float in [0.44, -0.44]:
+		var lbl: Label3D = Label3D.new()
+		lbl.text = banner_txt
+		lbl.font_size = 76
+		lbl.pixel_size = 0.0074
+		lbl.outline_size = 14
+		lbl.position = Vector3(0.0, 5.62, arch_z + side_z)
+		if side_z < 0.0:
+			lbl.rotation.y = PI
+		lbl.modulate = Color(1.0, 0.92, 0.58)
+		f_root.add_child(lbl)
+
+	# Warm festoon bulbs along finish arch
+	var bulb_mat: StandardMaterial3D = StandardMaterial3D.new()
+	bulb_mat.albedo_color = Color(1.0, 0.90, 0.52)
+	bulb_mat.emission_enabled = true
+	bulb_mat.emission = Color(1.0, 0.78, 0.34)
+	bulb_mat.emission_energy_multiplier = 3.2
+	for bi: int in range(7):
+		var bx: float = lerpf(-4.2, 4.2, float(bi) / 6.0)
+		var b_mi: MeshInstance3D = MeshInstance3D.new()
+		var b_sm: SphereMesh = SphereMesh.new()
+		b_sm.radius = 0.14
+		b_sm.height = 0.28
+		b_sm.radial_segments = 6
+		b_sm.rings = 3
+		b_mi.mesh = b_sm
+		b_mi.position = Vector3(bx, 5.05, arch_z + 0.20)
+		b_mi.material_override = bulb_mat
+		b_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		f_root.add_child(b_mi)
+	var arch_light: OmniLight3D = OmniLight3D.new()
+	arch_light.position = Vector3(0.0, 4.6, arch_z + 1.2)
+	arch_light.light_color = Color(1.0, 0.78, 0.38)
+	arch_light.light_energy = 3.4
+	arch_light.omni_range = 24.0
+	arch_light.shadow_enabled = false
+	arch_light.set_meta("base_energy", 3.4)
+	arch_light.add_to_group("dusk_lights")
+	f_root.add_child(arch_light)
+
+	# 3. Iconic 1.25x North Cape Lighthouse overlooking the northern sea
+	var lh_holder: Node3D = Node3D.new()
+	lh_holder.position = Vector3(-9.2, 0.0, -9.8)
+	lh_holder.scale = Vector3(1.25, 1.25, 1.25)
+	f_root.add_child(lh_holder)
+	var tower: Node3D = LIGHTHOUSE_TOWER_MODEL.instantiate() as Node3D
+	lh_holder.add_child(tower)
+	var beacon: Node3D = LIGHTHOUSE_BEACON_SCRIPT.new() as Node3D
+	beacon.position = Vector3(0.0, 12.2, 0.0)
+	lh_holder.add_child(beacon)
+	var lh_bulb: MeshInstance3D = MeshInstance3D.new()
+	var lh_sm: SphereMesh = SphereMesh.new()
+	lh_sm.radius = 0.70
+	lh_sm.height = 1.4
+	lh_bulb.mesh = lh_sm
+	lh_bulb.material_override = bulb_mat
+	lh_bulb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	beacon.add_child(lh_bulb)
+
+	# 4. Timber end-of-road balustrade overlooking the horizon (-Z edge) + 2 scenic benches + campfire
+	var rail_top: MeshInstance3D = MeshInstance3D.new()
+	var rt_bm: BoxMesh = BoxMesh.new()
+	rt_bm.size = Vector3(24.0, 0.22, 0.24)
+	rail_top.mesh = rt_bm
+	rail_top.position = Vector3(0.0, 1.02, -14.2)
+	rail_top.material_override = _mat_wood
+	rail_top.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	f_root.add_child(rail_top)
+	for rx_i: int in range(7):
+		var rx: float = lerpf(-11.5, 11.5, float(rx_i) / 6.0)
+		var rp: MeshInstance3D = MeshInstance3D.new()
+		var rp_bm: BoxMesh = BoxMesh.new()
+		rp_bm.size = Vector3(0.24, 1.05, 0.24)
+		rp.mesh = rp_bm
+		rp.position = Vector3(rx, 0.52, -14.2)
+		rp.material_override = _mat_wood
+		rp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		f_root.add_child(rp)
+
+	for b_off_x: float in [-4.5, 4.5]:
+		var bench: StaticBody3D = SCENIC_BENCH_SCRIPT.new() as StaticBody3D
+		bench.position = Vector3(b_off_x, 0.0, -11.8)
+		bench.rotation.y = 0.0
+		f_root.add_child(bench)
+		var seat: MeshInstance3D = MeshInstance3D.new()
+		var sbm: BoxMesh = BoxMesh.new()
+		sbm.size = Vector3(1.8, 0.14, 0.56)
+		seat.mesh = sbm
+		seat.position = Vector3(0.0, 0.46, 0.0)
+		seat.material_override = _mat_wood
+		seat.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		bench.add_child(seat)
+		var back: MeshInstance3D = MeshInstance3D.new()
+		var bk_bm: BoxMesh = BoxMesh.new()
+		bk_bm.size = Vector3(1.8, 0.46, 0.10)
+		back.mesh = bk_bm
+		back.position = Vector3(0.0, 0.78, 0.24)
+		back.material_override = _mat_wood
+		back.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		bench.add_child(back)
+		var bcol: CollisionShape3D = CollisionShape3D.new()
+		var bbs: BoxShape3D = BoxShape3D.new()
+		bbs.size = Vector3(1.9, 1.0, 0.7)
+		bcol.shape = bbs
+		bcol.position = Vector3(0.0, 0.5, 0.0)
+		bench.add_child(bcol)
+
+	# Warm celebratory stone fire ring + ember logs on the east terrace edge
+	var fire_pos: Vector3 = Vector3(8.2, 0.0, -9.2)
+	var ring_mi: MeshInstance3D = MeshInstance3D.new()
+	var r_cm: CylinderMesh = CylinderMesh.new()
+	r_cm.top_radius = 1.05
+	r_cm.bottom_radius = 1.18
+	r_cm.height = 0.36
+	r_cm.radial_segments = 8
+	ring_mi.mesh = r_cm
+	ring_mi.position = fire_pos + Vector3(0.0, 0.18, 0.0)
+	ring_mi.material_override = plinth_mat
+	ring_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	f_root.add_child(ring_mi)
+	var ember_mat: StandardMaterial3D = StandardMaterial3D.new()
+	ember_mat.albedo_color = Color(0.95, 0.38, 0.08)
+	ember_mat.emission_enabled = true
+	ember_mat.emission = Color(1.0, 0.42, 0.10)
+	ember_mat.emission_energy_multiplier = 3.8
+	var ember_mi: MeshInstance3D = MeshInstance3D.new()
+	var em_cm: CylinderMesh = CylinderMesh.new()
+	em_cm.top_radius = 0.62
+	em_cm.bottom_radius = 0.72
+	em_cm.height = 0.20
+	em_cm.radial_segments = 8
+	ember_mi.mesh = em_cm
+	ember_mi.position = fire_pos + Vector3(0.0, 0.30, 0.0)
+	ember_mi.material_override = ember_mat
+	ember_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	f_root.add_child(ember_mi)
+	for li: int in range(3):
+		var log_mi: MeshInstance3D = MeshInstance3D.new()
+		var lg_bm: BoxMesh = BoxMesh.new()
+		lg_bm.size = Vector3(1.15, 0.18, 0.20)
+		log_mi.mesh = lg_bm
+		log_mi.position = fire_pos + Vector3(0.0, 0.40, 0.0)
+		log_mi.rotation = Vector3(0.0, float(li) * 1.05, 0.22)
+		log_mi.material_override = _mat_wood
+		log_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		f_root.add_child(log_mi)
+	var fire_light: OmniLight3D = OmniLight3D.new()
+	fire_light.position = fire_pos + Vector3(0.0, 1.2, 0.0)
+	fire_light.light_color = Color(1.0, 0.56, 0.22)
+	fire_light.light_energy = 3.2
+	fire_light.omni_range = 16.0
+	fire_light.shadow_enabled = false
+	fire_light.set_meta("base_energy", 3.2)
+	fire_light.add_to_group("dusk_lights")
+	f_root.add_child(fire_light)
+
+
+func _build_headland_lighthouse(parent: Node3D, chunk: Dictionary) -> void:
+	var hl_pos: Vector3 = chunk.get("headland_pos", Vector3.ZERO) as Vector3
+	if hl_pos == Vector3.ZERO:
+		return
+	var lh_root: Node3D = Node3D.new()
+	lh_root.name = "HeadlandLighthouse"
+	lh_root.add_to_group("gt_headland_lighthouses")
+	lh_root.add_to_group("gt_hero_vistas")
+	var sample_hl: Dictionary = peninsula.sample_world_terrain(hl_pos.x, hl_pos.z)
+	lh_root.position = Vector3(hl_pos.x, float(sample_hl["y"]) - 0.4, hl_pos.z)
+	parent.add_child(lh_root)
+
+	var tower: Node3D = LIGHTHOUSE_TOWER_MODEL.instantiate() as Node3D
+	lh_root.add_child(tower)
+
+	var beacon: Node3D = LIGHTHOUSE_BEACON_SCRIPT.new() as Node3D
+	beacon.position = Vector3(0.0, 12.2, 0.0)
+	lh_root.add_child(beacon)
+	var bulb: MeshInstance3D = MeshInstance3D.new()
+	var bsm: SphereMesh = SphereMesh.new()
+	bsm.radius = 0.65
+	bsm.height = 1.3
+	bulb.mesh = bsm
+	var bmat: StandardMaterial3D = StandardMaterial3D.new()
+	bmat.albedo_color = Color(1.0, 0.90, 0.56)
+	bmat.emission_enabled = true
+	bmat.emission = Color(1.0, 0.84, 0.42)
+	bmat.emission_energy_multiplier = 4.0
+	bulb.material_override = bmat
+	bulb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	beacon.add_child(bulb)
+	var spot: SpotLight3D = SpotLight3D.new()
+	spot.light_color = Color(1.0, 0.82, 0.46)
+	spot.light_energy = 8.0
+	spot.spot_range = 120.0
+	spot.spot_angle = 22.0
+	spot.shadow_enabled = false
+	beacon.add_child(spot)
+
+	var cottage: Node3D = STONE_COTTAGE_MODEL.instantiate() as Node3D
+	cottage.position = Vector3(6.8, -0.2, 3.2)
+	cottage.rotation.y = 0.65
+	lh_root.add_child(cottage)
+
+	var lamp: OmniLight3D = OmniLight3D.new()
+	lamp.position = Vector3(6.8, 2.8, 0.2)
+	lamp.light_color = Color(1.0, 0.66, 0.28)
+	lamp.light_energy = 2.6
+	lamp.omni_range = 18.0
+	lamp.shadow_enabled = false
+	lamp.set_meta("base_energy", 2.8)
+	lamp.add_to_group("dusk_lights")
+	lh_root.add_child(lamp)
+
+	# 2 bobbing fishing boats resting inside the adjacent crescent cove (on water_side!)
+	var wside: float = float(chunk.get("water_side", -1.0))
+	var cv_pos: Vector3 = chunk.get("cove_pos", hl_pos + Vector3(0.0, 0.0, 42.0)) as Vector3
+	for bi: int in range(2):
+		var boat_wrap: Node3D = BOBBING_BOAT_SCRIPT.new() as Node3D
+		boat_wrap.position = Vector3(cv_pos.x + wside * (14.0 + float(bi) * 18.0), GrandTourRules.OCEAN_Y + 0.05, cv_pos.z + (float(bi) - 0.5) * 22.0)
+		boat_wrap.rotation.y = 0.4 + float(bi) * 1.1
+		parent.add_child(boat_wrap)
+		var bm: Node3D = FISHING_BOAT_MODEL.instantiate() as Node3D
+		boat_wrap.add_child(bm)
+
+
+func _add_mesh_body(parent: Node3D, node_name: String, mesh: ArrayMesh, mat: Material, with_col: bool, group_name: String) -> Node3D:
+	if mesh == null or mesh.get_surface_count() == 0:
+		return null
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if with_col:
+		var sb: StaticBody3D = StaticBody3D.new()
+		sb.name = node_name
+		sb.collision_layer = 1
+		if not group_name.is_empty():
+			sb.add_to_group(group_name)
+		parent.add_child(sb)
+		sb.add_child(mi)
+		var col: CollisionShape3D = CollisionShape3D.new()
+		col.shape = mesh.create_trimesh_shape()
+		sb.add_child(col)
+		return sb
+	mi.name = node_name
+	parent.add_child(mi)
+	return mi
+
+
+func _build_bridge_structure(parent: Node3D, curve: Curve3D, c_len: float, half_w: float) -> void:
+	var b_root: Node3D = Node3D.new()
+	b_root.name = "ViaductStructure"
+	parent.add_child(b_root)
+
+	var segs: int = 18
+	for i: int in range(segs):
+		var d0: float = (float(i) / float(segs)) * c_len
+		var d1: float = (float(i + 1) / float(segs)) * c_len
+		var dm: float = (d0 + d1) * 0.5
+		var p0: Vector3 = curve.sample_baked(d0)
+		var p1: Vector3 = curve.sample_baked(d1)
+		var pm: Vector3 = (p0 + p1) * 0.5
+		var seg_vec: Vector3 = p1 - p0
+		var seg_len: float = seg_vec.length()
+		var fwd: Vector3 = Vector3(seg_vec.x, 0.0, seg_vec.z).normalized()
+		var right: Vector3 = fwd.cross(Vector3.UP).normalized()
+		var yaw: float = atan2(-fwd.x, -fwd.z)
+
+		# Twin parapet walls with collider
+		for side: float in [-1.0, 1.0]:
+			var wall: StaticBody3D = StaticBody3D.new()
+			wall.collision_layer = 1
+			wall.position = pm + right * (side * (half_w + 0.25)) + Vector3(0.0, 0.42, 0.0)
+			wall.rotation.y = yaw
+			b_root.add_child(wall)
+			var wmi: MeshInstance3D = MeshInstance3D.new()
+			var wbm: BoxMesh = BoxMesh.new()
+			wbm.size = Vector3(0.45, 0.88, seg_len + 0.2)
+			wmi.mesh = wbm
+			wmi.material_override = _mat_bridge
+			wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			wall.add_child(wmi)
+			var wc: CollisionShape3D = CollisionShape3D.new()
+			var wbs: BoxShape3D = BoxShape3D.new()
+			wbs.size = wbm.size
+			wc.shape = wbs
+			wall.add_child(wc)
+
+		# Concrete piers every 3 segments
+		if i % 3 == 1:
+			var pier: MeshInstance3D = MeshInstance3D.new()
+			var pbm: BoxMesh = BoxMesh.new()
+			pbm.size = Vector3(half_w * 1.6, 30.0, 2.2)
+			pier.mesh = pbm
+			pier.position = curve.sample_baked(dm) + Vector3(0.0, -15.2, 0.0)
+			pier.rotation.y = yaw
+			pier.material_override = _mat_bridge
+			pier.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			b_root.add_child(pier)
+
+
+func _build_dirt_fork(parent: Node3D, main_curve: Curve3D, fork_curve: Curve3D, salvage_kind: String) -> void:
+	var f_len: float = fork_curve.get_baked_length()
+	var hw: float = GrandTourRules.ROAD_WIDTH_FORK * 0.5
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var prev_l: Vector3 = Vector3.ZERO
+	var prev_r: Vector3 = Vector3.ZERO
+	var segs: int = 20
+	for i: int in range(segs + 1):
+		var u: float = float(i) / float(segs)
+		var d: float = u * f_len
+		var pos: Vector3 = fork_curve.sample_baked(d)
+		var p0: Vector3 = fork_curve.sample_baked(maxf(0.0, d - 1.5))
+		var p1: Vector3 = fork_curve.sample_baked(minf(f_len, d + 1.5))
+		var fwd: Vector3 = Vector3(p1.x - p0.x, 0.0, p1.z - p0.z)
+		if fwd.length_squared() < 0.0001:
+			fwd = Vector3(0.0, 0.0, -1.0)
+		fwd = fwd.normalized()
+		var right: Vector3 = fwd.cross(Vector3.UP).normalized()
+		# Offset outward from main highway right edge at entry/exit so fork never cuts across asphalt
+		var edge_shift: float = (1.0 - smoothstep(0.0, 0.14, u) * smoothstep(0.0, 0.14, 1.0 - u)) * (GrandTourRules.ROAD_WIDTH_MAIN * 0.5 + hw - 0.15)
+		var center: Vector3 = pos + right * edge_shift + Vector3(0.0, 0.02, 0.0)
+		var cur_l: Vector3 = center - right * hw
+		var cur_r: Vector3 = center + right * hw
+		if i > 0:
+			var fv0: float = float(i - 1) / float(segs)
+			_add_quad_uv(st, prev_l, prev_r, cur_r, cur_l, Vector2(0.0, fv0), Vector2(1.0, fv0), Vector2(1.0, u), Vector2(0.0, u))
+		prev_l = cur_l
+		prev_r = cur_r
+	st.generate_normals()
+	_add_mesh_body(parent, "ForkDirtSurface", st.commit(), _mat_dirt, true, "surface_dirt")
+
+	# Fork signpost at entrance
+	var sp: Vector3 = main_curve.sample_baked(main_curve.get_baked_length() * 0.14)
+	var sfwd: Vector3 = (main_curve.sample_baked(main_curve.get_baked_length() * 0.16) - sp)
+	sfwd.y = 0.0
+	if sfwd.length_squared() < 0.001:
+		sfwd = Vector3(0.0, 0.0, -1.0)
+	sfwd = sfwd.normalized()
+	var sright: Vector3 = sfwd.cross(Vector3.UP).normalized()
+	var sign_root: Node3D = Node3D.new()
+	sign_root.name = "ForkSignpost"
+	sign_root.position = sp + sright * 5.6
+	sign_root.rotation.y = atan2(-sfwd.x, -sfwd.z)
+	parent.add_child(sign_root)
+
+	var post: MeshInstance3D = MeshInstance3D.new()
+	var pm: BoxMesh = BoxMesh.new()
+	pm.size = Vector3(0.14, 2.4, 0.14)
+	post.mesh = pm
+	post.position = Vector3(0.0, 1.2, 0.0)
+	post.material_override = _mat_wood
+	post.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sign_root.add_child(post)
+
+	var board: MeshInstance3D = MeshInstance3D.new()
+	var bm: BoxMesh = BoxMesh.new()
+	bm.size = Vector3(2.4, 0.65, 0.08)
+	board.mesh = bm
+	board.position = Vector3(0.0, 2.25, 0.0)
+	board.material_override = _mat_sign_green
+	board.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sign_root.add_child(board)
+
+	var lbl: Label3D = Label3D.new()
+	lbl.text = "← MAIN HWY  |  DIRT CUT →"
+	lbl.font_size = 28
+	lbl.position = Vector3(0.0, 2.25, 0.06)
+	lbl.modulate = Color(0.98, 0.94, 0.82)
+	sign_root.add_child(lbl)
+
+	# Guaranteed salvage stash mid-shortcut
+	var mid_p: Vector3 = fork_curve.sample_baked(f_len * 0.5)
+	var salv: StaticBody3D = ROADSIDE_SALVAGE_SCRIPT.new() as StaticBody3D
+	salv.set("salvage_kind", salvage_kind)
+	salv.position = mid_p + Vector3(2.2, 0.08, 0.0)
+	parent.add_child(salv)
+
+
+func _spawn_km_post(parent: Node3D, pos: Vector3, fwd: Vector3, km_val: float, half_w: float) -> void:
+	var right: Vector3 = fwd.cross(Vector3.UP).normalized()
+	var root: Node3D = Node3D.new()
+	root.name = "KMPost_%.1f" % km_val
+	root.position = pos + right * (half_w + 1.45)
+	root.rotation.y = atan2(-fwd.x, -fwd.z)
+	parent.add_child(root)
+
+	var post: MeshInstance3D = MeshInstance3D.new()
+	var pm: BoxMesh = BoxMesh.new()
+	pm.size = Vector3(0.18, 1.15, 0.12)
+	post.mesh = pm
+	post.position = Vector3(0.0, 0.57, 0.0)
+	post.material_override = _mat_post_white
+	post.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(post)
+
+	var lbl: Label3D = Label3D.new()
+	lbl.text = "KM %.1f" % km_val
+	lbl.font_size = 32
+	lbl.position = Vector3(0.0, 1.25, 0.08)
+	lbl.modulate = Color(1.0, 0.90, 0.60)
+	root.add_child(lbl)
+
+
+func _build_scenic_pullout(parent: Node3D, curve: Curve3D, dist_m: float, side_sign: float, half_w: float, salvage_kind: String) -> void:
+	var c_len: float = curve.get_baked_length()
+	var p: Vector3 = curve.sample_baked(dist_m)
+	var p0: Vector3 = curve.sample_baked(maxf(0.0, dist_m - 2.0))
+	var p1: Vector3 = curve.sample_baked(minf(c_len, dist_m + 2.0))
+	var fwd: Vector3 = Vector3(p1.x - p0.x, 0.0, p1.z - p0.z).normalized()
+	var right: Vector3 = fwd.cross(Vector3.UP).normalized()
+	var yaw: float = atan2(-fwd.x, -fwd.z)
+
+	var root: Node3D = Node3D.new()
+	root.name = "ScenicPullout"
+	root.position = p + right * (side_sign * (half_w + 3.4))
+	root.rotation.y = yaw
+	parent.add_child(root)
+
+	var pad: StaticBody3D = StaticBody3D.new()
+	pad.collision_layer = 1
+	root.add_child(pad)
+	var pmi: MeshInstance3D = MeshInstance3D.new()
+	var pbm: BoxMesh = BoxMesh.new()
+	pbm.size = Vector3(6.2, 0.25, 11.0)
+	pmi.mesh = pbm
+	pmi.position = Vector3(0.0, -0.10, 0.0)
+	pmi.material_override = _mat_dirt
+	pmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pad.add_child(pmi)
+	var pcol: CollisionShape3D = CollisionShape3D.new()
+	var pbs: BoxShape3D = BoxShape3D.new()
+	pbs.size = pbm.size
+	pcol.shape = pbs
+	pcol.position = Vector3(0.0, -0.10, 0.0)
+	pad.add_child(pcol)
+
+	var bench: StaticBody3D = SCENIC_BENCH_SCRIPT.new() as StaticBody3D
+	bench.position = Vector3(side_sign * 1.6, 0.0, -1.6)
+	bench.rotation.y = -side_sign * PI * 0.5
+	root.add_child(bench)
+	var seat: MeshInstance3D = MeshInstance3D.new()
+	var sbm: BoxMesh = BoxMesh.new()
+	sbm.size = Vector3(1.5, 0.45, 0.5)
+	seat.mesh = sbm
+	seat.position = Vector3(0.0, 0.22, 0.0)
+	seat.material_override = _mat_wood
+	bench.add_child(seat)
+	var bcol: CollisionShape3D = CollisionShape3D.new()
+	var bbs: BoxShape3D = BoxShape3D.new()
+	bbs.size = Vector3(1.6, 0.6, 0.6)
+	bcol.shape = bbs
+	bcol.position = Vector3(0.0, 0.3, 0.0)
+	bench.add_child(bcol)
+
+	var salv: StaticBody3D = ROADSIDE_SALVAGE_SCRIPT.new() as StaticBody3D
+	salv.set("salvage_kind", salvage_kind)
+	salv.position = Vector3(0.0, 0.04, 2.2)
+	root.add_child(salv)
+
+
+func _add_catenary_wire(st: SurfaceTool, a: Vector3, b: Vector3, sag: float, half_thick: float) -> void:
+	var segs: int = 8
+	var prev_p: Vector3 = a
+	var side_vec: Vector3 = (b - a).cross(Vector3.UP)
+	if side_vec.length_squared() < 0.001:
+		side_vec = Vector3.RIGHT
+	side_vec = side_vec.normalized() * half_thick
+	for i: int in range(1, segs + 1):
+		var u: float = float(i) / float(segs)
+		var cur_p: Vector3 = a.lerp(b, u)
+		cur_p.y -= sin(PI * u) * sag
+		_add_quad(st, prev_p - side_vec, prev_p + side_vec, cur_p + side_vec, cur_p - side_vec)
+		prev_p = cur_p
+
+
+func _build_roadside_infrastructure(parent: Node3D, chunk: Dictionary) -> void:
+	var idx: int = int(chunk["idx"])
+	var biome: String = str(chunk["biome"])
+	var is_bridge: bool = bool(chunk["is_bridge"])
+	var half_w: float = float(chunk["width"]) * 0.5
+	var curve: Curve3D = chunk["curve"] as Curve3D
+	var c_len: float = float(chunk["length_m"])
+	var stop_info: Dictionary = chunk["stop"] as Dictionary
+	var has_stop: bool = not stop_info.is_empty()
+	var stop_dist: float = float(stop_info.get("dist_m", -999.0))
+	var has_town: bool = not str(chunk.get("town_kind", "")).is_empty()
+	var town_dist: float = float(chunk.get("town_dist_m", -999.0))
+	var town_side: float = float(chunk.get("town_side", 1.0))
+	var water_side: float = float(chunk.get("water_side", -1.0))
+	var pole_side: float = -water_side if (biome == "aegean_coast") else 1.0
+	var drop_side: float = water_side if (biome == "aegean_coast" or biome == "coastal_lagoon") else (-1.0 if float(chunk.get("asymmetry", 0.0)) >= 0.0 else 1.0)
+
+	var is_finish_c: bool = bool(chunk.get("is_finish", false))
+	var sp_infra: String = str(chunk.get("set_piece_kind", ""))
+	var max_infra_d: float = (c_len - 50.0) if is_finish_c else (c_len - 18.0)
+	var max_rail_d: float = (c_len - 46.0) if is_finish_c else (c_len - 10.0)
+	var ford_dists: Array[float] = []
+	for hz_f: Variant in (chunk.get("hazards", []) as Array):
+		var hdf: Dictionary = hz_f as Dictionary
+		if str(hdf.get("kind", "")) == "water_ford":
+			ford_dists.append(float(hdf.get("dist_m", -999.0)))
+	var sp_skip_lo: float = -999.0
+	var sp_skip_hi: float = -999.0
+	match sp_infra:
+		"alpine_dam_wall":
+			sp_skip_lo = c_len * 0.20
+			sp_skip_hi = c_len * 0.80
+		"ancient_aqueduct":
+			sp_skip_lo = c_len * 0.42
+			sp_skip_hi = c_len * 0.58
+		"timber_mud_ford":
+			sp_skip_lo = c_len * 0.36
+			sp_skip_hi = c_len * 0.64
+		"quarry_bypass":
+			sp_skip_lo = c_len * 0.34
+			sp_skip_hi = c_len * 0.68
+	var vig_infra: String = str(chunk.get("vignette_kind", ""))
+	if vig_infra == "canyon_rock_overhang":
+		sp_skip_lo = c_len * 0.38
+		sp_skip_hi = c_len * 0.64
+	elif vig_infra == "alpine_snow_shed":
+		sp_skip_lo = c_len * 0.36
+		sp_skip_hi = c_len * 0.64
+	elif vig_infra in ["canyon_abandoned_gas", "woods_sawmill_yard", "lagoon_boat_dock", "cape_weather_station"]:
+		sp_skip_lo = c_len * 0.42
+		sp_skip_hi = c_len * 0.56
+
+	# A. Utility Poles + Sagging Catenary Power Lines along inland shoulder
+	if not is_bridge:
+		var poles_root: Node3D = Node3D.new()
+		poles_root.name = "UtilityPoles"
+		parent.add_child(poles_root)
+		var wire_st: SurfaceTool = SurfaceTool.new()
+		wire_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var has_wires: bool = false
+		var has_prev: bool = false
+		var prev_l_w: Vector3 = Vector3.ZERO
+		var prev_r_w: Vector3 = Vector3.ZERO
+		var d: float = 20.0
+		while d < max_infra_d:
+			if has_stop and absf(d - stop_dist) < 34.0:
+				has_prev = false
+				d += 45.0
+				continue
+			if has_town and absf(d - town_dist) < 28.0 and (pole_side * town_side > 0.0):
+				has_prev = false
+				d += 45.0
+				continue
+			var near_ford_p: bool = false
+			for fd: float in ford_dists:
+				if absf(d - fd) < 14.0:
+					near_ford_p = true
+					break
+			if near_ford_p or (d >= sp_skip_lo and d <= sp_skip_hi):
+				has_prev = false
+				d += 45.0
+				continue
+			var p: Vector3 = curve.sample_baked(d)
+			var p1: Vector3 = curve.sample_baked(minf(c_len, d + 2.0))
+			var fwd: Vector3 = Vector3(p1.x - p.x, 0.0, p1.z - p.z).normalized()
+			var right: Vector3 = fwd.cross(Vector3.UP).normalized()
+			var lat: float = (half_w + 3.4) * pole_side
+			var pp: Vector3 = p + right * lat
+			pp.y = peninsula.sample_side_terrain_y(pp.x, pp.z, p.y, lat, half_w, biome, false, 0.0) - 0.15
+			var yaw: float = atan2(-fwd.x, -fwd.z)
+
+			var pole: Node3D = Node3D.new()
+			pole.position = pp
+			pole.rotation.y = yaw
+			poles_root.add_child(pole)
+			var mast: MeshInstance3D = MeshInstance3D.new()
+			var mm_cyl: CylinderMesh = CylinderMesh.new()
+			mm_cyl.top_radius = 0.11
+			mm_cyl.bottom_radius = 0.15
+			mm_cyl.height = 6.8
+			mm_cyl.radial_segments = 6
+			mast.mesh = mm_cyl
+			mast.position = Vector3(0.0, 3.4, 0.0)
+			mast.material_override = _mat_wood
+			mast.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			pole.add_child(mast)
+			var arm: MeshInstance3D = MeshInstance3D.new()
+			var am: BoxMesh = BoxMesh.new()
+			am.size = Vector3(2.2, 0.14, 0.14)
+			arm.mesh = am
+			arm.position = Vector3(0.0, 6.25, 0.0)
+			arm.material_override = _mat_wood
+			arm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			pole.add_child(arm)
+
+			var cur_l_w: Vector3 = pp + Vector3(0.0, 6.32, 0.0) - right * 0.90
+			var cur_r_w: Vector3 = pp + Vector3(0.0, 6.32, 0.0) + right * 0.90
+			if has_prev:
+				_add_catenary_wire(wire_st, prev_l_w, cur_l_w, 0.78, 0.032)
+				_add_catenary_wire(wire_st, prev_r_w, cur_r_w, 0.78, 0.032)
+				has_wires = true
+			prev_l_w = cur_l_w
+			prev_r_w = cur_r_w
+			has_prev = true
+			d += 45.0
+		if has_wires:
+			wire_st.generate_normals()
+			var wire_mi: MeshInstance3D = MeshInstance3D.new()
+			wire_mi.name = "PowerLines"
+			wire_mi.mesh = wire_st.commit()
+			wire_mi.material_override = _mat_wire
+			wire_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			poles_root.add_child(wire_mi)
+
+	# B. Biome-Specific Roadside Barriers (Stone Walls / Lagoon Twin Rails / Wooden Guardrails)
+	if not is_bridge:
+		var wall_tfs: Array[Transform3D] = []
+		var rail_tfs: Array[Transform3D] = []
+		var is_coast: bool = biome == "aegean_coast"
+		var is_lagoon: bool = biome == "coastal_lagoon"
+		var is_canyon: bool = biome == "terracotta_canyon"
+		var step_m: float = 5.4 if is_coast else (6.6 if is_canyon else 6.2)
+		var wd: float = 10.0
+		while wd < max_rail_d:
+			if has_stop and absf(wd - stop_dist) < 34.0:
+				wd += step_m
+				continue
+			if has_town and absf(wd - town_dist) < 22.0 and (drop_side * town_side > 0.0):
+				wd += step_m
+				continue
+			var near_ford_r: bool = false
+			for fd: float in ford_dists:
+				if absf(wd - fd) < 14.0:
+					near_ford_r = true
+					break
+			if near_ford_r or (wd >= sp_skip_lo and wd <= sp_skip_hi):
+				wd += step_m
+				continue
+			var wp: Vector3 = curve.sample_baked(wd)
+			var wp1: Vector3 = curve.sample_baked(minf(c_len, wd + 2.0))
+			var wfwd: Vector3 = Vector3(wp1.x - wp.x, 0.0, wp1.z - wp.z).normalized()
+			var wright: Vector3 = wfwd.cross(Vector3.UP).normalized()
+			var wyaw: float = atan2(-wfwd.x, -wfwd.z)
+			var out_lat: float = half_w + 1.05
+			var out_p: Vector3 = wp + wright * (drop_side * out_lat)
+			out_p.y = wp.y - 0.10
+			var tf_out: Transform3D = Transform3D(Basis.from_euler(Vector3(0.0, wyaw, 0.0)), out_p)
+			if is_coast:
+				wall_tfs.append(tf_out)
+				if int(wd / step_m) % 5 < 3:
+					var hill_lat: float = -water_side * (half_w + 4.8)
+					var in_p: Vector3 = wp + wright * hill_lat
+					in_p.y = peninsula.sample_side_terrain_y(in_p.x, in_p.z, wp.y, hill_lat, half_w, biome, false, 0.0) - 0.12
+					wall_tfs.append(Transform3D(Basis.from_euler(Vector3(0.0, wyaw, 0.0)), in_p))
+			elif is_lagoon:
+				# Twin wooden causeway rails over shallow lagoon water!
+				rail_tfs.append(tf_out)
+				var r_in_p: Vector3 = wp - wright * (drop_side * out_lat)
+				r_in_p.y = wp.y - 0.10
+				rail_tfs.append(Transform3D(Basis.from_euler(Vector3(0.0, wyaw, 0.0)), r_in_p))
+			elif is_canyon:
+				if int(wd / step_m) % 3 == 0:
+					wall_tfs.append(tf_out)
+			else:
+				rail_tfs.append(tf_out)
+			wd += step_m
+		if not wall_tfs.is_empty() and _prop_mesh_cache.has("stone_wall"):
+			_spawn_multimesh(parent, "MM_StoneWall", _prop_mesh_cache["stone_wall"] as Mesh, wall_tfs)
+		if not rail_tfs.is_empty() and _prop_mesh_cache.has("guardrail"):
+			_spawn_multimesh(parent, "MM_Guardrail", _prop_mesh_cache["guardrail"] as Mesh, rail_tfs)
+
+	# C. Retro Highway Advisory Sign at biome transition / bridge / gallery / hairpin entry
+	var sign_text: String = ""
+	var phrase_k: String = str(chunk.get("phrase_kind", ""))
+	if is_bridge:
+		sign_text = "CANYON VIADUCT"
+	elif bool(chunk.get("gallery_mode", false)):
+		sign_text = "ROCK GALLERY AHEAD"
+	elif idx > 0 and not str(chunk.get("sub_zone_id", "")).is_empty() and str(chunk.get("sub_zone_id", "")) != str(peninsula.get_chunk(idx - 1).get("sub_zone_id", "")):
+		sign_text = str(chunk.get("sub_zone_name", "")).to_upper()
+	elif phrase_k == "alpine_hairpin_ladder":
+		sign_text = "HAIRPIN SWITCHBACKS"
+	elif phrase_k == "coastal_cliff_tight" or phrase_k == "canyon_switchback_gorge":
+		sign_text = "SHARP CURVES • SLOW"
+	elif phrase_k == "forest_logging_track":
+		sign_text = "WINDING LOGGING RD"
+	elif idx > 0 and str(peninsula.get_chunk(idx - 1)["biome"]) != biome:
+		match biome:
+			"aegean_coast":
+				sign_text = "AEGEAN COAST HWY"
+			"coastal_lagoon":
+				sign_text = "LAGOON CAUSEWAY"
+			"terracotta_canyon":
+				sign_text = "TERRACOTTA GORGE"
+			"twin_peaks_woods":
+				sign_text = "TWIN PEAKS VALLEY"
+			"autumn_orchard":
+				sign_text = "AUTUMN RIDGE"
+			"alpine_pass":
+				sign_text = "ALPINE SLATE PASS"
+	if not sign_text.is_empty() and not has_stop:
+		var sd: float = 28.0
+		var sp: Vector3 = curve.sample_baked(sd)
+		var sp1: Vector3 = curve.sample_baked(minf(c_len, sd + 2.0))
+		var sfwd: Vector3 = Vector3(sp1.x - sp.x, 0.0, sp1.z - sp.z).normalized()
+		var sright: Vector3 = sfwd.cross(Vector3.UP).normalized()
+		var sroot: Node3D = Node3D.new()
+		sroot.name = "HighwaySign"
+		sroot.position = sp + sright * (half_w + 1.8)
+		sroot.rotation.y = atan2(-sfwd.x, -sfwd.z)
+		parent.add_child(sroot)
+		var post_mi: MeshInstance3D = MeshInstance3D.new()
+		var pm: BoxMesh = BoxMesh.new()
+		pm.size = Vector3(0.12, 1.95, 0.12)
+		post_mi.mesh = pm
+		post_mi.position = Vector3(0.0, 0.97, 0.0)
+		post_mi.material_override = _mat_post_white
+		post_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		sroot.add_child(post_mi)
+		var panel_mi: MeshInstance3D = MeshInstance3D.new()
+		var bm: BoxMesh = BoxMesh.new()
+		bm.size = Vector3(3.6, 0.78, 0.08)
+		panel_mi.mesh = bm
+		panel_mi.position = Vector3(0.0, 2.35, 0.0)
+		panel_mi.material_override = _mat_sign_warn
+		panel_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		sroot.add_child(panel_mi)
+		var lbl: Label3D = Label3D.new()
+		lbl.text = sign_text
+		lbl.font_size = 24
+		lbl.pixel_size = 0.0062
+		lbl.position = Vector3(0.0, 2.35, 0.06)
+		lbl.modulate = Color(0.12, 0.10, 0.08)
+		sroot.add_child(lbl)
+
+
+func _spawn_multimesh(parent: Node3D, node_name: String, mesh: Mesh, tfs: Array[Transform3D], colors: Array[Color] = []) -> void:
+	var mm: MultiMesh = MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	var use_col: bool = (not colors.is_empty() and colors.size() == tfs.size())
+	if use_col:
+		mm.use_colors = true
+	mm.mesh = mesh
+	mm.instance_count = tfs.size()
+	for i: int in range(tfs.size()):
+		mm.set_instance_transform(i, tfs[i])
+		if use_col:
+			mm.set_instance_color(i, colors[i])
+	var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
+	mmi.name = node_name
+	mmi.multimesh = mm
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mmi)
+
+
+func _ecology_density(wx: float, wz: float, seed_i: int) -> float:
+	var ph: float = float(seed_i % 997) * 0.173
+	var n1: float = 0.5 + 0.5 * sin(wx * 0.021 + wz * 0.017 + ph)
+	var n2: float = 0.5 + 0.5 * cos(wx * 0.013 - wz * 0.027 + ph * 1.4)
+	var n3: float = 0.5 + 0.5 * sin(wx * 0.043 + wz * 0.039 - ph * 0.8)
+	return clampf(n1 * 0.45 + n2 * 0.35 + n3 * 0.20, 0.0, 1.0)
+
+
+func _populate_chunk_foliage(parent: Node3D, chunk: Dictionary) -> void:
+	var idx: int = int(chunk["idx"])
+	var biome: String = str(chunk["biome"])
+	var is_bridge: bool = bool(chunk["is_bridge"])
+	var half_w: float = float(chunk["width"]) * 0.5
+	var curve: Curve3D = chunk["curve"] as Curve3D
+	var c_len: float = float(chunk["length_m"])
+	var stop_info: Dictionary = chunk["stop"] as Dictionary
+	var has_stop: bool = not stop_info.is_empty()
+	var stop_dist: float = float(stop_info.get("dist_m", -999.0))
+	var has_town_f: bool = not str(chunk.get("town_kind", "")).is_empty()
+	var town_dist_f: float = float(chunk.get("town_dist_m", -999.0))
+	var town_side_f: float = float(chunk.get("town_side", 1.0))
+	var is_coast: bool = biome == "aegean_coast"
+	var is_lagoon: bool = biome == "coastal_lagoon"
+	var water_side: float = float(chunk.get("water_side", -1.0))
+	var openness: float = float(chunk.get("openness", 0.5))
+
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = int((peninsula.world_seed * 48271) ^ (idx * 69621))
+
+	var species_pool: Array[String] = []
+	var bush_pool: Array[String] = []
+	var guild_bush_pool: Array[String] = []
+	var grove_count: int = 34
+	var y_scale_mult: float = 1.0
+	var tuft_base_col: Color = Color(0.48, 0.46, 0.26)
+	var tuft_attempts: int = 400
+	match biome:
+		"aegean_coast":
+			species_pool = ["umbrella_pine", "olive", "cypress", "umbrella_pine", "boulder"]
+			bush_pool = ["bush_med", "boulder"]
+			guild_bush_pool = ["bush_med"]
+			grove_count = 34
+			tuft_base_col = Color(0.50, 0.48, 0.26)
+			tuft_attempts = 440
+		"coastal_lagoon":
+			species_pool = ["umbrella_pine", "olive", "boulder", "bush_med"]
+			bush_pool = ["bush_med", "boulder"]
+			guild_bush_pool = ["bush_med"]
+			grove_count = 20
+			tuft_base_col = Color(0.56, 0.53, 0.31)
+			tuft_attempts = 420
+		"terracotta_canyon":
+			species_pool = ["desert_juniper", "desert_juniper", "boulder", "boulder"]
+			bush_pool = ["boulder", "bush_autumn"]
+			guild_bush_pool = ["bush_autumn"]
+			grove_count = 24
+			y_scale_mult = 0.92
+			tuft_base_col = Color(0.56, 0.41, 0.24)
+			tuft_attempts = 340
+		"twin_peaks_woods":
+			species_pool = ["redwood", "pine", "redwood", "pine", "birch_autumn"]
+			bush_pool = ["bush_med", "bush_autumn", "boulder"]
+			guild_bush_pool = ["bush_med", "bush_autumn"]
+			grove_count = 46
+			y_scale_mult = 1.18
+			tuft_base_col = Color(0.24, 0.38, 0.21)
+			tuft_attempts = 520
+		"autumn_orchard":
+			species_pool = ["birch_autumn", "autumn_gold", "autumn_rust", "birch_autumn", "pine"]
+			bush_pool = ["bush_autumn", "bush_autumn", "boulder"]
+			guild_bush_pool = ["bush_autumn"]
+			grove_count = 42
+			y_scale_mult = 1.06
+			tuft_base_col = Color(0.54, 0.36, 0.17)
+			tuft_attempts = 480
+		"alpine_pass":
+			species_pool = ["pine", "redwood", "boulder", "boulder", "desert_juniper"]
+			bush_pool = ["boulder", "bush_autumn"]
+			guild_bush_pool = ["bush_autumn", "bush_med"]
+			grove_count = 26
+			y_scale_mult = 0.92
+			tuft_base_col = Color(0.39, 0.42, 0.28)
+			tuft_attempts = 360
+		_:
+			species_pool = ["pine", "autumn_gold", "boulder"]
+			bush_pool = ["bush_autumn", "boulder"]
+			guild_bush_pool = ["bush_autumn"]
+
+	# Pack 15B Sub-Zone Flora DNA Overrides (Expedition Leg 1 & Leg 2 progression)
+	var sz_id_f: String = str(chunk.get("sub_zone_id", ""))
+	match sz_id_f:
+		"aegean_olive_villages":
+			species_pool = ["olive", "olive", "cypress", "umbrella_pine"]
+			bush_pool = ["bush_med"]
+			guild_bush_pool = ["bush_med"]
+			grove_count = 40
+			tuft_base_col = Color(0.46, 0.49, 0.25)
+			tuft_attempts = 460
+		"aegean_cliff_balcony":
+			species_pool = ["umbrella_pine", "boulder", "boulder", "cypress"]
+			bush_pool = ["bush_med", "boulder"]
+			guild_bush_pool = ["bush_med"]
+			grove_count = 26
+			tuft_base_col = Color(0.56, 0.52, 0.32)
+			tuft_attempts = 380
+		"aegean_limestone_creek":
+			species_pool = ["olive", "desert_juniper", "boulder", "cypress"]
+			bush_pool = ["bush_med", "boulder"]
+			guild_bush_pool = ["bush_med"]
+			grove_count = 28
+			tuft_base_col = Color(0.58, 0.48, 0.28)
+			tuft_attempts = 380
+		"canyon_desert_flats":
+			species_pool = ["desert_juniper", "boulder"]
+			bush_pool = ["boulder", "bush_autumn"]
+			guild_bush_pool = ["bush_autumn"]
+			grove_count = 16
+			tuft_base_col = Color(0.62, 0.46, 0.26)
+			tuft_attempts = 280
+		"canyon_slot_narrows":
+			species_pool = ["boulder", "boulder", "desert_juniper"]
+			bush_pool = ["boulder", "bush_autumn"]
+			guild_bush_pool = ["bush_autumn"]
+			grove_count = 24
+			tuft_base_col = Color(0.56, 0.36, 0.20)
+			tuft_attempts = 300
+		"canyon_red_wash":
+			species_pool = ["desert_juniper", "autumn_rust", "boulder", "pine"]
+			bush_pool = ["bush_autumn", "boulder"]
+			guild_bush_pool = ["bush_autumn"]
+			grove_count = 30
+			tuft_base_col = Color(0.54, 0.38, 0.20)
+			tuft_attempts = 360
+		"woods_autumn_foothills":
+			species_pool = ["birch_autumn", "autumn_gold", "autumn_rust", "pine"]
+			bush_pool = ["bush_autumn", "bush_med", "boulder"]
+			guild_bush_pool = ["bush_autumn"]
+			grove_count = 52
+			y_scale_mult = 1.12
+			tuft_base_col = Color(0.52, 0.38, 0.18)
+			tuft_attempts = 520
+		"woods_deep_redwoods":
+			species_pool = ["redwood", "redwood", "pine", "pine", "redwood"]
+			bush_pool = ["bush_med", "bush_autumn", "boulder"]
+			guild_bush_pool = ["bush_med", "bush_autumn"]
+			grove_count = 68
+			y_scale_mult = 1.38
+			tuft_base_col = Color(0.18, 0.33, 0.17)
+			tuft_attempts = 620
+		"woods_misty_creek_climb":
+			species_pool = ["redwood", "pine", "pine", "boulder", "birch_autumn"]
+			bush_pool = ["bush_med", "bush_autumn", "boulder"]
+			guild_bush_pool = ["bush_med", "bush_autumn"]
+			grove_count = 56
+			y_scale_mult = 1.24
+			tuft_base_col = Color(0.22, 0.35, 0.21)
+			tuft_attempts = 540
+		"alpine_timberline_climb":
+			species_pool = ["pine", "pine", "redwood", "boulder"]
+			bush_pool = ["boulder", "bush_autumn"]
+			guild_bush_pool = ["bush_autumn", "bush_med"]
+			grove_count = 36
+			y_scale_mult = 1.02
+			tuft_base_col = Color(0.32, 0.39, 0.25)
+			tuft_attempts = 420
+		"alpine_slate_summit":
+			species_pool = ["boulder", "boulder", "boulder", "desert_juniper"]
+			bush_pool = ["boulder", "bush_autumn"]
+			guild_bush_pool = ["bush_autumn"]
+			grove_count = 20
+			y_scale_mult = 0.78
+			tuft_base_col = Color(0.42, 0.43, 0.34)
+			tuft_attempts = 260
+		"alpine_descent_gorge":
+			species_pool = ["pine", "boulder", "boulder", "birch_autumn"]
+			bush_pool = ["boulder", "bush_autumn"]
+			guild_bush_pool = ["bush_autumn", "bush_med"]
+			grove_count = 32
+			y_scale_mult = 0.96
+			tuft_base_col = Color(0.36, 0.40, 0.27)
+			tuft_attempts = 380
+		"lagoon_reed_estuary":
+			species_pool = ["olive", "umbrella_pine", "bush_med", "boulder"]
+			bush_pool = ["bush_med", "boulder"]
+			guild_bush_pool = ["bush_med"]
+			grove_count = 26
+			tuft_base_col = Color(0.50, 0.52, 0.29)
+			tuft_attempts = 480
+		"lagoon_timber_causeway":
+			species_pool = ["boulder", "bush_med", "olive"]
+			bush_pool = ["bush_med", "boulder"]
+			guild_bush_pool = ["bush_med"]
+			grove_count = 14
+			tuft_base_col = Color(0.56, 0.53, 0.32)
+			tuft_attempts = 380
+		"lagoon_cape_headland":
+			species_pool = ["umbrella_pine", "cypress", "boulder", "boulder"]
+			bush_pool = ["bush_med", "boulder"]
+			guild_bush_pool = ["bush_med"]
+			grove_count = 28
+			tuft_base_col = Color(0.46, 0.48, 0.28)
+			tuft_attempts = 400
+
+	var buckets: Dictionary = {}
+	var color_buckets: Dictionary = {}
+	var tintable_species: Array[String] = [
+		"olive", "cypress", "pine", "autumn_gold", "autumn_rust",
+		"umbrella_pine", "redwood", "birch_autumn", "desert_juniper",
+		"bush_med", "bush_autumn"
+	]
+	var all_keys: Array[String] = species_pool + bush_pool + guild_bush_pool
+	all_keys.append("boulder")
+	for s: String in all_keys:
+		if not buckets.has(s):
+			buckets[s] = [] as Array[Transform3D]
+			color_buckets[s] = [] as Array[Color]
+
+	var tuft_tfs: Array[Transform3D] = []
+	var tuft_cols: Array[Color] = []
+	var reed_tfs: Array[Transform3D] = []
+	var reed_cols: Array[Color] = []
+	var min_y: float = GrandTourRules.OCEAN_Y + (0.15 if is_lagoon else 0.55)
+	var open_lat_mult: float = lerpf(0.76, 1.25, openness)
+
+	# 1. Clustered ecological forest groves with slope/cliff-rim filtering & parent-child guilds
+	for _gi: int in range(grove_count):
+		var d_base: float = rng.randf_range(8.0, c_len - 8.0)
+		if has_stop and absf(d_base - stop_dist) < 42.0:
+			continue
+		for side: float in [-1.0, 1.0]:
+			if is_coast and side * water_side > 0.0 and rng.randf() < 0.64:
+				continue # Frame turquoise Aegean sea dynamically on left or right coast
+			var is_near_band: bool = rng.randf() < (0.58 if biome == "autumn_orchard" else 0.45)
+			var base_lat: float = rng.randf_range(half_w + 5.8, 21.0) if is_near_band else rng.randf_range(22.0, 92.0)
+			var lat_center: float = clampf(base_lat * open_lat_mult, half_w + 5.2, 102.0)
+			if is_bridge and lat_center < 22.0:
+				continue
+			var anchor_p: Vector3 = curve.sample_baked(d_base)
+			var anchor_p1: Vector3 = curve.sample_baked(minf(c_len, d_base + 2.0))
+			var anchor_fwd: Vector3 = Vector3(anchor_p1.x - anchor_p.x, 0.0, anchor_p1.z - anchor_p.z).normalized()
+			var anchor_r: Vector3 = anchor_fwd.cross(Vector3.UP).normalized()
+			var anchor_wp: Vector3 = anchor_p + anchor_r * (side * lat_center)
+			var dens: float = _ecology_density(anchor_wp.x, anchor_wp.z, peninsula.world_seed)
+			if sz_id_f != "woods_deep_redwoods" and not is_lagoon and biome != "terracotta_canyon" and dens < 0.34 and rng.randf() < 0.68:
+				continue # Natural open clearings between denser groves
+			var cluster_sz: int = rng.randi_range(2, 4)
+			for ci: int in range(cluster_sz):
+				var d: float = clampf(d_base + rng.randf_range(-9.0, 9.0), 4.0, c_len - 4.0)
+				if has_stop and absf(d - stop_dist) < 40.0:
+					continue
+				var p: Vector3 = curve.sample_baked(d)
+				var p1: Vector3 = curve.sample_baked(minf(c_len, d + 2.0))
+				var fwd: Vector3 = Vector3(p1.x - p.x, 0.0, p1.z - p.z).normalized()
+				var right: Vector3 = fwd.cross(Vector3.UP).normalized()
+				var lat_mag: float = clampf(lat_center + rng.randf_range(-5.5, 5.5), half_w + 4.8, 106.0)
+				if is_bridge and lat_mag < 20.0:
+					continue
+				if has_town_f and absf(d - town_dist_f) < 28.0 and (side * town_side_f > 0.0) and lat_mag < 30.0:
+					continue
+				if str(chunk.get("vignette_kind", "")) == "woods_sawmill_yard" and absf(d - c_len * 0.48) < 28.0 and lat_mag < 28.0:
+					continue
+				var wp: Vector3 = p + right * (side * lat_mag)
+				if peninsula.dist_to_nearest_road_xz(wp.x, wp.z) < 3.6:
+					continue
+				var probe: Dictionary = peninsula.sample_terrain_slope_and_rim(wp.x, wp.z, 2.8)
+				var yc: float = float(probe["y"])
+				var slope_deg: float = float(probe["slope_deg"])
+				var max_drop: float = float(probe["max_drop"])
+				var relief: float = float(probe["relief"])
+				var t_norm: Vector3 = probe["normal"] as Vector3
+				if yc < min_y:
+					continue
+
+				var use_bush: bool = (ci == cluster_sz - 1) or (rng.randf() < 0.30)
+				var sp_name: String = bush_pool[rng.randi_range(0, bush_pool.size() - 1)] if use_bush else species_pool[rng.randi_range(0, species_pool.size() - 1)]
+				var is_boulder: bool = (sp_name == "boulder")
+				var is_shrub: bool = sp_name.begins_with("bush_")
+				var is_hardy: bool = is_shrub or sp_name == "desert_juniper"
+				var is_large_tree: bool = (not is_boulder) and (not is_shrub) and (sp_name != "desert_juniper")
+
+				# Strict slope & cliff-rim ecology filter (NO trees perched on cliff drop-offs!)
+				var sink_y: float = -0.42
+				if is_large_tree:
+					if slope_deg > 23.0 or max_drop > 1.35 or relief > 2.0:
+						continue
+					if is_lagoon and (yc < GrandTourRules.OCEAN_Y + 2.4 or max_drop > 0.95 or lat_mag < half_w + 10.0):
+						continue
+					sink_y = -0.42 - (slope_deg / 25.0) * 0.35
+				elif is_hardy:
+					if slope_deg > 32.0 or max_drop > 2.1:
+						continue
+					sink_y = -0.48 - (slope_deg / 32.0) * 0.45
+				else:
+					if slope_deg > 44.0:
+						continue
+					sink_y = -0.45 - clampf(slope_deg / 45.0, 0.0, 1.0) * 0.78
+				if biome == "terracotta_canyon" and (is_boulder or is_shrub) and absf(yc - p.y) > 16.0:
+					continue
+
+				wp.y = yc + sink_y
+				var sc: float = rng.randf_range(0.82, 1.48) if not is_shrub else rng.randf_range(0.75, 1.32)
+				var sx: float = sc * rng.randf_range(0.88, 1.14)
+				var sy: float = sc * (y_scale_mult if not is_shrub else 1.0) * rng.randf_range(0.92, 1.12)
+				var lean_x: float = rng.randf_range(-0.085, 0.085)
+				var lean_z: float = rng.randf_range(-0.085, 0.085)
+				if is_coast and not is_shrub and not is_boulder:
+					lean_z += -water_side * rng.randf_range(0.02, 0.07)
+				var b: Basis = Basis.from_euler(Vector3(lean_x, rng.randf() * TAU, lean_z))
+				if is_boulder:
+					var tilt_up: Vector3 = Vector3.UP.lerp(t_norm, 0.45).normalized()
+					var fwd_b: Vector3 = Vector3(cos(rng.randf() * TAU), 0.0, sin(rng.randf() * TAU))
+					var right_b: Vector3 = tilt_up.cross(fwd_b).normalized()
+					if right_b.length_squared() < 0.001:
+						right_b = Vector3.RIGHT
+					fwd_b = right_b.cross(tilt_up).normalized()
+					b = Basis(right_b, tilt_up, fwd_b)
+				b = b.scaled(Vector3(sx, sy, sx))
+				(buckets[sp_name] as Array[Transform3D]).append(Transform3D(b, wp))
+				if sp_name in tintable_species:
+					var tr: float = clampf(rng.randf_range(0.86, 1.14), 0.80, 1.18)
+					var tg: float = clampf(tr + rng.randf_range(-0.08, 0.08), 0.80, 1.18)
+					var tb: float = clampf(tr + rng.randf_range(-0.10, 0.06), 0.78, 1.16)
+					(color_buckets[sp_name] as Array[Color]).append(Color(tr, tg, tb))
+
+				# Parent-child ecological guilds: NO lonely tree or rock on bare dirt!
+				if is_large_tree or sp_name == "desert_juniper":
+					# 2-3 understory bushes around trunk
+					var nb: int = rng.randi_range(2, 3)
+					for _bi: int in range(nb):
+						var bang: float = rng.randf() * TAU
+						var br: float = rng.randf_range(1.6, 4.4)
+						var bx: float = wp.x + cos(bang) * br
+						var bz: float = wp.z + sin(bang) * br
+						if peninsula.dist_to_nearest_road_xz(bx, bz) < 2.2:
+							continue
+						var by: float = peninsula.sample_terrain_y(bx, bz)
+						if by < min_y or absf(by - yc) > 1.15:
+							continue
+						var bsp: String = guild_bush_pool[rng.randi_range(0, guild_bush_pool.size() - 1)]
+						var bsc: float = rng.randf_range(0.62, 1.08)
+						var bb: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.08, 0.08), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))).scaled(Vector3(bsc, bsc * rng.randf_range(0.82, 1.12), bsc))
+						(buckets[bsp] as Array[Transform3D]).append(Transform3D(bb, Vector3(bx, by - 0.36, bz)))
+						var btr: float = clampf(rng.randf_range(0.82, 1.08), 0.78, 1.12)
+						(color_buckets[bsp] as Array[Color]).append(Color(btr, clampf(btr + 0.02, 0.78, 1.14), clampf(btr - 0.03, 0.75, 1.10)))
+
+					# 4-7 forest-floor / sheltered grass tufts hugging the trunk
+					var nt: int = rng.randi_range(4, 7)
+					for _ti: int in range(nt):
+						var tang: float = rng.randf() * TAU
+						var tr_m: float = rng.randf_range(0.9, 4.6)
+						var tx: float = wp.x + cos(tang) * tr_m
+						var tz: float = wp.z + sin(tang) * tr_m
+						if peninsula.dist_to_nearest_road_xz(tx, tz) < 1.9:
+							continue
+						var ty: float = peninsula.sample_terrain_y(tx, tz)
+						if ty < GrandTourRules.OCEAN_Y + 0.15 or absf(ty - yc) > 1.25:
+							continue
+						var tsc: float = rng.randf_range(0.85, 1.55)
+						var tbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.09, 0.09), rng.randf() * TAU, rng.randf_range(-0.09, 0.09))).scaled(Vector3(tsc, tsc * rng.randf_range(0.82, 1.26), tsc))
+						tuft_tfs.append(Transform3D(tbas, Vector3(tx, ty - 0.14, tz)))
+						var tj: float = rng.randf_range(-0.09, 0.05)
+						tuft_cols.append(Color(
+							clampf(tuft_base_col.r * 0.90 + tj, 0.08, 0.88),
+							clampf(tuft_base_col.g * 0.94 + tj * 0.9, 0.08, 0.88),
+							clampf(tuft_base_col.b * 0.90 + tj * 0.6, 0.08, 0.82)
+						))
+
+					# 1-2 small nestled stones (65% chance)
+					if rng.randf() < 0.65:
+						var ns: int = rng.randi_range(1, 2)
+						for _si: int in range(ns):
+							var sang: float = rng.randf() * TAU
+							var sr: float = rng.randf_range(1.2, 3.5)
+							var sxp: float = wp.x + cos(sang) * sr
+							var szp: float = wp.z + sin(sang) * sr
+							if peninsula.dist_to_nearest_road_xz(sxp, szp) < 2.2:
+								continue
+							var syp: float = peninsula.sample_terrain_y(sxp, szp)
+							if syp < min_y or absf(syp - yc) > 1.2:
+								continue
+							var ssc: float = rng.randf_range(0.28, 0.52)
+							var sb: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.22, 0.22), rng.randf() * TAU, rng.randf_range(-0.22, 0.22))).scaled(Vector3(ssc * rng.randf_range(0.9, 1.2), ssc * rng.randf_range(0.7, 1.0), ssc))
+							(buckets["boulder"] as Array[Transform3D]).append(Transform3D(sb, Vector3(sxp, syp - 0.28, szp)))
+
+					# Optional companion sapling (38% chance in woods/orchard/coast)
+					if is_large_tree and biome in ["twin_peaks_woods", "autumn_orchard", "aegean_coast"] and rng.randf() < 0.38:
+						var pang: float = rng.randf() * TAU
+						var pr: float = rng.randf_range(3.2, 5.6)
+						var px: float = wp.x + cos(pang) * pr
+						var pz: float = wp.z + sin(pang) * pr
+						if peninsula.dist_to_nearest_road_xz(px, pz) >= 3.6:
+							var py: float = peninsula.sample_terrain_y(px, pz)
+							if py >= min_y and absf(py - yc) <= 0.85:
+								var psc: float = rng.randf_range(0.50, 0.72)
+								var pbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.07, 0.07), rng.randf() * TAU, rng.randf_range(-0.07, 0.07))).scaled(Vector3(psc, psc * y_scale_mult, psc))
+								(buckets[sp_name] as Array[Transform3D]).append(Transform3D(pbas, Vector3(px, py - 0.34, pz)))
+								var ptr: float = clampf(rng.randf_range(0.90, 1.16), 0.82, 1.20)
+								(color_buckets[sp_name] as Array[Color]).append(Color(ptr, clampf(ptr + 0.04, 0.84, 1.20), clampf(ptr - 0.04, 0.78, 1.14)))
+
+				elif is_boulder and sc >= 0.75:
+					# Boulder guild: 2-3 satellite talus stones + 3-5 sheltered grass tufts + optional shrub
+					var nsat: int = rng.randi_range(2, 3)
+					for _ki: int in range(nsat):
+						var kang: float = rng.randf() * TAU
+						var kr: float = rng.randf_range(1.2, 3.4)
+						var kx: float = wp.x + cos(kang) * kr
+						var kz: float = wp.z + sin(kang) * kr
+						if peninsula.dist_to_nearest_road_xz(kx, kz) < 2.1:
+							continue
+						var ky: float = peninsula.sample_terrain_y(kx, kz)
+						if ky < min_y or absf(ky - yc) > 1.6:
+							continue
+						var ksc: float = rng.randf_range(0.30, 0.56)
+						var kb: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.28, 0.28), rng.randf() * TAU, rng.randf_range(-0.28, 0.28))).scaled(Vector3(ksc * rng.randf_range(0.85, 1.25), ksc * rng.randf_range(0.7, 1.0), ksc))
+						(buckets["boulder"] as Array[Transform3D]).append(Transform3D(kb, Vector3(kx, ky - 0.30, kz)))
+
+					var nbt: int = rng.randi_range(3, 5)
+					for _bti: int in range(nbt):
+						var btang: float = rng.randf() * TAU
+						var btr_m: float = rng.randf_range(1.1, 3.2)
+						var btx: float = wp.x + cos(btang) * btr_m
+						var btz: float = wp.z + sin(btang) * btr_m
+						if peninsula.dist_to_nearest_road_xz(btx, btz) < 1.9:
+							continue
+						var bty: float = peninsula.sample_terrain_y(btx, btz)
+						if bty < GrandTourRules.OCEAN_Y + 0.12 or absf(bty - yc) > 1.2:
+							continue
+						var btsc: float = rng.randf_range(0.75, 1.35)
+						var btbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.08, 0.08), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))).scaled(Vector3(btsc, btsc * rng.randf_range(0.78, 1.22), btsc))
+						tuft_tfs.append(Transform3D(btbas, Vector3(btx, bty - 0.14, btz)))
+						var btj: float = rng.randf_range(-0.07, 0.08)
+						tuft_cols.append(Color(
+							clampf(tuft_base_col.r + btj, 0.08, 0.90),
+							clampf(tuft_base_col.g + btj * 0.85, 0.08, 0.90),
+							clampf(tuft_base_col.b + btj * 0.6, 0.08, 0.85)
+						))
+
+					if rng.randf() < 0.55:
+						var rsang: float = rng.randf() * TAU
+						var rsr: float = rng.randf_range(1.4, 2.8)
+						var rsx: float = wp.x + cos(rsang) * rsr
+						var rsz: float = wp.z + sin(rsang) * rsr
+						if peninsula.dist_to_nearest_road_xz(rsx, rsz) >= 2.2:
+							var rsy: float = peninsula.sample_terrain_y(rsx, rsz)
+							if rsy >= min_y and absf(rsy - yc) <= 1.2:
+								var rssp: String = guild_bush_pool[rng.randi_range(0, guild_bush_pool.size() - 1)]
+								var rssc: float = rng.randf_range(0.62, 0.98)
+								var rsb: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.1, 0.1), rng.randf() * TAU, rng.randf_range(-0.1, 0.1))).scaled(Vector3(rssc, rssc * 0.92, rssc))
+								(buckets[rssp] as Array[Transform3D]).append(Transform3D(rsb, Vector3(rsx, rsy - 0.36, rsz)))
+								(color_buckets[rssp] as Array[Color]).append(Color(0.96, 0.96, 0.92))
+
+	# 1b. Continuous Twin Peaks Roadside Forest Wall Pass (zero extra draw calls!)
+	if (sz_id_f == "woods_deep_redwoods" or sz_id_f == "woods_misty_creek_climb") and not is_bridge:
+		var fw_step: float = 11.5 if sz_id_f == "woods_deep_redwoods" else 15.5
+		var vig_f: String = str(chunk.get("vignette_kind", ""))
+		var sp_kind_f: String = str(chunk.get("set_piece_kind", ""))
+		var has_sp_f: bool = (not sp_kind_f.is_empty()) and (sp_kind_f != "finish_cape_lighthouse")
+		var fw_d: float = 10.0
+		while fw_d <= c_len - 10.0:
+			if has_stop and absf(fw_d - stop_dist) < 42.0:
+				fw_d += fw_step
+				continue
+			if has_town_f and absf(fw_d - town_dist_f) < 30.0:
+				fw_d += fw_step
+				continue
+			if has_sp_f and absf(fw_d - c_len * 0.5) < 42.0:
+				fw_d += fw_step
+				continue
+			if (vig_f == "woods_sawmill_yard" or vig_f == "woods_covered_bridge") and absf(fw_d - c_len * 0.48) < 36.0:
+				fw_d += fw_step
+				continue
+			var fwp: Vector3 = curve.sample_baked(fw_d)
+			var fwp1: Vector3 = curve.sample_baked(minf(c_len, fw_d + 2.0))
+			var fwfwd: Vector3 = Vector3(fwp1.x - fwp.x, 0.0, fwp1.z - fwp.z).normalized()
+			var fwright: Vector3 = fwfwd.cross(Vector3.UP).normalized()
+			for fw_side: float in [-1.0, 1.0]:
+				for rank_i: int in range(2):
+					var rlat: float = rng.randf_range(half_w + 5.8, half_w + 11.5) if rank_i == 0 else rng.randf_range(half_w + 12.5, half_w + 22.5)
+					var rd_j: float = clampf(fw_d + rng.randf_range(-4.2, 4.2), 6.0, c_len - 6.0)
+					var rp: Vector3 = curve.sample_baked(rd_j) + fwright * (fw_side * rlat)
+					if peninsula.dist_to_nearest_road_xz(rp.x, rp.z) < 4.2:
+						continue
+					var fw_probe: Dictionary = peninsula.sample_terrain_slope_and_rim(rp.x, rp.z, 2.8)
+					var fwy: float = float(fw_probe["y"])
+					if fwy < min_y or float(fw_probe["slope_deg"]) > 26.0 or float(fw_probe["max_drop"]) > 1.65:
+						continue
+					var fw_sp: String = "redwood" if (rank_i == 0 or rng.randf() < 0.62) else "pine"
+					if not buckets.has(fw_sp):
+						buckets[fw_sp] = [] as Array[Transform3D]
+						color_buckets[fw_sp] = [] as Array[Color]
+					var fw_sc: float = rng.randf_range(1.05, 1.58)
+					var fw_sy: float = fw_sc * rng.randf_range(1.28, 1.48)
+					var fw_b: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.06, 0.06), rng.randf() * TAU, rng.randf_range(-0.06, 0.06))).scaled(Vector3(fw_sc, fw_sy, fw_sc))
+					(buckets[fw_sp] as Array[Transform3D]).append(Transform3D(fw_b, Vector3(rp.x, fwy - 0.55 - (float(fw_probe["slope_deg"]) / 26.0) * 0.35, rp.z)))
+					var ftr: float = clampf(rng.randf_range(0.84, 1.12), 0.80, 1.16)
+					(color_buckets[fw_sp] as Array[Color]).append(Color(ftr, clampf(ftr + rng.randf_range(-0.06, 0.06), 0.80, 1.16), clampf(ftr + rng.randf_range(-0.08, 0.05), 0.78, 1.14)))
+					var n_fw_b: int = rng.randi_range(1, 2)
+					for _fbi: int in range(n_fw_b):
+						var fba: float = rng.randf() * TAU
+						var fbr: float = rng.randf_range(1.6, 3.8)
+						var fbx: float = rp.x + cos(fba) * fbr
+						var fbz: float = rp.z + sin(fba) * fbr
+						if peninsula.dist_to_nearest_road_xz(fbx, fbz) < 2.6:
+							continue
+						var fby: float = peninsula.sample_terrain_y(fbx, fbz)
+						if fby < min_y or absf(fby - fwy) > 1.8:
+							continue
+						var fb_sp: String = guild_bush_pool[rng.randi_range(0, guild_bush_pool.size() - 1)]
+						var fb_sc: float = rng.randf_range(0.75, 1.25)
+						var fb_b: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.08, 0.08), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))).scaled(Vector3(fb_sc, fb_sc * 0.92, fb_sc))
+						(buckets[fb_sp] as Array[Transform3D]).append(Transform3D(fb_b, Vector3(fbx, fby - 0.36, fbz)))
+						(color_buckets[fb_sp] as Array[Color]).append(Color(0.92, 0.95, 0.88))
+			fw_d += fw_step
+
+	# 2. Dedicated coastal & lagoon shoreline ecology (reeds, dune grass, shoreline rocks & low shrubs)
+	if (is_coast or is_lagoon) and not is_bridge:
+		var shore_scans: int = 110 if sz_id_f == "lagoon_reed_estuary" else (75 if is_lagoon else 45)
+		for _sc_i: int in range(shore_scans):
+			var sd: float = rng.randf_range(6.0, c_len - 6.0)
+			if has_stop and absf(sd - stop_dist) < 36.0:
+				continue
+			var sside: float = (1.0 if rng.randf() >= 0.5 else -1.0) if is_lagoon else water_side
+			var slat: float = rng.randf_range(half_w + 5.0, 68.0)
+			if has_town_f and absf(sd - town_dist_f) < 28.0 and (sside * town_side_f > 0.0) and slat < 32.0:
+				continue
+			var sp: Vector3 = curve.sample_baked(sd)
+			var sp1: Vector3 = curve.sample_baked(minf(c_len, sd + 2.0))
+			var sfwd: Vector3 = Vector3(sp1.x - sp.x, 0.0, sp1.z - sp.z).normalized()
+			var sright: Vector3 = sfwd.cross(Vector3.UP).normalized()
+			var sxp: float = sp.x + sright.x * (sside * slat)
+			var szp: float = sp.z + sright.z * (sside * slat)
+			if peninsula.dist_to_nearest_road_xz(sxp, szp) < 2.2:
+				continue
+			var sprobe: Dictionary = peninsula.sample_terrain_slope_and_rim(sxp, szp, 2.2)
+			var syc: float = float(sprobe["y"])
+			var sslope: float = float(sprobe["slope_deg"])
+			if syc < GrandTourRules.OCEAN_Y + 0.08 or syc > GrandTourRules.OCEAN_Y + 3.6 or sslope > 28.0:
+				continue
+
+			# 5-9 coastal reed stalks
+			var nreeds: int = rng.randi_range(5, 9)
+			for _ri: int in range(nreeds):
+				var rang: float = rng.randf() * TAU
+				var rr: float = rng.randf_range(0.6, 3.8)
+				var rx: float = sxp + cos(rang) * rr
+				var rz: float = szp + sin(rang) * rr
+				if peninsula.dist_to_nearest_road_xz(rx, rz) < 1.9:
+					continue
+				var ry: float = peninsula.sample_terrain_y(rx, rz)
+				if ry < GrandTourRules.OCEAN_Y + 0.14 or absf(ry - syc) > 1.3:
+					continue
+				var rsc: float = rng.randf_range(0.75, 1.45)
+				var rbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.10, 0.10), rng.randf() * TAU, rng.randf_range(-0.10, 0.10))).scaled(Vector3(rsc, rsc * rng.randf_range(0.85, 1.25), rsc))
+				reed_tfs.append(Transform3D(rbas, Vector3(rx, ry - 0.10, rz)))
+				var rj: float = rng.randf_range(-0.07, 0.09)
+				reed_cols.append(Color(
+					clampf(0.58 + rj, 0.12, 0.90),
+					clampf(0.56 + rj * 0.9, 0.12, 0.88),
+					clampf(0.32 + rj * 0.6, 0.10, 0.78)
+				))
+
+			# 3-5 dune grass tufts
+			var ndt: int = rng.randi_range(3, 5)
+			for _dti: int in range(ndt):
+				var dtang: float = rng.randf() * TAU
+				var dtr: float = rng.randf_range(0.8, 3.6)
+				var dtx: float = sxp + cos(dtang) * dtr
+				var dtz: float = szp + sin(dtang) * dtr
+				if peninsula.dist_to_nearest_road_xz(dtx, dtz) < 1.8:
+					continue
+				var dty: float = peninsula.sample_terrain_y(dtx, dtz)
+				if dty < GrandTourRules.OCEAN_Y + 0.28 or absf(dty - syc) > 1.2:
+					continue
+				var dtsc: float = rng.randf_range(0.85, 1.55)
+				var dtbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.08, 0.08), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))).scaled(Vector3(dtsc, dtsc * rng.randf_range(0.80, 1.22), dtsc))
+				tuft_tfs.append(Transform3D(dtbas, Vector3(dtx, dty - 0.14, dtz)))
+				var dtj: float = rng.randf_range(-0.07, 0.08)
+				tuft_cols.append(Color(
+					clampf(0.56 + dtj, 0.10, 0.90),
+					clampf(0.53 + dtj * 0.9, 0.10, 0.90),
+					clampf(0.32 + dtj * 0.6, 0.10, 0.82)
+				))
+
+			# 1-2 embedded shoreline rocks (55% chance)
+			if rng.randf() < 0.55:
+				var nsr: int = rng.randi_range(1, 2)
+				for _sri: int in range(nsr):
+					var srang: float = rng.randf() * TAU
+					var srr: float = rng.randf_range(0.8, 3.2)
+					var srx: float = sxp + cos(srang) * srr
+					var srz: float = szp + sin(srang) * srr
+					if peninsula.dist_to_nearest_road_xz(srx, srz) < 2.1:
+						continue
+					var sry: float = peninsula.sample_terrain_y(srx, srz)
+					if sry < GrandTourRules.OCEAN_Y - 0.15 or absf(sry - syc) > 1.4:
+						continue
+					var srsc: float = rng.randf_range(0.35, 0.82)
+					var srbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.22, 0.22), rng.randf() * TAU, rng.randf_range(-0.22, 0.22))).scaled(Vector3(srsc * rng.randf_range(0.9, 1.25), srsc * rng.randf_range(0.65, 0.95), srsc))
+					(buckets["boulder"] as Array[Transform3D]).append(Transform3D(srbas, Vector3(srx, sry - 0.35, srz)))
+
+			# 1 low coastal shrub (40% chance)
+			if rng.randf() < 0.40:
+				var shy: float = peninsula.sample_terrain_y(sxp, szp)
+				if shy >= GrandTourRules.OCEAN_Y + 0.35:
+					var shsc: float = rng.randf_range(0.60, 0.95)
+					var shbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.08, 0.08), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))).scaled(Vector3(shsc, shsc * 0.88, shsc))
+					(buckets["bush_med"] as Array[Transform3D]).append(Transform3D(shbas, Vector3(sxp, shy - 0.36, szp)))
+					(color_buckets["bush_med"] as Array[Color]).append(Color(0.94, 0.96, 0.88))
+
+	# 3. Lush roadside verge & density-guided meadow ground-cover pass (single MultiMesh draw call!)
+	if _ground_cover_mesh != null and not is_bridge:
+		for _ti: int in range(tuft_attempts):
+			var td: float = rng.randf_range(4.0, c_len - 4.0)
+			if has_stop and absf(td - stop_dist) < 34.0:
+				continue
+			var tside: float = 1.0 if rng.randf() >= 0.5 else -1.0
+			var is_verge: bool = rng.randf() < 0.65
+			var tlat: float = rng.randf_range(half_w + 2.8, half_w + 13.5) if is_verge else rng.randf_range(half_w + 14.0, 64.0)
+			if has_town_f and absf(td - town_dist_f) < 26.0 and (tside * town_side_f > 0.0) and tlat < 30.0:
+				continue
+			var tp: Vector3 = curve.sample_baked(td)
+			var tp1: Vector3 = curve.sample_baked(minf(c_len, td + 2.0))
+			var tfwd: Vector3 = Vector3(tp1.x - tp.x, 0.0, tp1.z - tp.z).normalized()
+			var tright: Vector3 = tfwd.cross(Vector3.UP).normalized()
+			var twp: Vector3 = tp + tright * (tside * tlat)
+			if not is_verge and _ecology_density(twp.x, twp.z, peninsula.world_seed) < 0.30 and rng.randf() < 0.65:
+				continue
+			if peninsula.dist_to_nearest_road_xz(twp.x, twp.z) < 1.8:
+				continue
+			var ty_raw: float = peninsula.sample_terrain_y(twp.x, twp.z)
+			if ty_raw < GrandTourRules.OCEAN_Y + 0.35 or absf(ty_raw - tp.y) > 10.0:
+				continue
+			# Quick 1-tap slope guard so tufts never float on steep cliff drop-offs or water edges
+			var ty_out: float = peninsula.sample_terrain_y(twp.x + tright.x * tside * 2.0, twp.z + tright.z * tside * 2.0)
+			if absf(ty_out - ty_raw) > 0.78:
+				continue
+			twp.y = ty_raw - 0.12
+			var tsc: float = rng.randf_range(0.85, 1.65)
+			var tbasis: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.08, 0.08), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))).scaled(Vector3(tsc, tsc * rng.randf_range(0.78, 1.25), tsc))
+			tuft_tfs.append(Transform3D(tbasis, twp))
+			var j: float = rng.randf_range(-0.08, 0.09)
+			tuft_cols.append(Color(
+				clampf(tuft_base_col.r + j, 0.08, 0.90),
+				clampf(tuft_base_col.g + j * 0.9, 0.08, 0.90),
+				clampf(tuft_base_col.b + j * 0.6, 0.08, 0.85)
+			))
+
+	for sp_name: String in buckets.keys():
+		var list: Array[Transform3D] = buckets[sp_name] as Array[Transform3D]
+		if list.is_empty() or not _prop_mesh_cache.has(sp_name):
+			continue
+		var cols: Array[Color] = color_buckets[sp_name] as Array[Color]
+		_spawn_multimesh(parent, "MM_" + sp_name, _prop_mesh_cache[sp_name] as Mesh, list, cols)
+
+	if _ground_cover_mesh != null and not tuft_tfs.is_empty():
+		_spawn_multimesh(parent, "MM_GroundCover", _ground_cover_mesh, tuft_tfs, tuft_cols)
+	if _reed_cover_mesh != null and not reed_tfs.is_empty():
+		_spawn_multimesh(parent, "MM_CoastalReeds", _reed_cover_mesh, reed_tfs, reed_cols)
+
+	# Pack 13: Low-lying drifting valley / cove mist sheets (Twin Peaks hollow, lagoon shallows, coastal coves)
+	if biome in ["twin_peaks_woods", "coastal_lagoon", "aegean_coast", "autumn_orchard"] and not has_stop:
+		var mist_mat: ShaderMaterial = _mat_valley_mist_woods if biome in ["twin_peaks_woods", "autumn_orchard"] else _mat_valley_mist_coast
+		var mist_d: float = c_len * 0.50
+		var mp: Vector3 = curve.sample_baked(mist_d)
+		var mp1: Vector3 = curve.sample_baked(minf(c_len, mist_d + 2.0))
+		var mfwd: Vector3 = Vector3(mp1.x - mp.x, 0.0, mp1.z - mp.z).normalized()
+		var mright: Vector3 = mfwd.cross(Vector3.UP).normalized()
+		var mside: float = water_side if biome in ["aegean_coast", "coastal_lagoon"] else (-1.0 if idx % 2 == 0 else 1.0)
+		var mpos: Vector3 = mp + mright * (mside * (68.0 if biome in ["aegean_coast", "coastal_lagoon"] else 54.0))
+		mpos.y = (GrandTourRules.OCEAN_Y + 3.2) if biome in ["aegean_coast", "coastal_lagoon"] else (mp.y + 4.5)
+		var mpm: PlaneMesh = PlaneMesh.new()
+		mpm.size = Vector2(180.0, 220.0)
+		var mmi: MeshInstance3D = MeshInstance3D.new()
+		mmi.name = "ValleyMistSheet"
+		mmi.mesh = mpm
+		mmi.position = mpos
+		mmi.rotation.y = rng.randf() * TAU
+		mmi.material_override = mist_mat
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(mmi)
+
+
+func _populate_chunk_micro_landmarks(parent: Node3D, chunk: Dictionary) -> void:
+	var idx: int = int(chunk["idx"])
+	var biome: String = str(chunk["biome"])
+	var is_bridge: bool = bool(chunk["is_bridge"])
+	var stop_info: Dictionary = chunk["stop"] as Dictionary
+	if is_bridge or not stop_info.is_empty():
+		return
+	var half_w: float = float(chunk["width"]) * 0.5
+	var curve: Curve3D = chunk["curve"] as Curve3D
+	var c_len: float = float(chunk["length_m"])
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = int((peninsula.world_seed * 19349) ^ (idx * 83492))
+
+	var root: Node3D = Node3D.new()
+	root.name = "MicroLandmarks"
+	root.add_to_group("gt_micro_landmarks")
+	parent.add_child(root)
+
+	var d: float = rng.randf_range(c_len * 0.34, c_len * 0.66)
+	var p: Vector3 = curve.sample_baked(d)
+	var p1: Vector3 = curve.sample_baked(minf(c_len, d + 2.0))
+	var fwd: Vector3 = Vector3(p1.x - p.x, 0.0, p1.z - p.z).normalized()
+	var right: Vector3 = fwd.cross(Vector3.UP).normalized()
+	var yaw: float = atan2(-fwd.x, -fwd.z)
+
+	if biome == "coastal_lagoon":
+		# Keep lagoon vistas ultra-open with only distant sea rocks
+		for ri_l: int in range(3):
+			var rdl: float = clampf(d + rng.randf_range(-120.0, 120.0), 25.0, c_len - 25.0)
+			var rpl: Vector3 = curve.sample_baked(rdl)
+			var rl_side: float = -1.0 if ri_l % 2 == 0 else 1.0
+			var rposl: Vector3 = rpl + right * (rl_side * rng.randf_range(38.0, 74.0))
+			rposl.y = GrandTourRules.OCEAN_Y - 0.35
+			var rockl: Node3D = ROADSIDE_BOULDER_MODEL.instantiate() as Node3D
+			rockl.position = rposl
+			rockl.rotation.y = rng.randf() * TAU
+			rockl.scale = Vector3.ONE * rng.randf_range(2.6, 4.4)
+			root.add_child(rockl)
+		return
+
+	if biome == "aegean_coast":
+		var wside_a: float = float(chunk.get("water_side", -1.0))
+		var hill_side_a: float = -wside_a
+		# Inland Parametric Aegean Terrace Villa + Stone Well on hillside (-water_side)
+		var lat_c: float = rng.randf_range(20.0, 30.0) * hill_side_a
+		var cp: Vector3 = p + right * lat_c
+		var c_safe: bool = _arch == null or bool(_arch.call("is_slope_safe", peninsula, cp, p.y, 4.4, 6.2, 12.0))
+		if c_safe:
+			cp.y = peninsula.sample_side_terrain_y(cp.x, cp.z, p.y, lat_c, half_w, biome, false, 0.0) - 0.35
+			var villa_yaw: float = yaw + (PI * 0.5 if hill_side_a < 0.0 else -PI * 0.5)
+			if _arch != null:
+				_arch.call("build_regional_homestead", root, biome, cp, villa_yaw, rng, peninsula)
+			else:
+				var cot: Node3D = STONE_COTTAGE_MODEL.instantiate() as Node3D
+				cot.position = cp
+				cot.rotation.y = villa_yaw
+				root.add_child(cot)
+
+			var wp_well: Vector3 = cp - right * (hill_side_a * 5.8) + fwd * 4.0
+			wp_well.y = peninsula.sample_side_terrain_y(wp_well.x, wp_well.z, p.y, lat_c - hill_side_a * 5.8, half_w, biome, false, 0.0) - 0.12
+			var well: Node3D = STONE_WELL_MODEL.instantiate() as Node3D
+			well.position = wp_well
+			root.add_child(well)
+
+		# Bobbing Fishing Boats & Dramatic Sea Rock Stacks in Aegean water (water_side!)
+		for bi: int in range(2):
+			var bd: float = clampf(d + (float(bi) - 0.5) * 95.0, 25.0, c_len - 25.0)
+			var bp: Vector3 = curve.sample_baked(bd)
+			var boat_lat: float = wside_a * rng.randf_range(52.0, 86.0)
+			var boat_pos: Vector3 = bp + right * boat_lat
+			boat_pos.y = GrandTourRules.OCEAN_Y + 0.05
+			var boat_wrap: Node3D = BOBBING_BOAT_SCRIPT.new() as Node3D
+			boat_wrap.position = boat_pos
+			boat_wrap.rotation.y = rng.randf() * TAU
+			root.add_child(boat_wrap)
+			var bm: Node3D = FISHING_BOAT_MODEL.instantiate() as Node3D
+			boat_wrap.add_child(bm)
+
+		for ri: int in range(3):
+			var rd: float = clampf(d + rng.randf_range(-120.0, 120.0), 20.0, c_len - 20.0)
+			var rp: Vector3 = curve.sample_baked(rd)
+			var r_lat: float = wside_a * rng.randf_range(44.0, 82.0)
+			var r_pos: Vector3 = rp + right * r_lat
+			r_pos.y = GrandTourRules.OCEAN_Y - 0.35
+			var rock: Node3D = ROADSIDE_BOULDER_MODEL.instantiate() as Node3D
+			rock.position = r_pos
+			rock.rotation.y = rng.randf() * TAU
+			rock.scale = Vector3.ONE * rng.randf_range(3.6, 5.8)
+			root.add_child(rock)
+	else:
+		# Parametric regional homesteads (NW A-Frame/Cabin, Autumn Farmhouse, Alpine Chalet, Canyon Adobe Outpost)
+		var openness_m: float = float(chunk.get("openness", 0.5))
+		if biome == "terracotta_canyon" and openness_m < 0.45:
+			return
+		var asym_m: float = float(chunk.get("asymmetry", 0.0))
+		var h_side: float = -1.0 if asym_m > 0.15 else (1.0 if asym_m < -0.15 else (1.0 if (idx % 2 == 0) else -1.0))
+		var lat_f: float = h_side * rng.randf_range(15.0, 21.0)
+		var fp: Vector3 = p + right * lat_f
+		var safe_max_span: float = 5.2 if biome == "alpine_pass" else 4.6
+		var safe_max_dy: float = 9.5 if biome == "alpine_pass" else 8.5
+		if _arch != null and not bool(_arch.call("is_slope_safe", peninsula, fp, p.y, 4.2, safe_max_span, safe_max_dy)):
+			# Try opposite side once before skipping
+			h_side = -h_side
+			lat_f = h_side * rng.randf_range(15.0, 21.0)
+			fp = p + right * lat_f
+			if not bool(_arch.call("is_slope_safe", peninsula, fp, p.y, 4.2, safe_max_span, safe_max_dy)):
+				return
+		var fp_y: float = peninsula.sample_side_terrain_y(fp.x, fp.z, p.y, lat_f, half_w, biome, false, 0.0)
+		fp.y = fp_y - 0.42
+		var h_yaw: float = yaw + (PI * 0.5 if h_side < 0.0 else -PI * 0.5)
+		if _arch != null:
+			_arch.call("build_regional_homestead", root, biome, fp, h_yaw, rng, peninsula)
+		else:
+			var shed_scene: PackedScene = HARBOR_FISH_SHED_MODEL if (idx % 2 == 0) else COFFEE_KIOSK_MODEL
+			var shed: Node3D = shed_scene.instantiate() as Node3D
+			shed.position = fp
+			shed.rotation.y = h_yaw
+			root.add_child(shed)
+
+		# Slope-checked timber log stack ONLY in Twin Peaks Woods & Autumn Orchard (never on Alpine cliffs!)
+		if biome in ["twin_peaks_woods", "autumn_orchard"]:
+			var log_p: Vector3 = fp + fwd * 6.4 - right * (h_side * 1.4)
+			var log_ok: bool = _arch != null and bool(_arch.call("is_slope_safe", peninsula, log_p, p.y, 2.2, 3.0, 7.5))
+			if log_ok:
+				log_p.y = peninsula.sample_side_terrain_y(log_p.x, log_p.z, p.y, lat_f - h_side * 1.4, half_w, biome, false, 0.0) - 0.14
+				var logs: Node3D = LOG_STACK_MODEL.instantiate() as Node3D
+				logs.position = log_p
+				logs.rotation.y = yaw
+				root.add_child(logs)
+
+
+func _build_flat_lot(parent: Node3D, local_pos: Vector3, lot_size: Vector2, mat: Material) -> StaticBody3D:
+	var sb: StaticBody3D = StaticBody3D.new()
+	sb.collision_layer = 1
+	sb.position = local_pos + Vector3(0.0, -0.14, 0.0)
+	parent.add_child(sb)
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	var bm: BoxMesh = BoxMesh.new()
+	bm.size = Vector3(lot_size.x, 0.28, lot_size.y)
+	mi.mesh = bm
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sb.add_child(mi)
+	var col: CollisionShape3D = CollisionShape3D.new()
+	var bs: BoxShape3D = BoxShape3D.new()
+	bs.size = bm.size
+	col.shape = bs
+	sb.add_child(col)
+	return sb
+
+
+func _build_fuel_pump(parent: Node3D, local_pos: Vector3, yaw: float) -> void:
+	var pump: StaticBody3D = FUEL_PUMP_SCRIPT.new() as StaticBody3D
+	pump.name = "FuelPump"
+	pump.position = local_pos
+	pump.rotation.y = yaw
+	parent.add_child(pump)
+	var model: Node3D = FUEL_PUMP_MODEL.instantiate() as Node3D
+	pump.add_child(model)
+	var col: CollisionShape3D = CollisionShape3D.new()
+	var bs: BoxShape3D = BoxShape3D.new()
+	bs.size = Vector3(0.95, 1.9, 0.95)
+	col.shape = bs
+	col.position = Vector3(0.0, 0.95, 0.0)
+	pump.add_child(col)
+
+
+func _build_job_board(parent: Node3D, local_pos: Vector3, yaw: float, board_id: String, dest_id: String, dest_label: String) -> void:
+	var jb: StaticBody3D = JOB_BOARD_SCRIPT.new() as StaticBody3D
+	jb.name = "JobBoard_" + board_id
+	jb.set("board_id", board_id)
+	jb.set("destination_id", dest_id)
+	jb.set("destination_label", dest_label)
+	jb.position = local_pos
+	jb.rotation.y = yaw
+	parent.add_child(jb)
+	var model: Node3D = JOB_BOARD_MODEL.instantiate() as Node3D
+	jb.add_child(model)
+	var col: CollisionShape3D = CollisionShape3D.new()
+	var bs: BoxShape3D = BoxShape3D.new()
+	bs.size = Vector3(2.2, 2.1, 0.5)
+	col.shape = bs
+	col.position = Vector3(0.0, 1.05, 0.0)
+	jb.add_child(col)
+
+	var pal: Node3D = PALLET_MODEL.instantiate() as Node3D
+	pal.position = Vector3(0.0, 0.0, 1.9)
+	jb.add_child(pal)
+
+	var lbl: Label3D = Label3D.new()
+	lbl.text = "OPTIONAL CARGO\n→ %s" % dest_label
+	lbl.font_size = 24
+	lbl.outline_size = 6
+	lbl.position = Vector3(0.0, 2.72, 0.24)
+	lbl.modulate = Color(1.0, 0.90, 0.62)
+	jb.add_child(lbl)
+
+
+func _build_delivery_zone(parent: Node3D, local_pos: Vector3, zone_id: String, zone_label: String) -> void:
+	var dz: Area3D = DELIVERY_ZONE_SCRIPT.new() as Area3D
+	dz.name = "DeliveryZone_" + zone_id
+	dz.set("zone_id", zone_id)
+	dz.set("zone_label", zone_label)
+	dz.position = local_pos
+	parent.add_child(dz)
+	var col: CollisionShape3D = CollisionShape3D.new()
+	var bs: BoxShape3D = BoxShape3D.new()
+	bs.size = Vector3(3.4, 2.0, 3.4)
+	col.shape = bs
+	col.position = Vector3(0.0, 1.0, 0.0)
+	dz.add_child(col)
+	var pad: MeshInstance3D = MeshInstance3D.new()
+	var bm: BoxMesh = BoxMesh.new()
+	bm.size = Vector3(3.2, 0.05, 3.2)
+	pad.mesh = bm
+	pad.position = Vector3(0.0, 0.03, 0.0)
+	pad.material_override = _mat_zone_glow
+	pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	dz.add_child(pad)
+
+
+func _build_parts_workbench(parent: Node3D, local_pos: Vector3, yaw: float) -> void:
+	var bench: Node3D = WORKBENCH_MODEL.instantiate() as Node3D
+	bench.position = local_pos
+	bench.rotation.y = yaw
+	parent.add_child(bench)
+
+	var specs: Array = [
+		["headlights", "Rally Fog Lights", 65, Color(0.96, 0.78, 0.24), -3.0],
+		["tires", "All-Terrain Tires", 85, Color(0.22, 0.24, 0.26), -2.0],
+		["suspension", "Heavy Springs", 90, Color(0.22, 0.46, 0.78), -1.0],
+		["engine", "Twin-Carb Turbo", 120, Color(0.84, 0.22, 0.18), 0.0],
+		["radiator", "Alu Radiator", 75, Color(0.70, 0.78, 0.86), 1.0],
+		["gearbox", "5-Speed Gearbox", 110, Color(0.56, 0.62, 0.68), 2.0],
+		["exhaust", "Sport Exhaust", 95, Color(0.86, 0.88, 0.90), 3.0]
+	]
+	for sp: Array in specs:
+		var uid: String = str(sp[0])
+		var item: StaticBody3D = PARTS_SHOP_ITEM_SCRIPT.new() as StaticBody3D
+		item.set("upgrade_id", uid)
+		item.set("part_name", str(sp[1]))
+		item.set("price", int(sp[2]))
+		item.set("part_color", sp[3] as Color)
+		item.position = Vector3(float(sp[4]), 0.93, 0.0)
+		bench.add_child(item)
+
+		var disp_scene: PackedScene = null
+		var disp_scale: float = 1.0
+		var disp_y: float = 0.04
+		var disp_rot_y: float = 0.0
+		match uid:
+			"engine":
+				disp_scene = PART_TURBO_MODEL
+				disp_scale = 0.78
+				disp_y = 0.01
+				disp_rot_y = 0.35
+			"radiator":
+				disp_scene = PART_RADIATOR_MODEL
+				disp_scale = 0.58
+				disp_y = 0.11
+				disp_rot_y = 0.0
+			"gearbox":
+				disp_scene = PART_GEARBOX_MODEL
+				disp_scale = 0.86
+				disp_y = 0.11
+				disp_rot_y = -0.35
+			"exhaust":
+				disp_scene = PART_EXHAUST_MODEL
+				disp_scale = 0.85
+				disp_y = 0.09
+				disp_rot_y = 0.25
+
+		if disp_scene != null:
+			var model: Node3D = disp_scene.instantiate() as Node3D
+			model.scale = Vector3.ONE * disp_scale
+			model.position = Vector3(0.0, disp_y, 0.0)
+			model.rotation.y = disp_rot_y
+			item.add_child(model)
+		else:
+			var mi: MeshInstance3D = MeshInstance3D.new()
+			var bm: BoxMesh = BoxMesh.new()
+			bm.size = Vector3(0.38, 0.26, 0.34)
+			mi.mesh = bm
+			mi.position = Vector3(0.0, 0.13, 0.0)
+			mi.material_override = StandardMaterial3D.new()
+			(mi.material_override as StandardMaterial3D).albedo_color = sp[3] as Color
+			item.add_child(mi)
+
+		var col: CollisionShape3D = CollisionShape3D.new()
+		var bs: BoxShape3D = BoxShape3D.new()
+		bs.size = Vector3(0.54, 0.36, 0.48)
+		col.shape = bs
+		col.position = Vector3(0.0, 0.16, 0.0)
+		item.add_child(col)
+
+
+func _build_gear_table(parent: Node3D, local_pos: Vector3) -> void:
+	var tbl: StaticBody3D = StaticBody3D.new()
+	tbl.collision_layer = 1
+	tbl.position = local_pos
+	parent.add_child(tbl)
+	var top: MeshInstance3D = MeshInstance3D.new()
+	var tbm: BoxMesh = BoxMesh.new()
+	tbm.size = Vector3(3.2, 0.12, 1.0)
+	top.mesh = tbm
+	top.position = Vector3(0.0, 0.80, 0.0)
+	top.material_override = _mat_wood
+	tbl.add_child(top)
+	var col: CollisionShape3D = CollisionShape3D.new()
+	var bs: BoxShape3D = BoxShape3D.new()
+	bs.size = Vector3(3.2, 0.86, 1.0)
+	col.shape = bs
+	col.position = Vector3(0.0, 0.43, 0.0)
+	tbl.add_child(col)
+
+	var kinds: Array[String] = ["jerrycan", "toolbox", "flashlight", "thermos", "cigarettes", "drink"]
+	for i: int in range(kinds.size()):
+		var g: RigidBody3D = ROAD_GEAR_ITEM_SCRIPT.new() as RigidBody3D
+		g.set("gear_kind", kinds[i])
+		g.position = Vector3(-1.25 + float(i) * 0.50, 1.02, 0.0)
+		tbl.add_child(g)
+
+
+func _add_ambient_emitter_3d(parent: Node3D, node_name: String, local_pos: Vector3, sfx_key: String, vol_db: float, max_dist: float) -> void:
+	var p3d: AudioStreamPlayer3D = AudioStreamPlayer3D.new()
+	p3d.name = node_name
+	p3d.position = local_pos
+	p3d.bus = "Ambience"
+	p3d.unit_size = 2.6
+	p3d.max_distance = max_dist
+	p3d.volume_db = vol_db
+	var stream: AudioStream = AudioManager.get_sfx_stream(sfx_key)
+	if stream != null:
+		p3d.stream = stream
+		p3d.autoplay = true
+	parent.add_child(p3d)
+
+
+func _build_stop_in_chunk(parent: Node3D, stop_info: Dictionary) -> void:
+	var kind: String = str(stop_info["kind"])
+	var stop_id: String = str(stop_info["id"])
+	var stop_name: String = str(stop_info["name"])
+	var next_id: String = str(stop_info.get("next_stop_id", "gt_stop_1"))
+	var next_name: String = str(stop_info.get("next_stop_name", "Next Outpost"))
+	var pos: Vector3 = stop_info["pos"] as Vector3
+	var fwd: Vector3 = stop_info["fwd"] as Vector3
+	var yaw: float = atan2(-fwd.x, -fwd.z)
+
+	var st_root: Node3D = Node3D.new()
+	st_root.name = "Stop_%s_%s" % [stop_id, kind]
+	st_root.position = pos
+	st_root.rotation.y = yaw
+	parent.add_child(st_root)
+
+	# Apron strictly outside the driving lanes so yellow/white highway stripes stay razor sharp
+	_build_flat_lot(st_root, Vector3(17.5, -0.02, 0.0), Vector2(26.0, 34.0), _mat_parking_lot)
+	_build_flat_lot(st_root, Vector3(-8.5, -0.02, 0.0), Vector2(8.0, 20.0), _mat_parking_lot)
+
+	# Gas Canopy + Fuel Pump on every stop
+	var canopy: Node3D = GAS_CANOPY_MODEL.instantiate() as Node3D
+	canopy.position = Vector3(9.5, 0.0, -3.5)
+	st_root.add_child(canopy)
+	var sign_lbl: Label3D = Label3D.new()
+	sign_lbl.text = stop_name.to_upper()
+	sign_lbl.font_size = 54
+	sign_lbl.position = Vector3(-3.86, 4.25, 0.0)
+	sign_lbl.rotation.y = -PI * 0.5
+	sign_lbl.modulate = Color(1.0, 0.88, 0.60)
+	canopy.add_child(sign_lbl)
+	var lamp: OmniLight3D = OmniLight3D.new()
+	lamp.position = Vector3(0.0, 3.7, 0.0)
+	lamp.light_color = Color(1.0, 0.66, 0.30)
+	lamp.light_energy = 2.6
+	lamp.omni_range = 18.0
+	lamp.set_meta("base_energy", 2.8)
+	lamp.add_to_group("dusk_lights")
+	canopy.add_child(lamp)
+	_add_ambient_emitter_3d(canopy, "GasCanopyHum", Vector3(0.0, 3.6, 0.0), "hum_fluorescent", -19.0, 16.0)
+	_build_fuel_pump(st_root, Vector3(8.5, 0.0, -3.5), -PI * 0.5)
+
+	# Payphone booth
+	var phone: StaticBody3D = PAYPHONE_BOOTH_SCRIPT.new() as StaticBody3D
+	phone.name = "Payphone_" + stop_id
+	phone.set("booth_id", stop_id + "_phone")
+	phone.set("contract_dest_id", next_id)
+	phone.set("contract_dest_label", next_name)
+	phone.position = Vector3(15.2, 0.0, -12.5)
+	phone.rotation.y = -PI * 0.5
+	st_root.add_child(phone)
+
+	if kind == "start_station":
+		var mart: Node3D = COVE_MINI_MART_SCRIPT.new() as Node3D
+		mart.name = "CoveMiniMart"
+		mart.position = Vector3(19.6, 0.0, 7.6)
+		st_root.add_child(mart)
+		_add_ambient_emitter_3d(mart, "MiniMartCoolerHum", Vector3(0.0, 1.3, -1.2), "hum_cooler", -15.5, 12.0)
+
+		var wash: CarWashBay = CarWashBay.new()
+		wash.name = "WashBay"
+		wash.position = Vector3(10.5, 0.0, 12.2)
+		wash.rotation.y = -PI * 0.5
+		st_root.add_child(wash)
+
+		_build_parts_workbench(st_root, Vector3(15.5, 0.0, -2.0), -PI * 0.5)
+		_build_gear_table(st_root, Vector3(12.2, 0.0, 8.2))
+		_build_job_board(st_root, Vector3(-7.0, 0.0, -4.0), PI * 0.5, stop_id + "_board", next_id, next_name)
+	elif kind == "gas_mart":
+		var mart2: Node3D = COVE_MINI_MART_SCRIPT.new() as Node3D
+		mart2.position = Vector3(19.6, 0.0, 6.5)
+		st_root.add_child(mart2)
+		_add_ambient_emitter_3d(mart2, "MiniMartCoolerHum", Vector3(0.0, 1.3, -1.2), "hum_cooler", -15.5, 12.0)
+		_build_parts_workbench(st_root, Vector3(15.0, 0.0, -4.5), -PI * 0.5)
+		_build_delivery_zone(st_root, Vector3(-6.8, 0.0, 5.0), stop_id, stop_name)
+		_build_job_board(st_root, Vector3(-6.8, 0.0, -4.0), PI * 0.5, stop_id + "_board", next_id, next_name)
+	elif kind == "motel_diner":
+		var motel: Node3D = MOTEL_BUILDING_MODEL.instantiate() as Node3D
+		motel.position = Vector3(20.5, 0.0, -6.0)
+		st_root.add_child(motel)
+		var neon: Node3D = MOTEL_NEON_SIGN_MODEL.instantiate() as Node3D
+		neon.position = Vector3(11.0, 0.0, -13.0)
+		st_root.add_child(neon)
+		var room4: Node3D = MOTEL_ROOM4_SCRIPT.new() as Node3D
+		room4.position = Vector3(20.5, 0.0, 4.5)
+		st_root.add_child(room4)
+		var diner: Node3D = PINECREST_DINER_MODEL.instantiate() as Node3D
+		diner.position = Vector3(20.5, 0.0, 11.5)
+		st_root.add_child(diner)
+		_add_ambient_emitter_3d(diner, "DinerAmbience", Vector3(-0.6, 1.6, -0.4), "diner_ambience", -16.5, 16.0)
+		var pie: StaticBody3D = DINER_PIE_PLATE_SCRIPT.new() as StaticBody3D
+		pie.position = Vector3(18.5, 1.12, 11.5)
+		st_root.add_child(pie)
+		_build_delivery_zone(st_root, Vector3(-6.8, 0.0, 5.0), stop_id, stop_name)
+		_build_job_board(st_root, Vector3(-6.8, 0.0, -4.0), PI * 0.5, stop_id + "_board", next_id, next_name)
+	else:
+		var tav: Node3D = HARBOR_TAVERN_MODEL.instantiate() as Node3D
+		tav.position = Vector3(19.5, 0.0, 5.5)
+		st_root.add_child(tav)
+		_build_parts_workbench(st_root, Vector3(15.0, 0.0, -4.5), -PI * 0.5)
+		_build_delivery_zone(st_root, Vector3(-6.8, 0.0, 5.0), stop_id, stop_name)
+		_build_job_board(st_root, Vector3(-6.8, 0.0, -4.0), PI * 0.5, stop_id + "_board", next_id, next_name)
+
+
+func _rebuild_traffic_corridor() -> void:
+	var loaded: Array[int] = get_loaded_chunk_indices()
+	if loaded.is_empty():
+		return
+	var s_idx: int = loaded[0]
+	var e_idx: int = loaded[loaded.size() - 1]
+	if s_idx == _traffic_spline_start_idx and e_idx == _traffic_spline_end_idx and not _traffic_cars.is_empty():
+		return
+	_traffic_spline_start_idx = s_idx
+	_traffic_spline_end_idx = e_idx
+
+	var stitched: Curve3D = Curve3D.new()
+	stitched.bake_interval = 5.0
+	for ci: int in loaded:
+		var ch: Dictionary = peninsula.get_chunk(ci)
+		var c: Curve3D = ch["curve"] as Curve3D
+		var p_cnt: int = c.get_point_count()
+		for pi: int in range(p_cnt):
+			if ci > s_idx and pi == 0:
+				continue
+			stitched.add_point(c.get_point_position(pi), c.get_point_in(pi), c.get_point_out(pi))
+
+	var total_len: float = stitched.get_baked_length()
+	if total_len < 240.0:
+		return
+
+	var anchor: Vector3 = _get_stream_anchor()
+	var player_d: float = stitched.get_closest_offset(anchor)
+
+	# Preserve active cars on the stitched curve (and NEVER vanish a car near the player!)
+	var surviving: Array[RigidBody3D] = []
+	var used_styles: Dictionary = {}
+	var used_dists: Array[float] = []
+	for tc: RigidBody3D in _traffic_cars:
+		if not is_instance_valid(tc):
+			continue
+		var kept: bool = false
+		if tc.has_method("rebind_curve"):
+			kept = bool(tc.call("rebind_curve", stitched))
+		if kept or tc.global_position.distance_to(anchor) < 160.0:
+			surviving.append(tc)
+			var st_cur: Variant = tc.get("vehicle_style_id")
+			if st_cur != null:
+				used_styles[str(st_cur)] = true
+			used_dists.append(stitched.get_closest_offset(tc.global_position))
+		else:
+			tc.queue_free()
+	_traffic_cars = surviving
+
+	var missing: int = TRAFFIC_COUNT - _traffic_cars.size()
+	if missing <= 0:
+		return
+
+	var styles_all: Array[String] = ["hatchback", "camper", "flatbed", "sedan", "pickup", "van"]
+	var palette_90s: Array[Color] = [
+		Color(0.76, 0.28, 0.24), # Brick Red
+		Color(0.84, 0.68, 0.26), # Mustard Gold
+		Color(0.26, 0.44, 0.58), # Coastal Slate Blue
+		Color(0.22, 0.52, 0.46), # Aegean Teal
+		Color(0.88, 0.85, 0.78), # Sunbleached Cream
+		Color(0.46, 0.54, 0.38), # Olive Sage
+		Color(0.68, 0.42, 0.24), # Terracotta Rust
+		Color(0.32, 0.35, 0.40), # Charcoal Metal
+		Color(0.54, 0.68, 0.76), # Sky Blue
+		Color(0.78, 0.52, 0.32)  # Warm Ochre
+	]
+	var center_biome: String = str(peninsula.get_chunk(loaded[loaded.size() / 2])["biome"])
+	var biome_styles: Array[String] = styles_all
+	if center_biome == "aegean_coast" or center_biome == "coastal_lagoon":
+		biome_styles = ["hatchback", "camper", "sedan", "flatbed", "pickup", "van"]
+	elif center_biome == "twin_peaks_woods" or center_biome == "autumn_orchard":
+		biome_styles = ["flatbed", "pickup", "camper", "van", "sedan", "hatchback"]
+	elif center_biome == "terracotta_canyon" or center_biome == "alpine_pass":
+		biome_styles = ["camper", "flatbed", "pickup", "hatchback", "sedan", "van"]
+
+	var spawn_cands: Array[float] = [
+		player_d + 310.0,
+		player_d + 540.0,
+		player_d - 310.0,
+		player_d + 760.0,
+		player_d - 520.0,
+		player_d + 980.0,
+		player_d + 250.0,
+		player_d - 250.0
+	]
+	var min_spawn_d: float = 80.0
+	var max_spawn_d: float = maxf(min_spawn_d + 40.0, total_len - 100.0)
+
+	for ti: int in range(missing):
+		# Pick a distinct style not yet on road
+		var st_id: String = biome_styles[(ti + s_idx) % biome_styles.size()]
+		for bs: String in biome_styles:
+			if not used_styles.has(bs):
+				st_id = bs
+				break
+		used_styles[st_id] = true
+
+		# Pick a player-safe spawn offset far from the camera & spaced from other cars
+		var start_d: float = -1.0
+		for min_p_gap: float in [240.0, 160.0]:
+			for raw_c: float in spawn_cands:
+				var cand: float = clampf(raw_c, min_spawn_d, max_spawn_d)
+				if absf(cand - player_d) < min_p_gap:
+					continue
+				var clear_c: bool = true
+				for ud: float in used_dists:
+					if absf(cand - ud) < 135.0:
+						clear_c = false
+						break
+				if clear_c:
+					start_d = cand
+					break
+			if start_d >= 0.0:
+				break
+		if start_d < 0.0:
+			start_d = max_spawn_d if absf(max_spawn_d - player_d) >= absf(min_spawn_d - player_d) else min_spawn_d
+		used_dists.append(start_d)
+
+		var dir: float = 1.0
+		if start_d > player_d:
+			dir = -1.0 if (ti % 2 == 0) else 1.0
+		var spd: float = 12.2
+		if st_id == "flatbed":
+			spd = 9.2 + float(ti % 2) * 0.8
+		elif st_id == "camper":
+			spd = 9.8 + float(ti % 2) * 0.8
+		elif st_id == "van" or st_id == "pickup":
+			spd = 11.2 + float(ti % 2) * 1.1
+		else:
+			spd = 12.4 + float(ti % 2) * 1.6
+		var col: Color = palette_90s[(_traffic_cars.size() * 3 + s_idx + peninsula.world_seed) % palette_90s.size()]
+		var tc_new: RigidBody3D = TRAFFIC_CAR_SCRIPT.new() as RigidBody3D
+		_traffic_root.add_child(tc_new)
+		tc_new.call("setup", stitched, start_d, dir, 2.25, spd, col, st_id)
+		_traffic_cars.append(tc_new)

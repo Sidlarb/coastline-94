@@ -1,0 +1,30 @@
+# Godot 4 cache & imports
+.godot/
+.import/
+*.translation
+
+# Godot exports & builds
+export_presets.cfg
+builds/
+exports/
+
+# Mono / C# (if ever enabled)
+.mono/
+data_*/
+mono_crash.*.json
+
+# Blender backups
+*.blend1
+*.blend2
+
+# Logs, temp & backup files
+*.tmp
+*.bak
+*.log
+
+# OS & editor clutter
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/

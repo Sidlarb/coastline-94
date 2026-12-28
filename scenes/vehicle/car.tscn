@@ -1,0 +1,567 @@
+[gd_scene load_steps=36 format=3]
+
+[ext_resource type="Script" path="res://scripts/vehicle/car_controller.gd" id="1_car"]
+[ext_resource type="Script" path="res://scripts/vehicle/interactable_part.gd" id="2_part"]
+[ext_resource type="PackedScene" path="res://assets/models/wagon_body.glb" id="3_wbody"]
+[ext_resource type="PackedScene" path="res://assets/models/wagon_hood.glb" id="4_whood"]
+[ext_resource type="PackedScene" path="res://assets/models/wagon_tailgate.glb" id="5_wgate"]
+[ext_resource type="PackedScene" path="res://assets/models/wagon_wheel.glb" id="6_wwheel"]
+[ext_resource type="PackedScene" path="res://assets/models/wagon_door_fl.glb" id="7_wdoorfl"]
+[ext_resource type="PackedScene" path="res://assets/models/wagon_door_fr.glb" id="8_wdoorfr"]
+
+[sub_resource type="StandardMaterial3D" id="Mat_Body"]
+albedo_color = Color(0.28, 0.56, 0.55, 1)
+roughness = 0.62
+
+[sub_resource type="StandardMaterial3D" id="Mat_Trim"]
+albedo_color = Color(0.88, 0.84, 0.72, 1)
+roughness = 0.65
+
+[sub_resource type="StandardMaterial3D" id="Mat_Dark"]
+albedo_color = Color(0.16, 0.16, 0.18, 1)
+roughness = 0.82
+
+[sub_resource type="StandardMaterial3D" id="Mat_Manifold"]
+albedo_color = Color(0.78, 0.22, 0.18, 1)
+metallic = 0.35
+roughness = 0.42
+
+[sub_resource type="StandardMaterial3D" id="Mat_Interior"]
+albedo_color = Color(0.32, 0.25, 0.2, 1)
+roughness = 0.9
+
+[sub_resource type="StandardMaterial3D" id="Mat_Carpet"]
+albedo_color = Color(0.14, 0.13, 0.13, 1)
+roughness = 0.95
+
+[sub_resource type="StandardMaterial3D" id="Mat_Wheel"]
+albedo_color = Color(0.12, 0.12, 0.13, 1)
+roughness = 0.92
+
+[sub_resource type="StandardMaterial3D" id="Mat_Rim"]
+albedo_color = Color(0.76, 0.74, 0.68, 1)
+roughness = 0.45
+
+[sub_resource type="StandardMaterial3D" id="Mat_Headlight"]
+albedo_color = Color(0.98, 0.94, 0.78, 1)
+emission_enabled = true
+emission = Color(1, 0.68, 0.3, 1)
+emission_energy_multiplier = 0.15
+
+[sub_resource type="StandardMaterial3D" id="Mat_Taillight"]
+albedo_color = Color(0.75, 0.15, 0.14, 1)
+emission_enabled = true
+emission = Color(1, 0.18, 0.12, 1)
+emission_energy_multiplier = 0.35
+
+[sub_resource type="StandardMaterial3D" id="Mat_Glass"]
+transparency = 1
+albedo_color = Color(0.62, 0.8, 0.84, 0.34)
+roughness = 0.18
+
+[sub_resource type="BoxShape3D" id="Col_Floor"]
+size = Vector3(1.62, 0.24, 4.62)
+
+[sub_resource type="BoxShape3D" id="Col_EngineBay"]
+size = Vector3(1.56, 0.36, 1.44)
+
+[sub_resource type="BoxShape3D" id="Col_FrontBulkhead"]
+size = Vector3(1.52, 0.42, 0.16)
+
+[sub_resource type="BoxShape3D" id="Col_Roof"]
+size = Vector3(1.28, 0.07, 2.52)
+
+[sub_resource type="BoxShape3D" id="Col_TrunkSide"]
+size = Vector3(0.12, 0.44, 1.56)
+
+[sub_resource type="BoxShape3D" id="Col_DoorSide"]
+size = Vector3(0.12, 0.42, 1.72)
+
+[sub_resource type="BoxShape3D" id="Col_TrunkLip"]
+size = Vector3(1.52, 0.18, 0.12)
+
+[sub_resource type="BoxMesh" id="Mesh_Floor"]
+size = Vector3(1.66, 0.18, 3.86)
+
+[sub_resource type="BoxMesh" id="Mesh_EngineBay"]
+size = Vector3(1.6, 0.4, 1.04)
+
+[sub_resource type="BoxMesh" id="Mesh_EngineBlock"]
+size = Vector3(0.72, 0.28, 0.6)
+
+[sub_resource type="BoxMesh" id="Mesh_UpgradedManifold"]
+size = Vector3(0.46, 0.14, 0.38)
+
+[sub_resource type="BoxMesh" id="Mesh_Bumper"]
+size = Vector3(1.74, 0.2, 0.18)
+
+[sub_resource type="BoxMesh" id="Mesh_Hood"]
+size = Vector3(1.56, 0.06, 1.06)
+
+[sub_resource type="BoxMesh" id="Mesh_Roof"]
+size = Vector3(1.58, 0.09, 2.38)
+
+[sub_resource type="BoxMesh" id="Mesh_Pillar"]
+size = Vector3(0.08, 0.62, 0.08)
+
+[sub_resource type="BoxMesh" id="Mesh_SideLow"]
+size = Vector3(0.1, 0.44, 2.78)
+
+[sub_resource type="BoxMesh" id="Mesh_SideTrim"]
+size = Vector3(0.04, 0.08, 3.74)
+
+[sub_resource type="BoxMesh" id="Mesh_Dash"]
+size = Vector3(1.48, 0.3, 0.42)
+
+[sub_resource type="BoxMesh" id="Mesh_SeatBase"]
+size = Vector3(0.5, 0.14, 0.5)
+
+[sub_resource type="BoxMesh" id="Mesh_SeatBack"]
+size = Vector3(0.48, 0.58, 0.12)
+
+[sub_resource type="BoxMesh" id="Mesh_Bulkhead"]
+size = Vector3(1.56, 0.42, 0.1)
+
+[sub_resource type="BoxMesh" id="Mesh_TrunkFloor"]
+size = Vector3(1.48, 0.04, 1.24)
+
+[sub_resource type="BoxMesh" id="Mesh_RearSill"]
+size = Vector3(1.64, 0.24, 0.12)
+
+[sub_resource type="BoxMesh" id="Mesh_SideWindow"]
+size = Vector3(0.03, 0.52, 0.66)
+
+[sub_resource type="BoxMesh" id="Mesh_LiftgateLower"]
+size = Vector3(1.44, 0.38, 0.07)
+
+[sub_resource type="BoxMesh" id="Mesh_LiftgateTopRail"]
+size = Vector3(1.44, 0.07, 0.07)
+
+[sub_resource type="BoxMesh" id="Mesh_LiftgateSideRail"]
+size = Vector3(0.08, 0.36, 0.07)
+
+[sub_resource type="BoxMesh" id="Mesh_LiftgateGlass"]
+size = Vector3(1.28, 0.34, 0.03)
+
+[sub_resource type="BoxMesh" id="Mesh_HandleBar"]
+size = Vector3(0.28, 0.04, 0.05)
+
+[sub_resource type="BoxMesh" id="Mesh_LicensePlate"]
+size = Vector3(0.42, 0.14, 0.03)
+
+[sub_resource type="BoxMesh" id="Mesh_Bulb"]
+size = Vector3(0.28, 0.14, 0.06)
+
+[sub_resource type="BoxMesh" id="Mesh_TailBulb"]
+size = Vector3(0.14, 0.28, 0.06)
+
+[sub_resource type="BoxMesh" id="Mesh_Windshield"]
+size = Vector3(1.44, 0.6, 0.04)
+
+[sub_resource type="CylinderMesh" id="Mesh_Tire"]
+top_radius = 0.3
+bottom_radius = 0.3
+height = 0.24
+radial_segments = 14
+
+[sub_resource type="CylinderMesh" id="Mesh_Rim"]
+top_radius = 0.16
+bottom_radius = 0.16
+height = 0.255
+radial_segments = 10
+
+[sub_resource type="TorusMesh" id="Mesh_SteerWheel"]
+inner_radius = 0.152
+outer_radius = 0.172
+rings = 18
+ring_segments = 8
+
+[sub_resource type="BoxMesh" id="Mesh_SteerHub"]
+size = Vector3(0.11, 0.068, 0.035)
+
+[sub_resource type="BoxMesh" id="Mesh_SteerSpoke"]
+size = Vector3(0.11, 0.024, 0.022)
+
+[sub_resource type="BoxShape3D" id="Zone_Trunk"]
+size = Vector3(1.38, 0.74, 1.48)
+
+[sub_resource type="BoxShape3D" id="Interact_Door"]
+size = Vector3(0.54, 0.48, 0.74)
+
+[sub_resource type="BoxShape3D" id="Interact_PushDoorFrame"]
+size = Vector3(0.36, 0.30, 0.88)
+
+[sub_resource type="BoxShape3D" id="Interact_DoorPanel"]
+size = Vector3(0.18, 0.94, 0.90)
+
+[sub_resource type="BoxShape3D" id="Interact_PushBumper"]
+size = Vector3(1.60, 0.36, 0.44)
+
+[sub_resource type="BoxShape3D" id="Interact_Trunk"]
+size = Vector3(1.42, 0.54, 0.16)
+
+[sub_resource type="BoxShape3D" id="Interact_Hood"]
+size = Vector3(1.48, 0.14, 1.44)
+
+[sub_resource type="BoxShape3D" id="Interact_EngineSlot"]
+size = Vector3(1.32, 0.46, 1.24)
+
+[sub_resource type="BoxMesh" id="Mesh_WiperBlade"]
+size = Vector3(0.46, 0.025, 0.03)
+
+[sub_resource type="BoxMesh" id="Mesh_RackSideRail"]
+size = Vector3(0.05, 0.05, 2.24)
+
+[sub_resource type="BoxMesh" id="Mesh_RackCrossBar"]
+size = Vector3(1.16, 0.04, 0.05)
+
+[sub_resource type="BoxShape3D" id="Zone_RoofRack"]
+size = Vector3(1.16, 0.45, 2.10)
+
+[node name="Car" type="RigidBody3D"]
+collision_layer = 4
+collision_mask = 5
+mass = 1150.0
+script = ExtResource("1_car")
+
+[node name="ColFloor" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.12, -0.02)
+shape = SubResource("Col_Floor")
+
+[node name="ColEngineBay" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.34, -1.62)
+shape = SubResource("Col_EngineBay")
+
+[node name="ColFrontBulkhead" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.36, 0.78)
+shape = SubResource("Col_FrontBulkhead")
+
+[node name="ColRoof" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.05, 0.88)
+shape = SubResource("Col_Roof")
+
+[node name="ColTrunkLeft" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.75, 0.36, 1.50)
+shape = SubResource("Col_TrunkSide")
+
+[node name="ColTrunkRight" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.75, 0.36, 1.50)
+shape = SubResource("Col_TrunkSide")
+
+[node name="ColDoorLeft" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.75, 0.36, -0.06)
+shape = SubResource("Col_DoorSide")
+
+[node name="ColDoorRight" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.75, 0.36, -0.06)
+shape = SubResource("Col_DoorSide")
+
+[node name="ColTrunkLip" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.22, 2.26)
+shape = SubResource("Col_TrunkLip")
+
+[node name="ChassisVisuals" type="Node3D" parent="."]
+
+[node name="WagonBodyModel" parent="ChassisVisuals" instance=ExtResource("3_wbody")]
+
+[node name="EngineBlockMesh" type="Node3D" parent="ChassisVisuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.36, -1.62)
+
+[node name="UpgradedManifold" type="MeshInstance3D" parent="ChassisVisuals/EngineBlockMesh"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.14, 0)
+visible = false
+mesh = SubResource("Mesh_UpgradedManifold")
+material_override = SubResource("Mat_Manifold")
+
+[node name="RoofRackVisuals" type="Node3D" parent="ChassisVisuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.10, 0.88)
+visible = false
+
+[node name="RailL" type="MeshInstance3D" parent="ChassisVisuals/RoofRackVisuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.56, 0.03, 0)
+mesh = SubResource("Mesh_RackSideRail")
+material_override = SubResource("Mat_Dark")
+
+[node name="RailR" type="MeshInstance3D" parent="ChassisVisuals/RoofRackVisuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.56, 0.03, 0)
+mesh = SubResource("Mesh_RackSideRail")
+material_override = SubResource("Mat_Dark")
+
+[node name="BarF" type="MeshInstance3D" parent="ChassisVisuals/RoofRackVisuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.01, -0.96)
+mesh = SubResource("Mesh_RackCrossBar")
+material_override = SubResource("Mat_Dark")
+
+[node name="BarM" type="MeshInstance3D" parent="ChassisVisuals/RoofRackVisuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.01, 0)
+mesh = SubResource("Mesh_RackCrossBar")
+material_override = SubResource("Mat_Dark")
+
+[node name="BarR" type="MeshInstance3D" parent="ChassisVisuals/RoofRackVisuals"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.01, 0.96)
+mesh = SubResource("Mesh_RackCrossBar")
+material_override = SubResource("Mat_Dark")
+
+[node name="WiperPivotL" type="Node3D" parent="ChassisVisuals"]
+transform = Transform3D(1, 0, 0, 0, 0.894427, -0.447214, 0, 0.447214, 0.894427, -0.34, 0.58, -0.84)
+
+[node name="Blade" type="MeshInstance3D" parent="ChassisVisuals/WiperPivotL"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.22, 0, 0)
+mesh = SubResource("Mesh_WiperBlade")
+material_override = SubResource("Mat_Dark")
+
+[node name="WiperPivotR" type="Node3D" parent="ChassisVisuals"]
+transform = Transform3D(1, 0, 0, 0, 0.894427, -0.447214, 0, 0.447214, 0.894427, 0.24, 0.58, -0.84)
+
+[node name="Blade" type="MeshInstance3D" parent="ChassisVisuals/WiperPivotR"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.22, 0, 0)
+mesh = SubResource("Mesh_WiperBlade")
+material_override = SubResource("Mat_Dark")
+
+[node name="SteeringWheelPivot" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.939693, 0.34202, 0, -0.34202, 0.939693, -0.36, 0.555, -0.35)
+
+[node name="SteerTorus" type="MeshInstance3D" parent="SteeringWheelPivot"]
+transform = Transform3D(1, 0, 0, 0, -4.37114e-08, -1, 0, 1, -4.37114e-08, 0, 0, 0)
+mesh = SubResource("Mesh_SteerWheel")
+material_override = SubResource("Mat_Dark")
+
+[node name="SteerHub" type="MeshInstance3D" parent="SteeringWheelPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.01, 0.005)
+mesh = SubResource("Mesh_SteerHub")
+material_override = SubResource("Mat_Dark")
+
+[node name="SteerSpokeL" type="MeshInstance3D" parent="SteeringWheelPivot"]
+transform = Transform3D(0.990216, -0.139543, 0, 0.139543, 0.990216, 0, 0, 0, 1, -0.10, -0.025, 0)
+mesh = SubResource("Mesh_SteerSpoke")
+material_override = SubResource("Mat_Dark")
+
+[node name="SteerSpokeR" type="MeshInstance3D" parent="SteeringWheelPivot"]
+transform = Transform3D(0.990216, 0.139543, 0, -0.139543, 0.990216, 0, 0, 0, 1, 0.10, -0.025, 0)
+mesh = SubResource("Mesh_SteerSpoke")
+material_override = SubResource("Mat_Dark")
+
+[node name="HoodPivot" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.56, -0.86)
+
+[node name="WagonHoodModel" parent="HoodPivot" instance=ExtResource("4_whood")]
+
+[node name="InteractHood" type="Area3D" parent="HoodPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.72)
+collision_layer = 16
+collision_mask = 0
+script = ExtResource("2_part")
+part_action = "toggle_hood"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="HoodPivot/InteractHood"]
+shape = SubResource("Interact_Hood")
+
+[node name="TrunkLidPivot" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.04, 2.14)
+
+[node name="WagonTailgateModel" parent="TrunkLidPivot" instance=ExtResource("5_wgate")]
+
+[node name="InteractTrunk" type="Area3D" parent="TrunkLidPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.28, 0.08)
+collision_layer = 16
+collision_mask = 0
+script = ExtResource("2_part")
+part_action = "toggle_trunk"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="TrunkLidPivot/InteractTrunk"]
+shape = SubResource("Interact_Trunk")
+
+[node name="DoorPivotL" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.79, 0.30, -0.76)
+
+[node name="DoorFLModel" parent="DoorPivotL" instance=ExtResource("7_wdoorfl")]
+
+[node name="InteractDoorL" type="Area3D" parent="DoorPivotL"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.24, 0.45)
+collision_layer = 16
+collision_mask = 0
+script = ExtResource("2_part")
+part_action = "toggle_door_l"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="DoorPivotL/InteractDoorL"]
+shape = SubResource("Interact_DoorPanel")
+
+[node name="DoorPivotR" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.79, 0.30, -0.76)
+
+[node name="DoorFRModel" parent="DoorPivotR" instance=ExtResource("8_wdoorfr")]
+
+[node name="InteractDoorR" type="Area3D" parent="DoorPivotR"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.24, 0.45)
+collision_layer = 16
+collision_mask = 0
+script = ExtResource("2_part")
+part_action = "toggle_door_r"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="DoorPivotR/InteractDoorR"]
+shape = SubResource("Interact_DoorPanel")
+
+[node name="HeadlightLeft" type="SpotLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.996195, 0.0871557, 0, -0.0871557, 0.996195, -0.55, 0.38, -2.36)
+light_color = Color(1, 0.7, 0.34, 1)
+light_energy = 4.2
+spot_range = 38.0
+spot_angle = 36.0
+
+[node name="HeadlightRight" type="SpotLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.996195, 0.0871557, 0, -0.0871557, 0.996195, 0.55, 0.38, -2.36)
+light_color = Color(1, 0.7, 0.34, 1)
+light_energy = 4.2
+spot_range = 38.0
+spot_angle = 36.0
+
+[node name="WheelFL" type="RayCast3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.79, 0.35, -1.34)
+target_position = Vector3(0, -0.88, 0)
+collision_mask = 1
+
+[node name="WheelFR" type="RayCast3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.79, 0.35, -1.34)
+target_position = Vector3(0, -0.88, 0)
+collision_mask = 1
+
+[node name="WheelRL" type="RayCast3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.79, 0.35, 1.30)
+target_position = Vector3(0, -0.88, 0)
+collision_mask = 1
+
+[node name="WheelRR" type="RayCast3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.79, 0.35, 1.30)
+target_position = Vector3(0, -0.88, 0)
+collision_mask = 1
+
+[node name="WheelMeshFL" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.79, 0.04, -1.34)
+
+[node name="SpinMesh" type="Node3D" parent="WheelMeshFL"]
+
+[node name="WagonWheelModel" parent="WheelMeshFL/SpinMesh" instance=ExtResource("6_wwheel")]
+
+[node name="WheelMeshFR" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.79, 0.04, -1.34)
+
+[node name="SpinMesh" type="Node3D" parent="WheelMeshFR"]
+
+[node name="WagonWheelModel" parent="WheelMeshFR/SpinMesh" instance=ExtResource("6_wwheel")]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, 0)
+
+[node name="WheelMeshRL" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.79, 0.04, 1.30)
+
+[node name="SpinMesh" type="Node3D" parent="WheelMeshRL"]
+
+[node name="WagonWheelModel" parent="WheelMeshRL/SpinMesh" instance=ExtResource("6_wwheel")]
+
+[node name="WheelMeshRR" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.79, 0.04, 1.30)
+
+[node name="SpinMesh" type="Node3D" parent="WheelMeshRR"]
+
+[node name="WagonWheelModel" parent="WheelMeshRR/SpinMesh" instance=ExtResource("6_wwheel")]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, 0)
+
+[node name="TrunkZone" type="Area3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.58, 1.48)
+collision_layer = 0
+collision_mask = 8
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="TrunkZone"]
+shape = SubResource("Zone_Trunk")
+
+[node name="RoofCargoZone" type="Area3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.32, 0.88)
+collision_layer = 0
+collision_mask = 8
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="RoofCargoZone"]
+shape = SubResource("Zone_RoofRack")
+disabled = true
+
+[node name="CargoAnchor" type="Node3D" parent="."]
+
+[node name="CockpitCamera" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.36, 0.84, -0.02)
+fov = 74.0
+near = 0.05
+
+[node name="ChaseCameraPivot" type="Node3D" parent="."]
+
+[node name="ChaseCamera" type="Camera3D" parent="ChaseCameraPivot"]
+transform = Transform3D(1, 0, 0, 0, 0.970296, 0.241922, 0, -0.241922, 0.970296, 0, 2.05, 6.6)
+fov = 68.0
+near = 0.1
+
+[node name="ExitPointLeft" type="Marker3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.68, 0.25, -0.08)
+
+[node name="ExitPointRight" type="Marker3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.68, 0.25, -0.08)
+
+[node name="InteractDoorLeft" type="Area3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.54, 0.44, -0.26)
+collision_layer = 0
+collision_mask = 0
+script = ExtResource("2_part")
+part_action = "enter_car"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="InteractDoorLeft"]
+shape = SubResource("Interact_Door")
+disabled = true
+
+[node name="InteractDoorRight" type="Area3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.54, 0.44, -0.26)
+collision_layer = 0
+collision_mask = 0
+script = ExtResource("2_part")
+part_action = "enter_car"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="InteractDoorRight"]
+shape = SubResource("Interact_Door")
+disabled = true
+
+[node name="InteractPushDoorL" type="Area3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.72, 0.96, -0.26)
+collision_layer = 0
+collision_mask = 0
+script = ExtResource("2_part")
+part_action = "push_car_door_l"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="InteractPushDoorL"]
+shape = SubResource("Interact_PushDoorFrame")
+disabled = true
+
+[node name="InteractPushRear" type="Area3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.22, 2.48)
+collision_layer = 16
+collision_mask = 0
+script = ExtResource("2_part")
+part_action = "push_car_rear"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="InteractPushRear"]
+shape = SubResource("Interact_PushBumper")
+
+[node name="InteractPushFront" type="Area3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.22, -2.42)
+collision_layer = 16
+collision_mask = 0
+script = ExtResource("2_part")
+part_action = "push_car_front"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="InteractPushFront"]
+shape = SubResource("Interact_PushBumper")
+
+[node name="InteractEngineSlot" type="Area3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.50, -1.62)
+collision_layer = 0
+collision_mask = 0
+script = ExtResource("2_part")
+part_action = "install_upgrade"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="InteractEngineSlot"]
+shape = SubResource("Interact_EngineSlot")
+disabled = true

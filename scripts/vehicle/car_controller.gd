@@ -1,0 +1,3016 @@
+class_name CarController
+extends RigidBody3D
+
+enum DriveType { RWD, FWD, AWD }
+
+@export var drive_type: DriveType = DriveType.RWD
+@export var base_mass: float = 1150.0
+@export var rest_length: float = 0.50
+@export var wheel_radius: float = 0.30
+@export var spring_stiffness: float = 14800.0
+@export var bump_damping: float = 1950.0
+@export var rebound_damping: float = 3050.0
+@export var anti_roll_stiffness: float = 3800.0
+@export var max_suspension_force: float = 18500.0
+@export var max_steer_angle: float = 0.54
+@export var peak_engine_torque: float = 210.0
+@export var idle_rpm: float = 850.0
+@export var redline_rpm: float = 6000.0
+@export var final_drive_ratio: float = 3.90
+@export var gear_ratios: Array[float] = [3.55, 2.38, 1.72, 1.32]
+@export var reverse_gear_ratio: float = 3.15
+@export var drivetrain_efficiency: float = 0.84
+@export var brake_force: float = 7600.0
+@export var max_forward_speed: float = 30.5
+@export var max_reverse_speed: float = 9.0
+@export var front_mu_lat: float = 1.16
+@export var rear_mu_lat: float = 1.18
+@export var front_mu_long: float = 1.14
+@export var rear_mu_long: float = 1.14
+@export var handbrake_rear_mu_lat: float = 0.32
+@export var pacejka_b: float = 7.0
+@export var pacejka_c: float = 1.48
+@export var max_fuel: float = 45.0
+@export var fuel: float = 32.0
+
+var engine_condition: float = 100.0
+var engine_heat: float = 38.0
+var engine_rpm: float = 850.0
+var last_max_slip_angle: float = 0.0
+var last_max_slip_ratio: float = 0.0
+var last_friction_circle_clamped: bool = false
+var current_gear: int = 1
+var current_gear_label: String = "N"
+var upgrade_levels: Dictionary = {
+	"engine": 1,
+	"radiator": 1,
+	"gearbox": 1,
+	"exhaust": 1,
+	"suspension": 1,
+	"tires": 1,
+	"headlights": 1,
+	"roof_rack": 1
+}
+var cooling_efficiency: float = 1.0
+var wear_rate_multiplier: float = 1.0
+var fuel_economy_multiplier: float = 1.0
+var exhaust_level: int = 1
+var _held_upgrade_hint: String = ""
+var dirt_mu_bonus: float = 0.0
+var wipers_on: bool = false
+var _wiper_phase: float = 0.0
+var _wiper_sfx_dir: int = 1
+var is_occupied: bool = false
+var is_trunk_open: bool = false
+var is_hood_open: bool = false
+var is_door_l_open: bool = false
+var is_door_r_open: bool = false
+var _push_release_timer: float = 0.0
+var _push_hint_cooldown: float = 0.0
+var _push_sfx_cooldown: float = 0.0
+var _is_being_pushed: bool = false
+var _push_steer_input: float = 0.0
+var _push_brake_input: bool = false
+var headlights_on: bool = false
+var dome_light_on: bool = false
+var hazards_on: bool = false
+var handbrake_on: bool = true
+var use_third_person: bool = false
+var _hazard_timer: float = 0.0
+var _hazard_lit: bool = false
+var _sputter_cooldown: float = 12.0
+var _sputter_timer: float = 0.0
+
+var _driver: Node3D = null
+var _steer_angle: float = 0.0
+var _wheel_omega: Array[float] = [0.0, 0.0, 0.0, 0.0]
+var _wheel_spin_angles: Array[float] = [0.0, 0.0, 0.0, 0.0]
+var _last_grounded_count: int = 4
+var _prev_linear_velocity: Vector3 = Vector3.ZERO
+var _shock_cooldown: float = 0.0
+var _enter_exit_cooldown: float = 0.0
+var _empty_fuel_toast_cooldown: float = 0.0
+var _flip_toast_cooldown: float = 0.0
+var _condition_warned: bool = false
+var _telemetry_timer: float = 0.0
+var _shift_timer: float = 0.0
+var _shift_cooldown: float = 0.0
+var _charm_pivot: Node3D = null
+var _compass_needle: Node3D = null
+var trip_odometer_km: float = 0.0
+var _trunk_settle_timers: Dictionary = {}
+var _cockpit_yaw: float = 0.0
+var _cockpit_pitch: float = -0.05
+var _chase_yaw_offset: float = 0.0
+
+var _wheel_rays: Array[RayCast3D] = []
+var _wheel_pivots: Array[Node3D] = []
+var _wheel_meshes: Array[Node3D] = []
+var _is_front_wheel: Array[bool] = [true, true, false, false]
+var _is_drive_wheel: Array[bool] = [false, false, true, true]
+
+@onready var _hood_pivot: Node3D = $HoodPivot
+@onready var _trunk_lid_pivot: Node3D = $TrunkLidPivot
+@onready var _door_pivot_l: Node3D = $DoorPivotL
+@onready var _door_pivot_r: Node3D = $DoorPivotR
+@onready var _interact_seat_l: Area3D = $InteractDoorLeft
+@onready var _interact_seat_r: Area3D = $InteractDoorRight
+@onready var _seat_l_shape: CollisionShape3D = $InteractDoorLeft/CollisionShape3D
+@onready var _seat_r_shape: CollisionShape3D = $InteractDoorRight/CollisionShape3D
+@onready var _interact_push_door_l: Area3D = $InteractPushDoorL
+@onready var _push_door_l_shape: CollisionShape3D = $InteractPushDoorL/CollisionShape3D
+@onready var _interact_push_rear: Area3D = $InteractPushRear
+@onready var _push_rear_shape: CollisionShape3D = $InteractPushRear/CollisionShape3D
+@onready var _interact_trunk: Area3D = $TrunkLidPivot/InteractTrunk
+@onready var _interact_hood: Area3D = $HoodPivot/InteractHood
+@onready var _interact_engine_slot: Area3D = $InteractEngineSlot
+@onready var _engine_slot_shape: CollisionShape3D = $InteractEngineSlot/CollisionShape3D
+@onready var _upgraded_manifold: MeshInstance3D = $ChassisVisuals/EngineBlockMesh/UpgradedManifold
+@onready var _roof_rack_visuals: Node3D = $ChassisVisuals/RoofRackVisuals
+@onready var _roof_cargo_zone: Area3D = $RoofCargoZone
+@onready var _roof_cargo_shape: CollisionShape3D = $RoofCargoZone/CollisionShape3D
+@onready var _wiper_l: Node3D = $ChassisVisuals/WiperPivotL
+@onready var _wiper_r: Node3D = $ChassisVisuals/WiperPivotR
+@onready var _steering_wheel: Node3D = $SteeringWheelPivot
+@onready var _trunk_zone: Area3D = $TrunkZone
+@onready var _cargo_anchor: Node3D = $CargoAnchor
+@onready var _cockpit_camera: Camera3D = $CockpitCamera
+@onready var _chase_pivot: Node3D = $ChaseCameraPivot
+@onready var _chase_camera: Camera3D = $ChaseCameraPivot/ChaseCamera
+@onready var _exit_left: Marker3D = $ExitPointLeft
+@onready var _exit_right: Marker3D = $ExitPointRight
+@onready var _headlight_left: SpotLight3D = $HeadlightLeft
+@onready var _headlight_right: SpotLight3D = $HeadlightRight
+
+const WAGON_WEAR_SHADER: Shader = preload("res://resources/shaders/wagon_paint_wear.gdshader")
+const DASHBOARD_CLUSTER_SCRIPT: Script = preload("res://scripts/vehicle/dashboard_cluster.gd")
+const MODEL_RALLY_BAR: PackedScene = preload("res://assets/models/wagon_rally_bar.glb")
+const MODEL_WHEEL_STEELIE: PackedScene = preload("res://assets/models/wagon_wheel.glb")
+const MODEL_WHEEL_ALLOY5: PackedScene = preload("res://assets/models/wagon_wheel_alloy5.glb")
+const MODEL_WHEEL_RALLY_BLACK: PackedScene = preload("res://assets/models/wagon_wheel_rally_black.glb")
+const MODEL_PART_TURBO: PackedScene = preload("res://assets/models/part_turbo_manifold.glb")
+const MODEL_PART_RADIATOR: PackedScene = preload("res://assets/models/part_alu_radiator.glb")
+const MODEL_PART_GEARBOX: PackedScene = preload("res://assets/models/part_gearbox_5spd.glb")
+const MODEL_PART_EXHAUST: PackedScene = preload("res://assets/models/part_sport_exhaust.glb")
+
+var dirt_level: float = 0.0
+var is_glovebox_open: bool = false
+var _dirt_sync_timer: float = 0.0
+var _rally_bar_node: Node3D = null
+var _turbo_manifold_node: Node3D = null
+var _alu_radiator_node: Node3D = null
+var _gearbox_5spd_node: Node3D = null
+var _sport_exhaust_node: Node3D = null
+var _interact_exhaust_slot: InteractablePart = null
+var _exhaust_slot_shape: CollisionShape3D = null
+var _engine_slot_beacon: MeshInstance3D = null
+var _exhaust_slot_beacon: MeshInstance3D = null
+var _slot_beacon_mat: StandardMaterial3D = null
+var _dice_pivot: Node3D = null
+var _sticker_group: Node3D = null
+var _glovebox_pivot: Node3D = null
+
+var _body_paint_mats: Array[ShaderMaterial] = []
+var _headlight_mat: StandardMaterial3D = null
+var _taillight_mat: StandardMaterial3D = null
+var _amber_mat: StandardMaterial3D = null
+var _dome_light: OmniLight3D = null
+var _dome_lens_mat: StandardMaterial3D = null
+var _dashboard_cluster: Node3D = null
+var _steam_particles: GPUParticles3D = null
+var _interact_fuel_cap: InteractablePart = null
+var parking_brake_engaged: bool = false
+var _handbrake_pivot: Node3D = null
+var _interact_handbrake: InteractablePart = null
+var _handbrake_shape: CollisionShape3D = null
+var _dash_pbrake_led_mat: StandardMaterial3D = null
+var _cockpit_target: InteractablePart = null
+var _cockpit_highlighted: Array[MeshInstance3D] = []
+var _cockpit_highlight_mat: StandardMaterial3D = null
+var _pbrake_warn_cd: float = 0.0
+var _offroad_hint_cd: float = 0.0
+var _radio_lcd_mat: StandardMaterial3D = null
+var _interact_radio: InteractablePart = null
+var _radio_shape: CollisionShape3D = null
+var _car_radio_3d: AudioStreamPlayer3D = null
+var _car_engine_3d: AudioStreamPlayer3D = null
+var _prev_wheel_comp: Array[float] = [0.0, 0.0, 0.0, 0.0]
+var _prev_wheel_grounded: Array[bool] = [true, true, true, true]
+var _susp_thump_cd: float = 0.0
+var is_in_mud: bool = false
+var is_in_water_ford: bool = false
+var mud_wheel_count: int = 0
+var water_wheel_count: int = 0
+var _mud_stuck_timer: float = 0.0
+var _mud_stuck_toast_cd: float = 0.0
+var _mud_leave_timer: float = 5.0
+var _mud_bog_counted: bool = false
+var _water_sputter_cd: float = 0.0
+var _mud_splash_particles: GPUParticles3D = null
+var _water_splash_particles: GPUParticles3D = null
+var _was_in_mud_or_water: bool = false
+var is_in_sand: bool = false
+var is_on_washboard: bool = false
+var sand_wheel_count: int = 0
+var washboard_wheel_count: int = 0
+var _washboard_phase: float = 0.0
+var _washboard_sfx_cd: float = 0.0
+var _washboard_toast_cd: float = 0.0
+
+
+func _ready() -> void:
+	process_priority = -1
+	add_to_group("player_vehicle")
+	collision_layer = 4 # Layer 3: Vehicle
+	collision_mask = 5  # Layer 1: World + Layer 3: Vehicle
+	mass = base_mass
+	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
+	center_of_mass = Vector3(0.0, 0.16, -0.04)
+	linear_damp = 0.005
+	angular_damp = 0.62
+	can_sleep = false
+
+	_wheel_rays = [$WheelFL, $WheelFR, $WheelRL, $WheelRR]
+	_wheel_pivots = [$WheelMeshFL, $WheelMeshFR, $WheelMeshRL, $WheelMeshRR]
+	for pivot: Node3D in _wheel_pivots:
+		_wheel_meshes.append(pivot.get_node("SpinMesh") as Node3D)
+
+	fuel = clampf(GameState.car_fuel, 0.0, max_fuel)
+	engine_condition = clampf(GameState.car_condition, 10.0, 100.0)
+	trip_odometer_km = maxf(0.0, GameState.trip_odometer_km)
+	_build_performance_upgrade_nodes()
+	_sync_persistent_upgrades()
+	_build_rally_light_bar()
+	_bind_glb_materials()
+	_build_dashboard_charm()
+	_build_fuzzy_dice()
+	_build_sticker_pack()
+	_build_glovebox()
+	_build_dashboard_compass()
+	_build_dashboard_cluster()
+	_build_handbrake_lever()
+	_build_dashboard_radio()
+	_setup_vehicle_3d_audio()
+	_build_dome_light()
+	_build_engine_steam_particles()
+	_build_hazard_splash_particles()
+	_build_fuel_cap_interactable()
+	_polish_rearview_mirror()
+	if _cockpit_camera != null:
+		_cockpit_camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	_cockpit_highlight_mat = StandardMaterial3D.new()
+	_cockpit_highlight_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_cockpit_highlight_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_cockpit_highlight_mat.albedo_color = Color(1.0, 0.86, 0.44, 0.16)
+	_cockpit_highlight_mat.render_priority = 2
+	_apply_car_paint(GameState.car_paint_id)
+	_apply_dashboard_charm(GameState.has_dashboard_charm)
+	_apply_fuzzy_dice(GameState.has_fuzzy_dice)
+	_apply_sticker_pack(GameState.has_sticker_pack)
+	apply_wheel_style(GameState.car_wheel_style)
+	_apply_rally_bar_visibility()
+	set_dirt_level(GameState.car_dirt_level)
+	if not GameState.car_paint_changed.is_connected(_apply_car_paint):
+		GameState.car_paint_changed.connect(_apply_car_paint)
+	if not GameState.dashboard_charm_changed.is_connected(_apply_dashboard_charm):
+		GameState.dashboard_charm_changed.connect(_apply_dashboard_charm)
+	if not GameState.car_wheel_style_changed.is_connected(apply_wheel_style):
+		GameState.car_wheel_style_changed.connect(apply_wheel_style)
+	if not GameState.fuzzy_dice_changed.is_connected(_apply_fuzzy_dice):
+		GameState.fuzzy_dice_changed.connect(_apply_fuzzy_dice)
+	if not GameState.sticker_pack_changed.is_connected(_apply_sticker_pack):
+		GameState.sticker_pack_changed.connect(_apply_sticker_pack)
+	if not GameState.car_dirt_changed.is_connected(set_dirt_level):
+		GameState.car_dirt_changed.connect(set_dirt_level)
+	_apply_headlights()
+	_recalculate_cargo_load()
+	_chase_pivot.top_level = true
+	_chase_pivot.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	_chase_pivot.global_position = global_position + Vector3(0.0, 1.35, 0.0)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not is_occupied or GameState.is_map_editor_active:
+		return
+
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		var mm: InputEventMouseMotion = event as InputEventMouseMotion
+		if use_third_person:
+			_chase_yaw_offset = clampf(_chase_yaw_offset - mm.relative.x * 0.004, -1.6, 1.6)
+		else:
+			_cockpit_yaw = clampf(_cockpit_yaw - mm.relative.x * 0.003, -1.3, 1.3)
+			_cockpit_pitch = clampf(_cockpit_pitch - mm.relative.y * 0.0025, -1.18, 0.6)
+		return
+
+	if event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event as InputEventMouseButton
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and not use_third_person and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			if _cockpit_target != null:
+				interact_part(_cockpit_target.part_action, null)
+				get_viewport().set_input_as_handled()
+				return
+
+	if event.is_action_pressed("camera_toggle"):
+		use_third_person = not use_third_person
+		GameState.set_camera_mode(use_third_person)
+		_activate_current_camera()
+		GameState.show_toast("Camera: Chase" if use_third_person else "Camera: Cockpit")
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("headlights"):
+		headlights_on = not headlights_on
+		_apply_headlights()
+		GameState.show_toast("Headlights On" if headlights_on else "Headlights Off")
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("toggle_dome_light"):
+		toggle_dome_light()
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("toggle_drivetrain"):
+		cycle_drive_type()
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("toggle_radio"):
+		var track_label: String = AudioManager.cycle_radio()
+		GameState.show_toast(track_label)
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("toggle_wipers"):
+		wipers_on = not wipers_on
+		AudioManager.play_sfx("radio_click", -8.0, 0.85)
+		GameState.show_toast("Wipers On" if wipers_on else "Wipers Off")
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("toggle_hazards"):
+		toggle_hazards()
+		get_viewport().set_input_as_handled()
+	elif event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo and (event as InputEventKey).keycode == KEY_N:
+		trigger_car_nap()
+		get_viewport().set_input_as_handled()
+	elif event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo and (event as InputEventKey).keycode == KEY_BACKSPACE:
+		recover_to_nearest_road(null)
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("rotate_item") and (global_basis.y.y < 0.55 or _last_grounded_count == 0) and linear_velocity.length() < 3.0:
+		_recover_flipped_car()
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("interact") and _enter_exit_cooldown <= 0.0:
+		try_exit_car()
+		get_viewport().set_input_as_handled()
+
+
+func _process(delta: float) -> void:
+	if _enter_exit_cooldown > 0.0:
+		_enter_exit_cooldown = maxf(0.0, _enter_exit_cooldown - delta)
+
+	# Smooth animated hinges (-2.35 rad lifts tailgate high above standing eye-level, just like real wagon gas struts)
+	var trunk_propped: bool = (not is_trunk_open) and _has_long_trunk_cargo()
+	var target_trunk_x: float = -2.35 if is_trunk_open else (-0.62 if trunk_propped else 0.0)
+	var target_hood_x: float = 1.08 if is_hood_open else 0.0
+	_trunk_lid_pivot.rotation.x = lerpf(_trunk_lid_pivot.rotation.x, target_trunk_x, clampf(delta * 7.5, 0.0, 1.0))
+	_hood_pivot.rotation.x = lerpf(_hood_pivot.rotation.x, target_hood_x, clampf(delta * 7.5, 0.0, 1.0))
+
+	if _door_pivot_l != null:
+		_door_pivot_l.rotation.y = lerpf(_door_pivot_l.rotation.y, -1.15 if is_door_l_open else 0.0, clampf(delta * 8.0, 0.0, 1.0))
+	if _door_pivot_r != null:
+		_door_pivot_r.rotation.y = lerpf(_door_pivot_r.rotation.y, 1.15 if is_door_r_open else 0.0, clampf(delta * 8.0, 0.0, 1.0))
+	if _glovebox_pivot != null:
+		_glovebox_pivot.rotation.x = lerpf(_glovebox_pivot.rotation.x, 1.05 if is_glovebox_open else 0.0, clampf(delta * 8.5, 0.0, 1.0))
+	if _handbrake_pivot != null:
+		_handbrake_pivot.rotation.x = lerpf(_handbrake_pivot.rotation.x, 0.62 if parking_brake_engaged else 0.0, clampf(delta * 12.0, 0.0, 1.0))
+	if _dash_pbrake_led_mat != null:
+		_dash_pbrake_led_mat.emission_energy_multiplier = 3.2 if parking_brake_engaged else 0.05
+	if _interact_handbrake != null and _handbrake_shape != null:
+		var hb_ready: bool = is_occupied or is_door_l_open or is_door_r_open
+		_interact_handbrake.collision_layer = 16 if hb_ready else 0
+		_handbrake_shape.disabled = not hb_ready
+	if _radio_lcd_mat != null:
+		_radio_lcd_mat.emission_energy_multiplier = 2.4 if AudioManager.radio_track != 0 else 0.08
+	if _interact_radio != null and _radio_shape != null:
+		var radio_ready: bool = is_occupied or is_door_l_open or is_door_r_open
+		_interact_radio.collision_layer = 16 if radio_ready else 0
+		_radio_shape.disabled = not radio_ready
+	if is_occupied and not use_third_person and not GameState.is_map_editor_active:
+		_update_cockpit_interaction()
+	elif _cockpit_target != null or not _cockpit_highlighted.is_empty():
+		_clear_cockpit_highlight()
+
+	# Dynamic cabin sound isolation (closed doors = warm muffled cabin, open door/trunk = live exterior)
+	var open_l_r: float = absf(_door_pivot_l.rotation.y) / 1.15 if _door_pivot_l != null else 0.0
+	var open_r_r: float = absf(_door_pivot_r.rotation.y) / 1.15 if _door_pivot_r != null else 0.0
+	var open_t_r: float = clampf(absf(_trunk_lid_pivot.rotation.x) / 1.2, 0.0, 1.0) * 0.65 if _trunk_lid_pivot != null else 0.0
+	var door_openness: float = clampf(maxf(maxf(open_l_r, open_r_r), open_t_r), 0.0, 1.0)
+	var cabin_openness: float = door_openness if is_occupied else 1.0
+	AudioManager.update_cabin_acoustics(cabin_openness)
+	AudioManager.update_radio_acoustics(is_occupied, door_openness)
+
+	# Enable doorway seat entry ONLY when corresponding hinged door is swung open
+	var l_ready: bool = is_door_l_open and _door_pivot_l != null and absf(_door_pivot_l.rotation.y) > 0.35
+	var r_ready: bool = is_door_r_open and _door_pivot_r != null and absf(_door_pivot_r.rotation.y) > 0.35
+	if _interact_seat_l != null and _seat_l_shape != null:
+		_interact_seat_l.collision_layer = 16 if l_ready else 0
+		_seat_l_shape.disabled = not l_ready
+	if _interact_seat_r != null and _seat_r_shape != null:
+		_interact_seat_r.collision_layer = 16 if r_ready else 0
+		_seat_r_shape.disabled = not r_ready
+	if _interact_push_door_l != null and _push_door_l_shape != null:
+		var push_l_ready: bool = l_ready and (not is_occupied) and (not _is_being_pushed)
+		_interact_push_door_l.collision_layer = 16 if push_l_ready else 0
+		_push_door_l_shape.disabled = not push_l_ready
+
+	# InteractTrunk and InteractHood are children of their hinges, so they move physically with the lids
+	if _interact_engine_slot != null and _engine_slot_shape != null:
+		_interact_engine_slot.collision_layer = 16 if is_hood_open else 0
+		_engine_slot_shape.disabled = not is_hood_open
+
+	_sync_upgrade_slot_states()
+
+	# Steering wheel & cockpit head look (+Z rotates top of wheel left when steer_angle > 0)
+	_steering_wheel.rotation.z = lerpf(_steering_wheel.rotation.z, _steer_angle * 2.4, clampf(delta * 22.0, 0.0, 1.0))
+	if is_occupied and not use_third_person:
+		_cockpit_camera.rotation = Vector3(_cockpit_pitch, _cockpit_yaw, 0.0)
+	if _charm_pivot != null and _charm_pivot.visible:
+		var spd_norm: float = clampf(linear_velocity.length() / 11.0, 0.0, 1.0)
+		var idle_breeze: float = sin(float(Time.get_ticks_msec()) * 0.0028) * 0.04
+		var target_sway: float = clampf(-_steer_angle * spd_norm * 0.55 + idle_breeze, -0.45, 0.45)
+		_charm_pivot.rotation.z = lerpf(_charm_pivot.rotation.z, target_sway, clampf(delta * 5.2, 0.0, 1.0))
+	if _dice_pivot != null and _dice_pivot.visible:
+		var d_spd_norm: float = clampf(linear_velocity.length() / 11.0, 0.0, 1.0)
+		var d_breeze: float = sin(float(Time.get_ticks_msec()) * 0.0033 + 1.1) * 0.05
+		var d_sway_z: float = clampf(-_steer_angle * d_spd_norm * 0.68 + d_breeze, -0.52, 0.52)
+		_dice_pivot.rotation.z = lerpf(_dice_pivot.rotation.z, d_sway_z, clampf(delta * 4.8, 0.0, 1.0))
+
+	# Physical 3D analog dashboard compass needle always points True North (-Z)
+	if _compass_needle != null:
+		_compass_needle.rotation.y = -global_rotation.y
+
+	# Real-time analog dashboard instrument cluster needles, LCD & pilot lamps
+	if _dashboard_cluster != null:
+		_dashboard_cluster.call(
+			"update_gauges",
+			linear_velocity.length() * 3.6,
+			engine_rpm,
+			fuel / maxf(max_fuel, 1.0),
+			engine_heat,
+			engine_condition,
+			current_gear_label,
+			trip_odometer_km,
+			headlights_on,
+			hazards_on and _hazard_lit,
+			is_occupied,
+			delta
+		)
+
+	# Windshield wipers animation
+	if _wiper_l != null and _wiper_r != null:
+		if wipers_on:
+			_wiper_phase += delta * 5.2
+			var s: float = sin(_wiper_phase)
+			var cur_dir: int = 1 if cos(_wiper_phase) >= 0.0 else -1
+			if cur_dir != _wiper_sfx_dir:
+				_wiper_sfx_dir = cur_dir
+				if is_occupied:
+					AudioManager.play_sfx("wiper", -14.0, 0.96 if cur_dir > 0 else 1.04)
+			var angle_z: float = 0.08 + (s * 0.5 + 0.5) * 1.18
+			_wiper_l.rotation.z = lerpf(_wiper_l.rotation.z, angle_z, clampf(delta * 14.0, 0.0, 1.0))
+			_wiper_r.rotation.z = lerpf(_wiper_r.rotation.z, angle_z, clampf(delta * 14.0, 0.0, 1.0))
+		else:
+			_wiper_l.rotation.z = lerpf(_wiper_l.rotation.z, 0.06, clampf(delta * 7.0, 0.0, 1.0))
+			_wiper_r.rotation.z = lerpf(_wiper_r.rotation.z, 0.06, clampf(delta * 7.0, 0.0, 1.0))
+
+	# Smooth hill-aware 3rd-person chase camera locked strictly to interpolated car position (zero jitter)
+	var interp_xform: Transform3D = get_global_transform_interpolated()
+	_chase_pivot.global_position = interp_xform.origin + Vector3(0.0, 1.35, 0.0)
+	var car_euler: Vector3 = interp_xform.basis.get_euler()
+	var desired_yaw: float = car_euler.y + _chase_yaw_offset
+	if is_occupied and use_third_person and linear_velocity.length() > 1.5:
+		_chase_yaw_offset = lerpf(_chase_yaw_offset, 0.0, clampf(delta * 1.4, 0.0, 1.0))
+	_chase_pivot.rotation.y = lerp_angle(_chase_pivot.rotation.y, desired_yaw, clampf(delta * 6.5, 0.0, 1.0))
+	var desired_pitch: float = clampf(car_euler.x * 0.55, -0.22, 0.18)
+	_chase_pivot.rotation.x = lerpf(_chase_pivot.rotation.x, desired_pitch, clampf(delta * 4.5, 0.0, 1.0))
+
+	# Brake lights visual feedback
+	var braking: bool = is_occupied and not GameState.is_map_editor_active and (Input.is_action_pressed("move_backward") or handbrake_on)
+	if _taillight_mat != null:
+		_taillight_mat.emission_energy_multiplier = 2.6 if (braking or headlights_on) else 0.35
+
+	# Flashing hazard blinkers (keep blinking even outside car while repairing under hood!)
+	if _amber_mat != null:
+		if hazards_on:
+			_hazard_timer += delta
+			if _hazard_timer >= 0.48:
+				_hazard_timer = 0.0
+				_hazard_lit = not _hazard_lit
+				if is_occupied:
+					AudioManager.play_sfx("blinker", -15.0, 1.08 if _hazard_lit else 0.90)
+			_amber_mat.emission_energy_multiplier = 3.8 if _hazard_lit else 0.12
+		else:
+			_hazard_lit = false
+			_hazard_timer = 0.0
+			_amber_mat.emission_energy_multiplier = 0.12
+
+	# Gentle radiator steam when engine needs roadside repair
+	if _steam_particles != null:
+		_steam_particles.emitting = engine_condition < 42.0
+
+	# Throttled telemetry push to HUD
+	_telemetry_timer += delta
+	if _telemetry_timer >= 0.05:
+		_telemetry_timer = 0.0
+		var load_info: Vector2 = _get_trunk_stats()
+		var speed_kmh: float = absf(linear_velocity.dot(-global_basis.z)) * 3.6
+		GameState.vehicle_telemetry_updated.emit(
+			speed_kmh,
+			fuel,
+			max_fuel,
+			engine_condition,
+			engine_heat,
+			int(load_info.x),
+			load_info.y,
+			headlights_on,
+			handbrake_on,
+			current_gear_label,
+			get_drive_type_label(),
+			engine_rpm
+		)
+		GameState.navigation_updated.emit(get_compass_heading_deg(), get_compass_cardinal(), trip_odometer_km)
+
+
+func _physics_process(delta: float) -> void:
+	if _shock_cooldown > 0.0:
+		_shock_cooldown = maxf(0.0, _shock_cooldown - delta)
+	if _empty_fuel_toast_cooldown > 0.0:
+		_empty_fuel_toast_cooldown = maxf(0.0, _empty_fuel_toast_cooldown - delta)
+	if _flip_toast_cooldown > 0.0:
+		_flip_toast_cooldown = maxf(0.0, _flip_toast_cooldown - delta)
+	if _push_release_timer > 0.0:
+		_push_release_timer = maxf(0.0, _push_release_timer - delta)
+	if _push_hint_cooldown > 0.0:
+		_push_hint_cooldown = maxf(0.0, _push_hint_cooldown - delta)
+	if _push_sfx_cooldown > 0.0:
+		_push_sfx_cooldown = maxf(0.0, _push_sfx_cooldown - delta)
+	if _pbrake_warn_cd > 0.0:
+		_pbrake_warn_cd = maxf(0.0, _pbrake_warn_cd - delta)
+	if _offroad_hint_cd > 0.0:
+		_offroad_hint_cd = maxf(0.0, _offroad_hint_cd - delta)
+
+	if is_occupied and global_position.y < -0.5 and _offroad_hint_cd <= 0.0:
+		GameState.show_toast("Car went off the road! Press [Backspace] to recover to the nearest road.")
+		_offroad_hint_cd = 5.0
+
+	# Flip recovery hint (keeps crashes funny, never soft-locking)
+	if is_occupied and global_basis.y.y < 0.35 and linear_velocity.length() < 2.5 and _flip_toast_cooldown <= 0.0:
+		GameState.show_toast("Car flipped! Press [R] to upright")
+		_flip_toast_cooldown = 4.0
+
+	# Process trunk cargo settling / locking
+	_update_trunk_cargo(delta)
+
+	# Read driving inputs
+	var throttle_input: float = 0.0
+	var brake_input: float = 0.0
+	var steer_input: float = 0.0
+
+	if is_occupied and not GameState.is_map_editor_active:
+		var fwd_in: float = Input.get_action_strength("move_forward")
+		var back_in: float = Input.get_action_strength("move_backward")
+		steer_input = Input.get_action_strength("move_left") - Input.get_action_strength("move_right")
+		handbrake_on = parking_brake_engaged or Input.is_action_pressed("jump_handbrake")
+		if parking_brake_engaged and absf(Input.get_action_strength("move_forward") - Input.get_action_strength("move_backward")) > 0.25 and _pbrake_warn_cd <= 0.0:
+			GameState.show_toast("Handbrake is ON! Look at the center console lever and [Left Click] to release.")
+			_pbrake_warn_cd = 3.2
+
+		var forward_speed_est: float = linear_velocity.dot(-global_basis.z)
+		if fwd_in > 0.05:
+			if forward_speed_est < -0.6:
+				brake_input = fwd_in
+			else:
+				throttle_input = fwd_in
+		elif back_in > 0.05:
+			if forward_speed_est > 0.8:
+				brake_input = back_in
+			else:
+				throttle_input = -back_in
+	else:
+		if _is_being_pushed:
+			steer_input = _push_steer_input
+			handbrake_on = parking_brake_engaged or _push_brake_input
+		else:
+			handbrake_on = parking_brake_engaged
+
+	var car_speed: float = linear_velocity.length()
+	var speed_steer_factor: float = clampf(1.0 - (car_speed / 38.0), 0.38, 1.0)
+	var buzz_wobble: float = 0.0
+	if is_occupied and GameState.buzz_level > 0.22 and car_speed > 2.5:
+		buzz_wobble = sin(float(Time.get_ticks_msec()) * 0.0022) * 0.14 * GameState.buzz_level
+	var drowsy_drift: float = 0.0
+	if is_occupied and GameState.fatigue_level > 0.62 and car_speed > 3.0:
+		var df: float = clampf((GameState.fatigue_level - 0.62) / 0.38, 0.0, 1.0)
+		drowsy_drift = sin(float(Time.get_ticks_msec()) * 0.00085) * 0.18 * df
+	var target_steer: float = clampf(steer_input * max_steer_angle * speed_steer_factor + buzz_wobble + drowsy_drift, -max_steer_angle, max_steer_angle)
+	var steer_rate: float = 6.8 if absf(steer_input) > 0.05 else 10.0
+	_steer_angle = lerpf(_steer_angle, target_steer, clampf(delta * steer_rate, 0.0, 1.0))
+
+	# Fuel consumption
+	var effective_throttle: float = throttle_input
+	if absf(throttle_input) > 0.05 and fuel <= 0.0:
+		effective_throttle = 0.0
+		if is_occupied and _empty_fuel_toast_cooldown <= 0.0:
+			GameState.show_toast("Out of gas! Fill up at a station or use your jerrycan.")
+			_empty_fuel_toast_cooldown = 4.0
+
+	# Fuel consumption (cozy Grand Tour economy: ~36–45 km per 45 L tank; improved by 5-speed overdrive)
+	if is_occupied and absf(effective_throttle) > 0.05 and fuel > 0.0:
+		var burn_rate: float = (0.0055 + absf(effective_throttle) * 0.0125 + (car_speed * 0.00048)) * fuel_economy_multiplier
+		fuel = maxf(0.0, fuel - burn_rate * delta)
+
+	# Realistic distance-based wear & airflow radiator cooling (speed NEVER overheats or throttles!)
+	if is_occupied and car_speed > 0.5:
+		var step_dist: float = car_speed * delta
+		trip_odometer_km += step_dist / 1000.0
+		GameState.trip_odometer_km = trip_odometer_km
+		engine_condition = maxf(0.0, engine_condition - step_dist * 0.00045 * wear_rate_multiplier)
+		if engine_condition < 35.0 and not _condition_warned:
+			_condition_warned = true
+			GameState.show_toast("Engine needs maintenance (low condition).")
+
+	var target_temp: float = 38.0
+	if is_occupied:
+		var airflow_cool: float = clampf(car_speed * 0.28 * cooling_efficiency, 0.0, 7.0 * cooling_efficiency)
+		var low_speed_load: float = absf(effective_throttle) * clampf(1.0 - car_speed / 12.0, 0.0, 1.0) * (3.6 if cooling_efficiency > 1.2 else 7.5)
+		var wear_warmth: float = maxf(0.0, 40.0 - engine_condition) * (0.10 if cooling_efficiency > 1.2 else 0.18)
+		var base_temp: float = 82.0 if cooling_efficiency > 1.2 else 86.0
+		target_temp = base_temp - airflow_cool + low_speed_load + wear_warmth
+	engine_heat = lerpf(engine_heat, target_temp, clampf(delta * 0.22, 0.0, 1.0))
+
+	# Explicit aerodynamic drag (natural cruising & hill balance)
+	if car_speed > 0.2:
+		var drag_force: Vector3 = -linear_velocity * car_speed * 0.24
+		apply_central_force(drag_force)
+
+	# Pass 1: Raycast suspension, compressions & normal loads
+	var up_dir: Vector3 = global_basis.y
+	var forward_dir: Vector3 = -global_basis.z
+	var forward_speed: float = linear_velocity.dot(forward_dir)
+	var grounded_count: int = 0
+	var any_on_dirt: bool = false
+	var cur_mud_wheels: int = 0
+	var cur_water_wheels: int = 0
+	var cur_sand_wheels: int = 0
+	var cur_wash_wheels: int = 0
+	var tires_lv: int = int(upgrade_levels.get("tires", 1))
+	var susp_lv: int = int(upgrade_levels.get("suspension", 1))
+	var max_slip: float = 0.0
+	last_max_slip_angle = 0.0
+	last_max_slip_ratio = 0.0
+	last_friction_circle_clamped = false
+
+	# 4-speed automatic transmission (RPM-based shifting with hysteresis & upshift torque breath)
+	if _shift_timer > 0.0:
+		_shift_timer = maxf(0.0, _shift_timer - delta)
+	if _shift_cooldown > 0.0:
+		_shift_cooldown = maxf(0.0, _shift_cooldown - delta)
+	_update_automatic_gearbox(forward_speed, effective_throttle)
+
+	# Drivetrain torque distribution (RWD / FWD / AWD)
+	var front_split: float = 0.0
+	var rear_split: float = 1.0
+	match drive_type:
+		DriveType.FWD:
+			front_split = 1.0
+			rear_split = 0.0
+		DriveType.AWD:
+			front_split = 0.45
+			rear_split = 0.55
+		_:
+			front_split = 0.0
+			rear_split = 1.0
+	var wheel_grounded: Array[bool] = [false, false, false, false]
+	var wheel_comp: Array[float] = [0.0, 0.0, 0.0, 0.0]
+	var wheel_load: Array[float] = [0.0, 0.0, 0.0, 0.0]
+	var wheel_hit_normal: Array[Vector3] = [up_dir, up_dir, up_dir, up_dir]
+	var wheel_ray_origin: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
+	var wheel_susp_len: Array[float] = [rest_length, rest_length, rest_length, rest_length]
+
+	for i: int in range(_wheel_rays.size()):
+		var ray: RayCast3D = _wheel_rays[i]
+		var ray_origin: Vector3 = ray.global_position
+		wheel_ray_origin[i] = ray_origin
+
+		if ray.is_colliding():
+			grounded_count += 1
+			wheel_grounded[i] = true
+			var hit_pos: Vector3 = ray.get_collision_point()
+			var hit_normal: Vector3 = ray.get_collision_normal().normalized()
+			wheel_hit_normal[i] = hit_normal
+
+			var raw_dist: float = ray_origin.distance_to(hit_pos)
+			var susp_len: float = clampf(raw_dist - wheel_radius, 0.0, rest_length)
+			wheel_susp_len[i] = susp_len
+			var compression: float = rest_length - susp_len
+			wheel_comp[i] = compression
+
+			# Apply suspension at stable mount point along blended road/chassis normal
+			var susp_pos: Vector3 = ray_origin - global_position
+			var point_vel: Vector3 = linear_velocity + angular_velocity.cross(susp_pos)
+			var susp_dir: Vector3 = (hit_normal * 0.65 + up_dir * 0.35).normalized()
+			var vel_up: float = point_vel.dot(susp_dir)
+
+			var spring_f: float = spring_stiffness * compression
+			var active_damping: float = bump_damping if vel_up < 0.0 else rebound_damping
+			var damper_f: float = active_damping * vel_up
+			var total_susp_f: float = clampf(spring_f - damper_f, 0.0, max_suspension_force)
+			wheel_load[i] = maxf(0.0, total_susp_f)
+			apply_force(susp_dir * total_susp_f, susp_pos)
+
+	# Anti-roll bars (front FL<->FR, rear RL<->RR) keep the wagon planted in curves
+	_apply_anti_roll(0, 1, wheel_grounded, wheel_comp, wheel_ray_origin, up_dir)
+	_apply_anti_roll(2, 3, wheel_grounded, wheel_comp, wheel_ray_origin, up_dir)
+
+	# Suspension bump/landing thump SFX
+	if _susp_thump_cd > 0.0:
+		_susp_thump_cd = maxf(0.0, _susp_thump_cd - delta)
+	var max_susp_impact: float = 0.0
+	for si: int in range(4):
+		var comp_delta: float = wheel_comp[si] - _prev_wheel_comp[si]
+		if (not _prev_wheel_grounded[si]) and wheel_grounded[si] and absf(linear_velocity.y) > 1.2:
+			max_susp_impact = maxf(max_susp_impact, clampf(absf(linear_velocity.y) * 0.25, 0.25, 1.0))
+		elif wheel_grounded[si] and comp_delta > 0.115 and car_speed > 4.0:
+			max_susp_impact = maxf(max_susp_impact, clampf(comp_delta * 3.8, 0.2, 0.9))
+		_prev_wheel_comp[si] = wheel_comp[si]
+		_prev_wheel_grounded[si] = wheel_grounded[si]
+	if is_occupied and max_susp_impact > 0.0 and _susp_thump_cd <= 0.0:
+		AudioManager.play_sfx("suspension_thump", clampf(-16.0 + max_susp_impact * 10.0, -18.0, -6.0), randf_range(0.86, 1.12))
+		_susp_thump_cd = 0.18
+
+	# Occasional comedic engine sputter when heavily worn (< 55%) — never bricks the car
+	if _sputter_timer > 0.0:
+		_sputter_timer = maxf(0.0, _sputter_timer - delta)
+	if is_occupied and engine_condition < 55.0 and forward_speed > 3.0:
+		_sputter_cooldown -= delta
+		if _sputter_cooldown <= 0.0:
+			_sputter_cooldown = randf_range(10.0, 17.0)
+			_sputter_timer = 0.45
+			AudioManager.play_sfx("sputter", -6.5, randf_range(0.92, 1.08))
+			GameState.show_toast("Engine sputtered! Pop the hood and patch it with your toolbox.")
+
+	# Active gear ratio & torque-curve drive force (two-way engine<->wheel loop)
+	var active_gear_ratio: float = reverse_gear_ratio if current_gear_label == "R" else gear_ratios[clampi(current_gear - 1, 0, gear_ratios.size() - 1)]
+	var eng_torque: float = _sample_engine_torque(engine_rpm)
+	if _shift_timer > 0.0:
+		eng_torque *= 0.55
+	if _sputter_timer > 0.0:
+		eng_torque *= 0.48
+	if effective_throttle > 0.0 and forward_speed >= max_forward_speed:
+		eng_torque = 0.0
+	elif effective_throttle < 0.0 and forward_speed <= -max_reverse_speed:
+		eng_torque = 0.0
+	var total_wheel_drive_force: float = (eng_torque * active_gear_ratio * final_drive_ratio * drivetrain_efficiency) / wheel_radius
+	var max_wheel_omega: float = (redline_rpm / maxf(active_gear_ratio * final_drive_ratio, 1.0)) * (TAU / 60.0)
+
+	# Pass 2: Slip-angle Pacejka-lite tire model + combined friction circle + per-wheel omega
+	var driven_omega_sum: float = 0.0
+	var driven_weight_sum: float = 0.0
+	for i: int in range(_wheel_rays.size()):
+		var ray: RayCast3D = _wheel_rays[i]
+		var pivot: Node3D = _wheel_pivots[i]
+		var spin_mesh: Node3D = _wheel_meshes[i]
+		var is_front: bool = _is_front_wheel[i]
+		var wheel_local_x: float = ray.position.x
+		var wheel_local_z: float = ray.position.z
+		var axle_share: float = (front_split if is_front else rear_split) * 0.5
+
+		if wheel_grounded[i]:
+			var normal_load: float = maxf(wheel_load[i], mass * 1.4)
+
+			# Surface grip: asphalt vs dirt vs mud bog vs water ford
+			var surface_mu: float = 1.0
+			var surface_roll_drag: float = 1.35
+			var wheel_on_dirt: bool = false
+			var wheel_in_mud: bool = false
+			var hit_col: Object = ray.get_collider()
+			if hit_col is Node:
+				var hit_node: Node = hit_col as Node
+				if hit_node.is_in_group("surface_mud"):
+					cur_mud_wheels += 1
+					wheel_on_dirt = true
+					wheel_in_mud = true
+					any_on_dirt = true
+					surface_mu = 0.34 + (0.16 if tires_lv >= 2 else 0.0) + dirt_mu_bonus * 0.5 + (0.18 if drive_type == DriveType.AWD else 0.0)
+					surface_roll_drag = 34.0 * (0.68 if drive_type == DriveType.AWD else 1.0) * (0.82 if susp_lv >= 2 else 1.0)
+				elif hit_node.is_in_group("surface_water_ford"):
+					cur_water_wheels += 1
+					surface_mu = 0.62 + (0.08 if tires_lv >= 2 else 0.0) + (0.08 if drive_type == DriveType.AWD else 0.0)
+					surface_roll_drag = 14.0
+				elif hit_node.is_in_group("surface_sand"):
+					cur_sand_wheels += 1
+					wheel_on_dirt = true
+					any_on_dirt = true
+					surface_mu = 0.44 + (0.12 if tires_lv >= 2 else 0.0) + (0.14 if drive_type == DriveType.AWD else 0.0)
+					surface_roll_drag = 22.0 * (0.72 if drive_type == DriveType.AWD else 1.0)
+				elif hit_node.is_in_group("surface_washboard"):
+					cur_wash_wheels += 1
+					surface_mu = 0.72 + (0.08 if susp_lv >= 2 else 0.0)
+					surface_roll_drag = 5.5
+				elif hit_node.is_in_group("surface_dirt"):
+					surface_mu = 0.68 + dirt_mu_bonus
+					surface_roll_drag = 9.5
+					wheel_on_dirt = true
+					any_on_dirt = true
+			if GameState.weather_mode == "rain" or GameState.weather_mode == "storm":
+				if wheel_on_dirt:
+					surface_mu = maxf(0.46, surface_mu - (0.16 if GameState.weather_mode == "storm" else 0.12))
+				else:
+					surface_mu *= (0.80 if GameState.weather_mode == "storm" else 0.86)
+
+			# Guaranteed BELOW-CoM tire lever arms so squat, brake dive & outward roll can NEVER invert
+			var long_force_pos: Vector3 = (global_transform * Vector3(wheel_local_x, center_of_mass.y - 0.34, wheel_local_z)) - global_position
+			var lat_force_pos: Vector3 = (global_transform * Vector3(wheel_local_x, center_of_mass.y - 0.24, wheel_local_z)) - global_position
+			var point_vel: Vector3 = linear_velocity + angular_velocity.cross(lat_force_pos)
+
+			var wheel_basis: Basis = global_basis
+			if is_front:
+				wheel_basis = wheel_basis.rotated(up_dir, _steer_angle)
+			var wheel_fwd: Vector3 = -wheel_basis.z
+			var wheel_right: Vector3 = wheel_basis.x
+
+			var lat_vel: float = point_vel.dot(wheel_right)
+			var long_vel: float = point_vel.dot(wheel_fwd)
+
+			var mu_lat: float = front_mu_lat if is_front else rear_mu_lat
+			var mu_long: float = front_mu_long if is_front else rear_mu_long
+			if drive_type == DriveType.AWD and (wheel_on_dirt or GameState.weather_mode == "rain"):
+				surface_mu += 0.08
+			var max_long_f: float = normal_load * mu_long * surface_mu
+
+			# Longitudinal drive / 62-38 brake bias / engine braking / rolling drag
+			var raw_long_f: float = 0.0
+			if handbrake_on:
+				if not is_front or not is_occupied:
+					var hold_mult: float = 11.0 if not is_occupied else 6.8
+					raw_long_f = clampf(-long_vel * (mass * 0.25) * hold_mult, -8500.0, 8500.0)
+				else:
+					raw_long_f = clampf(-long_vel * surface_roll_drag, -1100.0, 1100.0)
+			elif brake_input > 0.05:
+				var brake_share: float = 0.31 if is_front else 0.19
+				var brake_mag: float = brake_force * brake_input * brake_share
+				if absf(long_vel) < 1.2:
+					raw_long_f = clampf(-long_vel * (mass * 0.25) * 9.0, -brake_mag, brake_mag)
+				else:
+					raw_long_f = -signf(long_vel) * brake_mag
+			elif absf(effective_throttle) > 0.05:
+				var dir_mult: float = 1.0 if effective_throttle > 0.0 else 0.72
+				if axle_share > 0.0:
+					raw_long_f = total_wheel_drive_force * effective_throttle * axle_share * dir_mult
+				else:
+					raw_long_f = clampf(-long_vel * surface_roll_drag, -1100.0, 1100.0)
+			else:
+				var eng_brake: float = (-signf(long_vel) * (55.0 * (active_gear_ratio / 2.2)) * axle_share) if (is_occupied and fuel > 0.0 and absf(long_vel) > 1.5 and axle_share > 0.0) else 0.0
+				raw_long_f = clampf(-long_vel * surface_roll_drag, -1100.0, 1100.0) + eng_brake
+
+			# Threshold-gated drivetrain character: calm on gentle taps, expressive when pushed hard!
+			var drive_ratio: float = clampf(absf(raw_long_f) / maxf(max_long_f, 1.0), 0.0, 1.6)
+			var push_factor: float = smoothstep(0.22, 0.44, absf(_steer_angle)) * smoothstep(7.0, 16.0, car_speed)
+			if drive_type == DriveType.RWD:
+				if is_front:
+					mu_lat *= 1.0 + push_factor * 0.06
+				else:
+					if effective_throttle > 0.25:
+						mu_lat *= clampf(1.0 - push_factor * drive_ratio * 0.34, 0.64, 1.0)
+			elif drive_type == DriveType.FWD:
+				if is_front:
+					if effective_throttle > 0.25:
+						mu_lat *= clampf(1.0 - push_factor * drive_ratio * 0.40, 0.58, 1.0)
+				else:
+					if not handbrake_on:
+						mu_lat *= 1.0 + push_factor * 0.10
+			else:
+				# AWD: planted neutral rally traction
+				mu_lat *= 1.05
+				if effective_throttle > 0.25:
+					mu_lat *= clampf(1.0 - push_factor * drive_ratio * 0.10, 0.86, 1.0)
+
+			if handbrake_on and not is_front:
+				mu_lat = handbrake_rear_mu_lat
+			var max_lat_f: float = normal_load * mu_lat * surface_mu
+
+			# Real slip-angle + Pacejka-lite lateral curve (peaks naturally then eases into a slide)
+			var slip_angle: float = atan2(lat_vel, maxf(absf(long_vel), 2.0))
+			var low_spd_lat_f: float = clampf(-lat_vel * (mass * 0.25) * 6.5, -max_lat_f, max_lat_f)
+			var pacejka_lat_f: float = -sin(pacejka_c * atan(pacejka_b * slip_angle)) * max_lat_f
+			var speed_blend: float = clampf((car_speed - 1.8) / 1.4, 0.0, 1.0)
+			var raw_lat_f: float = lerpf(low_spd_lat_f, pacejka_lat_f, speed_blend)
+
+			# Friction circle (combined slip budget — understeer/oversteer emerge organically)
+			var final_long_f: float = raw_long_f
+			var final_lat_f: float = raw_lat_f
+			if is_occupied:
+				var norm_long: float = raw_long_f / maxf(max_long_f, 1.0)
+				var norm_lat: float = raw_lat_f / maxf(max_lat_f, 1.0)
+				var combined_norm: float = sqrt(norm_long * norm_long + norm_lat * norm_lat)
+				if combined_norm > 1.0:
+					last_friction_circle_clamped = true
+					var inv_scale: float = 1.0 / combined_norm
+					final_long_f *= inv_scale
+					final_lat_f *= inv_scale
+
+			apply_force(wheel_right * final_lat_f, lat_force_pos)
+			apply_force(wheel_fwd * final_long_f, long_force_pos)
+
+			# Per-wheel angular velocity (wheelspin on excess torque, partial lock on heavy braking)
+			var ground_omega: float = long_vel / wheel_radius
+			if handbrake_on and (not is_front or not is_occupied):
+				_wheel_omega[i] = lerpf(_wheel_omega[i], 0.0, clampf(delta * 16.0, 0.0, 1.0))
+			elif axle_share > 0.0 and absf(effective_throttle) > 0.05:
+				var excess_f: float = raw_long_f - final_long_f
+				var spin_boost: float = (excess_f / maxf(max_long_f, 1.0)) * 22.0 + (final_long_f / maxf(max_long_f, 1.0)) * 2.2
+				var target_omega: float = clampf(ground_omega + spin_boost, -max_wheel_omega, max_wheel_omega)
+				_wheel_omega[i] = lerpf(_wheel_omega[i], target_omega, clampf(delta * 12.0, 0.0, 1.0))
+			elif brake_input > 0.05:
+				var lock_factor: float = clampf((absf(raw_long_f) / maxf(max_long_f, 1.0) - 0.85) * 0.75, 0.0, 0.55)
+				_wheel_omega[i] = lerpf(_wheel_omega[i], ground_omega * (1.0 - lock_factor), clampf(delta * 14.0, 0.0, 1.0))
+			else:
+				_wheel_omega[i] = lerpf(_wheel_omega[i], ground_omega, clampf(delta * 14.0, 0.0, 1.0))
+
+			var slip_ratio: float = absf(_wheel_omega[i] * wheel_radius - long_vel) / maxf(absf(long_vel), 3.0)
+			if car_speed > 3.0:
+				last_max_slip_angle = maxf(last_max_slip_angle, absf(slip_angle))
+				last_max_slip_ratio = maxf(last_max_slip_ratio, slip_ratio)
+				var lat_skid: float = clampf((absf(slip_angle) - 0.14) / 0.35, 0.0, 1.0)
+				var long_skid: float = clampf((slip_ratio - 0.18) / 0.65, 0.0, 1.0)
+				max_slip = maxf(max_slip, maxf(lat_skid, long_skid))
+
+			var vis_susp_len: float = maxf(wheel_susp_len[i], 0.16)
+			if wheel_in_mud:
+				var sink_m: float = 0.045 if susp_lv >= 2 else 0.08
+				vis_susp_len = maxf(0.08, vis_susp_len - sink_m)
+			pivot.position = Vector3(wheel_local_x, ray.position.y - vis_susp_len, wheel_local_z)
+		else:
+			if axle_share > 0.0 and absf(effective_throttle) > 0.05:
+				var air_omega: float = signf(effective_throttle) * max_wheel_omega * 0.85
+				_wheel_omega[i] = lerpf(_wheel_omega[i], air_omega, clampf(delta * 5.0, 0.0, 1.0))
+			else:
+				_wheel_omega[i] = lerpf(_wheel_omega[i], 0.0, clampf(delta * 1.5, 0.0, 1.0))
+			pivot.position = Vector3(wheel_local_x, ray.position.y - rest_length, wheel_local_z)
+
+		if axle_share > 0.0:
+			driven_omega_sum += _wheel_omega[i] * axle_share
+			driven_weight_sum += axle_share
+
+		_wheel_spin_angles[i] += _wheel_omega[i] * delta
+		pivot.rotation.y = _steer_angle if is_front else 0.0
+		spin_mesh.rotation.x = -_wheel_spin_angles[i]
+
+	# Two-way engine RPM coupling ("chase the target" from driven wheels)
+	var avg_driven_omega: float = (driven_omega_sum / driven_weight_sum) if driven_weight_sum > 0.0 else (forward_speed / wheel_radius)
+	var target_rpm: float = idle_rpm
+	if not is_occupied:
+		target_rpm = idle_rpm * 0.82
+	elif current_gear_label == "N":
+		target_rpm = idle_rpm + absf(effective_throttle) * 2600.0
+	else:
+		var coupled_rpm: float = absf(avg_driven_omega) * (60.0 / TAU) * active_gear_ratio * final_drive_ratio
+		var launch_rpm: float = idle_rpm + absf(effective_throttle) * 1450.0
+		target_rpm = clampf(maxf(launch_rpm, coupled_rpm), idle_rpm, redline_rpm)
+		if _shift_timer > 0.0:
+			target_rpm = lerpf(target_rpm, maxf(idle_rpm + 400.0, target_rpm * 0.82), 0.5)
+	var rpm_rate: float = 10.5 if target_rpm > engine_rpm else 6.8
+	engine_rpm = lerpf(engine_rpm, target_rpm, clampf(delta * rpm_rate, 0.0, 1.0))
+
+	# Grade gravity feel: downhill runaway acceleration (even out of gas!) & natural uphill load
+	if grounded_count >= 2 and not handbrake_on:
+		var slope_sin: float = forward_dir.y
+		if slope_sin < -0.012:
+			apply_central_force(forward_dir * (mass * 9.81 * (-slope_sin) * 1.45))
+		elif slope_sin > 0.012:
+			apply_central_force(-forward_dir * (mass * 9.81 * slope_sin * 0.75))
+
+	# Pack 14B: Mud bog hull drag, stuck recovery, & water ford hydrodynamics
+	mud_wheel_count = cur_mud_wheels
+	water_wheel_count = cur_water_wheels
+	sand_wheel_count = cur_sand_wheels
+	washboard_wheel_count = cur_wash_wheels
+	is_in_mud = (cur_mud_wheels >= 2)
+	is_in_water_ford = (cur_water_wheels >= 2)
+	is_in_sand = (cur_sand_wheels >= 2)
+	is_on_washboard = (cur_wash_wheels >= 2)
+
+	if _mud_stuck_toast_cd > 0.0:
+		_mud_stuck_toast_cd = maxf(0.0, _mud_stuck_toast_cd - delta)
+	if _water_sputter_cd > 0.0:
+		_water_sputter_cd = maxf(0.0, _water_sputter_cd - delta)
+	if _washboard_sfx_cd > 0.0:
+		_washboard_sfx_cd = maxf(0.0, _washboard_sfx_cd - delta)
+	if _washboard_toast_cd > 0.0:
+		_washboard_toast_cd = maxf(0.0, _washboard_toast_cd - delta)
+
+	if sand_wheel_count >= 2 and car_speed > 0.3:
+		var sand_visc: float = 115.0 * (0.65 if drive_type == DriveType.AWD else 1.0) * (0.82 if tires_lv >= 2 else 1.0)
+		var horiz_sv: Vector3 = Vector3(linear_velocity.x, 0.0, linear_velocity.z)
+		apply_central_force(-horiz_sv * sand_visc)
+
+	if is_on_washboard and car_speed > 13.5:
+		_washboard_phase += delta * car_speed * 2.4
+		var wf: float = clampf((car_speed - 13.5) / 10.0, 0.0, 1.0) * (0.55 if susp_lv >= 2 else 1.0)
+		apply_central_force(up_dir * sin(_washboard_phase) * 3400.0 * wf)
+		apply_torque(up_dir * cos(_washboard_phase * 0.65) * 420.0 * wf)
+		if is_occupied and _washboard_sfx_cd <= 0.0:
+			AudioManager.play_sfx("suspension_thump", clampf(-16.0 + wf * 9.0, -18.0, -7.0), randf_range(0.95, 1.24))
+			_washboard_sfx_cd = 0.26
+		if is_occupied and _washboard_toast_cd <= 0.0:
+			GameState.show_toast("Rough washboard road! Ease off the gas to protect suspension & cargo.")
+			_washboard_toast_cd = 12.0
+		if is_occupied and wf > 0.55:
+			for child_wb: Node in _cargo_anchor.get_children():
+				var item_wb: CargoItem = child_wb as CargoItem
+				if item_wb != null and item_wb.cargo_type == "fragile":
+					item_wb.apply_jolt(delta * 8.0 * wf)
+
+	if mud_wheel_count >= 2 and car_speed > 0.25:
+		var mud_visc: float = 210.0 * (0.58 if drive_type == DriveType.AWD else 1.0) * (0.76 if susp_lv >= 2 else 1.0) * (0.82 if tires_lv >= 2 else 1.0)
+		var horiz_mv: Vector3 = Vector3(linear_velocity.x, 0.0, linear_velocity.z)
+		apply_central_force(-horiz_mv * mud_visc)
+
+	if is_in_mud:
+		_mud_leave_timer = 0.0
+		if is_occupied and absf(effective_throttle) > 0.55 and car_speed < 1.35:
+			_mud_stuck_timer += delta
+			if _mud_stuck_timer >= 3.2 and _mud_stuck_toast_cd <= 0.0:
+				_mud_stuck_toast_cd = 14.0
+				_mud_timer_reset_stuck()
+				AudioManager.play_sfx("sputter", -7.5, 0.85)
+				GameState.show_toast("Bogged down in mud! Switch to AWD [V], rock steering [A/D], or get out and push!")
+				if not _mud_bog_counted:
+					_mud_bog_counted = true
+					GameState.expedition_stuck_count += 1
+		else:
+			_mud_stuck_timer = maxf(0.0, _mud_stuck_timer - delta * 1.5)
+	else:
+		_mud_stuck_timer = 0.0
+		_mud_leave_timer += delta
+		if _mud_leave_timer > 4.0:
+			_mud_bog_counted = false
+
+	if is_in_water_ford:
+		if car_speed > 0.6:
+			var horiz_wv: Vector3 = Vector3(linear_velocity.x, 0.0, linear_velocity.z)
+			apply_central_force(-horiz_wv * car_speed * 2.25)
+		if is_occupied and car_speed > 7.8 and _water_sputter_cd <= 0.0:
+			_sputter_timer = maxf(_sputter_timer, 1.15)
+			_water_sputter_cd = 5.0
+			engine_heat = minf(108.0, engine_heat + 3.5)
+			engine_condition = maxf(10.0, engine_condition - 1.5)
+			AudioManager.play_sfx("sputter", -5.5, randf_range(0.84, 0.96))
+			GameState.show_toast("Slow down in water crossings — engine sputtering!")
+		elif car_speed > 0.4 and car_speed <= 6.2:
+			dirt_level = maxf(0.0, dirt_level - delta * 0.065)
+
+	var now_in_hazard: bool = is_in_mud or is_in_water_ford
+	if _was_in_mud_or_water and not now_in_hazard:
+		GameState.car_dirt_level = dirt_level
+		_apply_dirt_shader()
+	_was_in_mud_or_water = now_in_hazard
+
+	if _mud_splash_particles != null:
+		_mud_splash_particles.emitting = (mud_wheel_count > 0 and (car_speed > 1.0 or last_max_slip_ratio > 0.22))
+	if _water_splash_particles != null:
+		_water_splash_particles.emitting = (water_wheel_count > 0 and car_speed > 1.2)
+
+	# Dynamic coastal mud & rain grime accumulation (cleaned off at Cove Car Wash!)
+	if grounded_count >= 2 and car_speed > 1.0:
+		var step_m: float = car_speed * delta
+		var dirt_rate: float = 0.00025
+		if mud_wheel_count > 0:
+			dirt_rate = 0.032
+		elif sand_wheel_count > 0:
+			dirt_rate = 0.014
+		elif any_on_dirt:
+			dirt_rate = 0.0045
+		elif GameState.weather_mode == "storm":
+			dirt_rate = 0.0022
+		elif GameState.weather_mode == "rain":
+			dirt_rate = 0.0014
+		if not (is_in_water_ford and car_speed <= 6.2):
+			dirt_level = clampf(dirt_level + step_m * dirt_rate, 0.0, 1.0)
+		_dirt_sync_timer += delta
+		if _dirt_sync_timer >= 0.45:
+			_dirt_sync_timer = 0.0
+			GameState.car_dirt_level = dirt_level
+			_apply_dirt_shader()
+
+	# Light sim-cade anti-spin yaw assist (keeps slides smooth and controllable)
+	if grounded_count >= 2 and car_speed > 4.0 and not handbrake_on:
+		var yaw_rate: float = angular_velocity.dot(up_dir)
+		if absf(yaw_rate) > 1.65:
+			apply_torque(-up_dir * yaw_rate * 185.0)
+
+	# Extra rock-solid parking brake when empty (handbrake locks on any slope; released rolls on real hills!)
+	_last_grounded_count = grounded_count
+	if not is_occupied and grounded_count >= 2 and (parking_brake_engaged or (not _is_being_pushed and _push_release_timer <= 0.0 and linear_velocity.length() < 0.25 and absf(global_basis.z.y) < 0.04)):
+		linear_velocity = linear_velocity.lerp(Vector3(0.0, linear_velocity.y, 0.0), clampf(delta * 8.0, 0.0, 1.0))
+		angular_velocity = angular_velocity.lerp(Vector3.ZERO, clampf(delta * 6.0, 0.0, 1.0))
+
+	# Automatic anti-submerge rescue so violent crashes can never trap the chassis below asphalt
+	var floor_space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var floor_q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+		global_position + Vector3(0.0, 2.6, 0.0),
+		global_position + Vector3(0.0, -0.35, 0.0),
+		1
+	)
+	floor_q.exclude = [get_rid()]
+	var floor_hit: Dictionary = floor_space.intersect_ray(floor_q)
+	if not floor_hit.is_empty():
+		var hit_y: float = (floor_hit["position"] as Vector3).y
+		if hit_y > global_position.y + 0.10 and hit_y < global_position.y + 2.35:
+			global_position.y = hit_y + 0.44
+			linear_velocity.y = maxf(0.0, linear_velocity.y)
+			angular_velocity *= 0.45
+			reset_physics_interpolation()
+
+	# Heavy impact wear & fragile cargo shock detection
+	var delta_v: float = (linear_velocity - _prev_linear_velocity).length()
+	if delta_v > 10.5:
+		engine_condition = maxf(0.0, engine_condition - (delta_v - 9.0) * 1.6)
+		AudioManager.play_sfx("bump", -5.0, 0.92)
+	if delta_v > 6.5 and _shock_cooldown <= 0.0:
+		AudioManager.play_sfx("bump", -11.0, 1.05)
+		var damaged_any: bool = false
+		var damage_amount: float = (delta_v - 5.2) * 7.5
+		for child: Node in _cargo_anchor.get_children():
+			var item: CargoItem = child as CargoItem
+			if item != null and item.cargo_type == "fragile":
+				item.apply_jolt(damage_amount)
+				damaged_any = true
+		if damaged_any:
+			GameState.show_toast("Watch it! Fragile cargo rattled!")
+			_shock_cooldown = 0.85
+
+	_prev_linear_velocity = linear_velocity
+	AudioManager.update_vehicle_audio(
+		is_occupied,
+		absf(forward_speed) * 3.6,
+		effective_throttle,
+		current_gear,
+		max_slip,
+		any_on_dirt,
+		engine_rpm,
+		redline_rpm,
+		engine_condition,
+		GameState.weather_mode == "rain" or GameState.weather_mode == "storm" or water_wheel_count > 0,
+		fuel > 0.0,
+		exhaust_level
+	)
+
+
+func get_drive_type_label() -> String:
+	match drive_type:
+		DriveType.FWD:
+			return "FWD"
+		DriveType.AWD:
+			return "AWD"
+		_:
+			return "RWD"
+
+
+func cycle_drive_type() -> void:
+	match drive_type:
+		DriveType.RWD:
+			drive_type = DriveType.FWD
+			GameState.show_toast("Drivetrain: FWD (Front-wheel drive — pulls wide on gas)")
+		DriveType.FWD:
+			drive_type = DriveType.AWD
+			GameState.show_toast("Drivetrain: AWD (4x4 — balanced rally grip)")
+		DriveType.AWD:
+			drive_type = DriveType.RWD
+			GameState.show_toast("Drivetrain: RWD (Rear-wheel drive — tail swings on gas)")
+
+
+func _sample_engine_torque(rpm: float) -> float:
+	var curve: Array = []
+	if int(upgrade_levels.get("engine", 1)) >= 2:
+		curve = [
+			Vector2(850.0, 0.68),
+			Vector2(1800.0, 0.85),
+			Vector2(3000.0, 0.97),
+			Vector2(4300.0, 1.00),
+			Vector2(5400.0, 0.96),
+			Vector2(6100.0, 0.84),
+			Vector2(6400.0, 0.56),
+			Vector2(6700.0, 0.15)
+		]
+	else:
+		curve = [
+			Vector2(850.0, 0.66),
+			Vector2(1600.0, 0.82),
+			Vector2(2600.0, 0.94),
+			Vector2(3800.0, 1.00),
+			Vector2(4800.0, 0.93),
+			Vector2(5600.0, 0.78),
+			Vector2(6000.0, 0.52),
+			Vector2(6300.0, 0.15)
+		]
+
+	var first: Vector2 = curve[0] as Vector2
+	if rpm <= first.x:
+		var factor_low: float = first.y
+		var wear_low: float = lerpf(0.78, 1.0, clampf(engine_condition / 20.0, 0.0, 1.0)) if engine_condition < 20.0 else 1.0
+		return peak_engine_torque * factor_low * wear_low
+
+	var factor: float = (curve[curve.size() - 1] as Vector2).y
+	for i: int in range(curve.size() - 1):
+		var a: Vector2 = curve[i] as Vector2
+		var b: Vector2 = curve[i + 1] as Vector2
+		if rpm <= b.x:
+			var t: float = clampf((rpm - a.x) / maxf(b.x - a.x, 1.0), 0.0, 1.0)
+			factor = lerpf(a.y, b.y, t)
+			break
+
+	var wear_mult: float = lerpf(0.78, 1.0, clampf(engine_condition / 20.0, 0.0, 1.0)) if engine_condition < 20.0 else 1.0
+	return peak_engine_torque * factor * wear_mult
+
+
+func _update_automatic_gearbox(forward_speed: float, effective_throttle: float) -> void:
+	if not is_occupied or (handbrake_on and absf(forward_speed) < 0.4):
+		current_gear = 1
+		current_gear_label = "N"
+		return
+	if forward_speed < -0.5 or (effective_throttle < -0.05 and forward_speed < 0.5):
+		current_gear = 1
+		current_gear_label = "R"
+		return
+
+	var gear_ratio: float = gear_ratios[clampi(current_gear - 1, 0, gear_ratios.size() - 1)]
+	var road_rpm: float = (maxf(0.0, forward_speed) / wheel_radius) * (60.0 / TAU) * gear_ratio * final_drive_ratio
+	var throttle_norm: float = clampf(effective_throttle, 0.0, 1.0)
+
+	if _shift_cooldown <= 0.0:
+		if current_gear < gear_ratios.size():
+			var upshift_rpm: float = lerpf(3650.0, 4750.0, throttle_norm)
+			var eval_rpm: float = minf(engine_rpm, road_rpm + 450.0)
+			if eval_rpm > upshift_rpm and forward_speed > 5.0:
+				current_gear += 1
+				_shift_timer = 0.09
+				_shift_cooldown = 0.38
+				AudioManager.play_sfx("gear_shift", -10.0, 1.0)
+		elif current_gear > 1:
+			var downshift_rpm: float = lerpf(2100.0, 2850.0, throttle_norm)
+			if road_rpm < downshift_rpm:
+				current_gear -= 1
+				_shift_timer = 0.08
+				_shift_cooldown = 0.38
+
+		if _shift_cooldown <= 0.0 and current_gear > 1:
+			var downshift_rpm_mid: float = lerpf(2100.0, 2850.0, throttle_norm)
+			if road_rpm < downshift_rpm_mid:
+				current_gear -= 1
+				_shift_timer = 0.08
+				_shift_cooldown = 0.38
+
+	current_gear_label = str(current_gear)
+
+
+func _apply_anti_roll(
+	left_idx: int,
+	right_idx: int,
+	grounded: Array[bool],
+	comp: Array[float],
+	origins: Array[Vector3],
+	up_dir: Vector3
+) -> void:
+	if not grounded[left_idx] and not grounded[right_idx]:
+		return
+	var comp_l: float = comp[left_idx] if grounded[left_idx] else 0.0
+	var comp_r: float = comp[right_idx] if grounded[right_idx] else 0.0
+	var arb: float = clampf((comp_l - comp_r) * anti_roll_stiffness, -3200.0, 3200.0)
+	if grounded[left_idx]:
+		apply_force(up_dir * arb, origins[left_idx] - global_position)
+	if grounded[right_idx]:
+		apply_force(-up_dir * arb, origins[right_idx] - global_position)
+
+
+func _recover_flipped_car() -> void:
+	var keep_yaw: float = global_basis.get_euler().y
+	global_position = global_position + Vector3(0.0, 0.9, 0.0)
+	rotation = Vector3(0.0, keep_yaw, 0.0)
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
+	reset_physics_interpolation()
+	_chase_pivot.reset_physics_interpolation()
+	GameState.show_toast("Car uprighted!")
+
+
+func _update_trunk_cargo(delta: float) -> void:
+	var current_ids: Dictionary = {}
+	var force_lock: bool = (not is_trunk_open) or is_occupied or linear_velocity.length() > 0.45
+
+	if _trunk_zone != null:
+		_process_cargo_zone(_trunk_zone, force_lock, current_ids, delta, false)
+	if _roof_cargo_zone != null and int(upgrade_levels.get("roof_rack", 1)) >= 2:
+		_process_cargo_zone(_roof_cargo_zone, is_occupied or linear_velocity.length() > 0.45, current_ids, delta, true)
+
+	# Clean stale timers
+	var stale_keys: Array = []
+	for key: Variant in _trunk_settle_timers.keys():
+		if not current_ids.has(key):
+			stale_keys.append(key)
+	for key: Variant in stale_keys:
+		_trunk_settle_timers.erase(key)
+
+
+func _process_cargo_zone(zone: Area3D, force_lock: bool, current_ids: Dictionary, delta: float, is_roof: bool) -> void:
+	var bodies: Array[Node3D] = zone.get_overlapping_bodies()
+	for body: Node3D in bodies:
+		if body is RoadGearItem:
+			var gear: RoadGearItem = body as RoadGearItem
+			if gear.is_held or gear.is_secured_in_trunk:
+				continue
+			var gid: int = gear.get_instance_id()
+			current_ids[gid] = true
+			var gtimer: float = float(_trunk_settle_timers.get(gid, 0.0)) + delta
+			_trunk_settle_timers[gid] = gtimer
+			if force_lock or gtimer >= 0.45:
+				gear.secure_to_trunk(_cargo_anchor)
+				_trunk_settle_timers.erase(gid)
+				GameState.show_toast("Gear stowed in trunk.")
+			continue
+		var item: CargoItem = body as CargoItem
+		if item == null or item.is_held or item.is_delivered or item.is_secured_in_trunk:
+			continue
+		var iid: int = item.get_instance_id()
+		current_ids[iid] = true
+		var timer: float = float(_trunk_settle_timers.get(iid, 0.0)) + delta
+		_trunk_settle_timers[iid] = timer
+		if force_lock or timer >= 0.45:
+			item.secure_to_car(_cargo_anchor)
+			_trunk_settle_timers.erase(iid)
+			_recalculate_cargo_load()
+			var place_txt: String = "Roof rack" if is_roof else "Trunk"
+			GameState.show_toast("Loaded in %s: %s" % [place_txt, item.cargo_name])
+
+
+func _recalculate_cargo_load() -> void:
+	var stats: Vector2 = _get_trunk_stats()
+	var total_weight: float = stats.y
+	mass = base_mass + total_weight
+	var rear_shift: float = clampf(total_weight / 380.0, 0.0, 0.36)
+	var roof_count: int = 0
+	if _cargo_anchor != null:
+		for child: Node in _cargo_anchor.get_children():
+			var item: CargoItem = child as CargoItem
+			if item != null and item.is_secured_in_trunk and not item.is_delivered and item.position.y > 1.1:
+				roof_count += 1
+	center_of_mass = Vector3(0.0, 0.16 + float(roof_count) * 0.04, -0.04 + rear_shift)
+
+
+func _get_trunk_stats() -> Vector2:
+	var count: float = 0.0
+	var total_weight: float = 0.0
+	if _cargo_anchor != null:
+		for child: Node in _cargo_anchor.get_children():
+			var item: CargoItem = child as CargoItem
+			if item != null and item.is_secured_in_trunk and not item.is_delivered:
+				count += 1.0
+				total_weight += item.weight_kg
+	return Vector2(count, total_weight)
+
+
+func notify_cargo_removed() -> void:
+	_recalculate_cargo_load()
+
+
+func _has_long_trunk_cargo() -> bool:
+	if _cargo_anchor == null:
+		return false
+	for child: Node in _cargo_anchor.get_children():
+		var item: CargoItem = child as CargoItem
+		if item == null or not item.is_secured_in_trunk or item.is_delivered:
+			continue
+		if item.position.y >= 1.05:
+			continue
+		if item.cargo_type == "timber" or item.cargo_type == "surfboard" or item.position.z > 1.98:
+			return true
+	return false
+
+
+func get_part_prompt(action: String) -> String:
+	match action:
+		"enter_car":
+			return "[E] Enter Car"
+		"toggle_door_l":
+			return "[E] Close Driver Door" if is_door_l_open else "[E] Open Driver Door"
+		"toggle_door_r":
+			return "[E] Close Passenger Door" if is_door_r_open else "[E] Open Passenger Door"
+		"push_car_door_l":
+			return "[E] Push & Steer Car"
+		"push_car_rear", "push_car_front", "push_car":
+			return "[E] Push Car"
+		"toggle_trunk":
+			return "[E] Close Trunk" if is_trunk_open else "[E] Open Trunk"
+		"toggle_hood":
+			return "[E] Close Hood" if is_hood_open else "[E] Open Hood"
+		"toggle_glovebox":
+			return "[E] Close Glovebox" if is_glovebox_open else "[E] Open Glovebox"
+		"toggle_handbrake":
+			if is_occupied:
+				return "[Left Click] Release Handbrake (ON)" if parking_brake_engaged else "[Left Click] Pull Handbrake (OFF)"
+			return "[E / LMB] Release Handbrake (ON)" if parking_brake_engaged else "[E / LMB] Pull Handbrake (OFF)"
+		"cycle_radio":
+			if is_occupied:
+				return "[Left Click / M] Radio: %s (Next)" % AudioManager.get_current_radio_label()
+			return "[E / LMB] Radio: %s (Next)" % AudioManager.get_current_radio_label()
+		"install_upgrade":
+			return "Engine Bay (Bring a part from the workbench)"
+		"install_exhaust":
+			return "Exhaust Slot (Bring Sport Exhaust from workbench)"
+		"refuel_cap":
+			return "Fuel Cap (Use fuel nozzle or jerrycan • %.1f/%.0f L)" % [fuel, max_fuel]
+		_:
+			return "[E] Interact"
+
+
+func interact_part(action: String, player: Node3D) -> void:
+	match action:
+		"enter_car":
+			enter_car(player)
+		"toggle_door_l":
+			is_door_l_open = not is_door_l_open
+			AudioManager.play_sfx("door", -7.5, 1.04 if is_door_l_open else 0.88)
+		"toggle_door_r":
+			is_door_r_open = not is_door_r_open
+			AudioManager.play_sfx("door", -7.5, 1.04 if is_door_r_open else 0.88)
+		"push_car_door_l":
+			if not is_occupied and player != null and player.has_method("enter_car_push"):
+				player.call("enter_car_push", self, "door_l")
+		"push_car_rear", "push_car":
+			if not is_occupied and player != null and player.has_method("enter_car_push"):
+				player.call("enter_car_push", self, "rear")
+		"push_car_front":
+			if not is_occupied and player != null and player.has_method("enter_car_push"):
+				player.call("enter_car_push", self, "front")
+		"toggle_trunk":
+			is_trunk_open = not is_trunk_open
+			AudioManager.play_sfx("door", -8.0, 0.96 if is_trunk_open else 0.86)
+			if not is_trunk_open:
+				_update_trunk_cargo(1.0)
+				if _has_long_trunk_cargo():
+					GameState.show_toast("Tailgate propped open for long cargo (fits best on Roof Rack!)")
+				else:
+					GameState.show_toast("Trunk closed")
+			else:
+				GameState.show_toast("Trunk opened")
+		"toggle_hood":
+			is_hood_open = not is_hood_open
+			AudioManager.play_sfx("door", -8.0, 1.04 if is_hood_open else 0.88)
+			GameState.show_toast("Hood opened — press [E] with a part or toolbox" if is_hood_open else "Hood closed")
+		"toggle_glovebox":
+			is_glovebox_open = not is_glovebox_open
+			AudioManager.play_sfx("radio_click", -7.0, 0.90 if is_glovebox_open else 1.15)
+			if is_glovebox_open and GameState.unlock_cassette(5):
+				GameState.show_toast("Found Tape 5: Late Night Static in the glovebox!")
+			else:
+				GameState.show_toast("Glovebox opened" if is_glovebox_open else "Glovebox closed")
+		"toggle_handbrake":
+			toggle_parking_brake()
+		"cycle_radio":
+			var track_label: String = AudioManager.cycle_radio()
+			GameState.show_toast(track_label)
+		"install_upgrade":
+			if is_hood_open:
+				GameState.show_toast("Grab an upgrade part from the workbench to install.")
+		"install_exhaust":
+			GameState.show_toast("Grab the Sport Exhaust from the workbench to install under the rear bumper.")
+		"refuel_cap":
+			GameState.show_toast("Grab the fuel nozzle from a pump or hold a jerrycan.")
+
+
+func set_push_stance_active(active: bool) -> void:
+	_is_being_pushed = active
+	if active:
+		sleeping = false
+		handbrake_on = parking_brake_engaged
+		_push_steer_input = 0.0
+		_push_brake_input = false
+		_push_release_timer = 0.5
+		if parking_brake_engaged:
+			GameState.show_toast("Handbrake is pulled! Release the center-console lever ([E] / [LMB]) before pushing.")
+	else:
+		_push_steer_input = 0.0
+		_push_brake_input = false
+		_push_release_timer = 0.0
+		handbrake_on = parking_brake_engaged
+
+
+func apply_push_stance_input(move_input: float, steer_input: float, brace_brake: bool, push_mode: String) -> void:
+	if is_occupied:
+		return
+	_is_being_pushed = true
+	_push_release_timer = 0.25
+	_push_steer_input = steer_input if push_mode == "door_l" else 0.0
+	_push_brake_input = brace_brake
+	sleeping = false
+	if parking_brake_engaged:
+		handbrake_on = true
+		if absf(move_input) > 0.1 and _push_hint_cooldown <= 0.0:
+			AudioManager.play_sfx("box_drop", -16.0, 0.62)
+			GameState.show_toast("Can't push — release the handbrake lever inside first!")
+			_push_hint_cooldown = 2.6
+		return
+	if brace_brake:
+		handbrake_on = true
+		return
+	handbrake_on = false
+	var fwd_xz: Vector3 = Vector3(-global_basis.z.x, 0.0, -global_basis.z.z)
+	if fwd_xz.length_squared() < 0.0001:
+		return
+	fwd_xz = fwd_xz.normalized()
+	var dir_sign: float = -1.0 if push_mode == "front" else 1.0
+	var push_axis: Vector3 = fwd_xz * dir_sign
+	if move_input > 0.05:
+		var target_spd: float = 2.9 * absf(move_input)
+		var cur_spd: float = linear_velocity.dot(push_axis)
+		var gain: float = clampf((target_spd - cur_spd) * 2.2, 0.0, 1.0)
+		if gain > 0.005:
+			apply_central_force(push_axis * (mass * 4.8 * gain))
+	elif move_input < -0.05:
+		var pull_dir: Vector3 = -push_axis
+		var target_pull: float = 2.1 * absf(move_input)
+		var cur_pull: float = linear_velocity.dot(pull_dir)
+		var gain_pull: float = clampf((target_pull - cur_pull) * 2.2, 0.0, 1.0)
+		if gain_pull > 0.005:
+			apply_central_force(pull_dir * (mass * 3.8 * gain_pull))
+	elif absf(global_basis.z.y) < 0.025:
+		apply_central_force(-Vector3(linear_velocity.x, 0.0, linear_velocity.z) * mass * 2.4)
+
+
+func get_steering_wheel_node() -> Node3D:
+	return _steering_wheel
+
+
+func hold_interact_part(_action: String, _delta: float) -> void:
+	pass
+
+
+func toggle_hazards() -> void:
+	hazards_on = not hazards_on
+	_hazard_timer = 0.0
+	_hazard_lit = hazards_on
+	AudioManager.play_sfx("blinker", -10.0, 1.05 if hazards_on else 0.85)
+	GameState.show_toast("Hazard lights On" if hazards_on else "Hazard lights Off")
+
+
+func refuel_from_jerrycan() -> float:
+	if GameState.jerrycan_fuel <= 0.05:
+		GameState.show_toast("Jerrycan is empty! Refill it at a fuel pump.")
+		return 0.0
+	var room: float = maxf(0.0, max_fuel - fuel)
+	if room <= 0.05:
+		GameState.show_toast("Car tank is already full.")
+		return 0.0
+	var poured: float = minf(room, GameState.jerrycan_fuel)
+	fuel += poured
+	GameState.jerrycan_fuel = maxf(0.0, GameState.jerrycan_fuel - poured)
+	GameState.car_fuel = fuel
+	AudioManager.play_sfx("glug", -4.5, 0.96)
+	GameState.show_toast("Poured %.1f L from jerrycan (Can: %.1f L)" % [poured, GameState.jerrycan_fuel])
+	GameState.save_game()
+	return poured
+
+
+func repair_with_toolbox() -> bool:
+	if engine_condition >= 94.5:
+		GameState.show_toast("Engine is already running smooth.")
+		return false
+	engine_condition = minf(95.0, engine_condition + 35.0)
+	_condition_warned = false
+	_sputter_timer = 0.0
+	if _steam_particles != null:
+		_steam_particles.emitting = engine_condition < 42.0
+	GameState.car_condition = engine_condition
+	AudioManager.play_sfx("wrench", -4.0, 1.02)
+	GameState.show_toast("Roadside repair complete! Engine: %d%%" % roundi(engine_condition))
+	GameState.save_game()
+	return true
+
+
+func apply_upgrade(upgrade_id: String) -> bool:
+	if upgrade_id == "repair":
+		engine_condition = 100.0
+		_condition_warned = false
+		_sputter_timer = 0.0
+		if _steam_particles != null:
+			_steam_particles.emitting = false
+		AudioManager.play_sfx("wrench", -4.5, 1.05)
+		GameState.show_toast("Engine fully overhauled (100%)!")
+		return true
+
+	if int(upgrade_levels.get(upgrade_id, 1)) >= 2:
+		GameState.show_toast("This upgrade is already installed.")
+		return false
+
+	upgrade_levels[upgrade_id] = 2
+	GameState.set_upgrade_level(upgrade_id, 2)
+	AudioManager.play_sfx("wrench", -4.0, 1.0)
+
+	match upgrade_id:
+		"engine":
+			_recalculate_performance_stats()
+			GameState.show_toast("Installed: Twin-Carb Turbo Kit! (%d Nm / %d RPM)" % [roundi(peak_engine_torque), roundi(redline_rpm)])
+		"radiator":
+			_recalculate_performance_stats()
+			GameState.show_toast("Installed: Aluminum Radiator! (Cooler running & slower engine wear)")
+		"gearbox":
+			_recalculate_performance_stats()
+			GameState.show_toast("Installed: 5-Speed Long Gearbox! (Lower cruise RPM & +14% fuel economy)")
+		"exhaust":
+			_recalculate_performance_stats()
+			GameState.show_toast("Installed: Sport Exhaust! (+14 Nm & deeper twin-tip rumble)")
+		"suspension":
+			spring_stiffness = 17600.0
+			bump_damping = 2350.0
+			rebound_damping = 3550.0
+			anti_roll_stiffness = 4900.0
+			GameState.show_toast("Installed: Heavy-Duty Springs! (Better stability & load)")
+		"tires":
+			front_mu_lat = 1.26
+			rear_mu_lat = 1.16
+			front_mu_long = 1.24
+			rear_mu_long = 1.20
+			dirt_mu_bonus = 0.26
+			GameState.show_toast("Installed: All-Terrain Tires! (Improved road & dirt grip)")
+		"headlights":
+			_headlight_left.spot_range = 72.0
+			_headlight_right.spot_range = 72.0
+			_headlight_left.spot_angle = 48.0
+			_headlight_right.spot_angle = 48.0
+			_headlight_left.light_energy = 5.8
+			_headlight_right.light_energy = 5.8
+			_apply_rally_bar_visibility()
+			GameState.show_toast("Installed: Rally Fog Light Bar! (Wider, longer amber beam)")
+		"roof_rack":
+			if _roof_rack_visuals != null:
+				_roof_rack_visuals.visible = true
+			if _roof_cargo_shape != null:
+				_roof_cargo_shape.disabled = false
+			GameState.show_toast("Installed: Roof Rack! Now you can haul timber & surfboards.")
+	return true
+
+
+func _recalculate_performance_stats() -> void:
+	var has_engine: bool = int(upgrade_levels.get("engine", 1)) >= 2
+	var has_rad: bool = int(upgrade_levels.get("radiator", 1)) >= 2
+	var has_gbx: bool = int(upgrade_levels.get("gearbox", 1)) >= 2
+	var has_exh: bool = int(upgrade_levels.get("exhaust", 1)) >= 2
+
+	peak_engine_torque = (275.0 if has_engine else 210.0) + (14.0 if has_exh else 0.0)
+	redline_rpm = 6500.0 if has_engine else 6000.0
+	if has_gbx:
+		gear_ratios = [3.55, 2.38, 1.68, 1.24, 0.94]
+	else:
+		gear_ratios = [3.55, 2.38, 1.72, 1.32]
+	max_forward_speed = 30.5 + (5.0 if has_engine else 0.0) + (3.0 if has_gbx else 0.0)
+	cooling_efficiency = 1.65 if has_rad else 1.0
+	wear_rate_multiplier = 0.72 if has_rad else 1.0
+	fuel_economy_multiplier = 0.86 if has_gbx else 1.0
+	exhaust_level = 2 if has_exh else 1
+
+	if _upgraded_manifold != null:
+		_upgraded_manifold.visible = false
+	if _turbo_manifold_node != null:
+		_turbo_manifold_node.visible = has_engine
+	if _alu_radiator_node != null:
+		_alu_radiator_node.visible = has_rad
+	if _gearbox_5spd_node != null:
+		_gearbox_5spd_node.visible = has_gbx
+	if _sport_exhaust_node != null:
+		_sport_exhaust_node.visible = has_exh
+
+
+func _sync_upgrade_slot_states() -> void:
+	var show_exhaust_slot: bool = (_held_upgrade_hint == "exhaust") and int(upgrade_levels.get("exhaust", 1)) < 2
+	if _interact_exhaust_slot != null and _exhaust_slot_shape != null:
+		_interact_exhaust_slot.collision_layer = 16 if show_exhaust_slot else 0
+		_exhaust_slot_shape.disabled = not show_exhaust_slot
+	if _interact_push_rear != null and _push_rear_shape != null:
+		var push_rear_ready: bool = not show_exhaust_slot
+		_interact_push_rear.collision_layer = 16 if push_rear_ready else 0
+		_push_rear_shape.disabled = not push_rear_ready
+
+	var show_engine_beacon: bool = is_hood_open and (not _held_upgrade_hint.is_empty()) and (_held_upgrade_hint != "exhaust")
+	if _engine_slot_beacon != null:
+		_engine_slot_beacon.visible = show_engine_beacon
+	if _exhaust_slot_beacon != null:
+		_exhaust_slot_beacon.visible = show_exhaust_slot
+	if _slot_beacon_mat != null and (show_engine_beacon or show_exhaust_slot):
+		var pulse: float = 0.14 + 0.10 * sin(float(Time.get_ticks_msec()) * 0.008)
+		_slot_beacon_mat.albedo_color = Color(1.0, 0.78, 0.24, pulse)
+
+
+func set_held_upgrade_hint(upgrade_id: String) -> void:
+	_held_upgrade_hint = upgrade_id
+	_sync_upgrade_slot_states()
+
+
+func _sync_persistent_upgrades() -> void:
+	for uid: String in ["engine", "radiator", "gearbox", "exhaust", "suspension", "tires", "headlights", "roof_rack"]:
+		if GameState.get_upgrade_level(uid) >= 2:
+			upgrade_levels[uid] = 2
+			match uid:
+				"suspension":
+					spring_stiffness = 17600.0
+					bump_damping = 2350.0
+					rebound_damping = 3550.0
+					anti_roll_stiffness = 4900.0
+				"tires":
+					front_mu_lat = 1.26
+					rear_mu_lat = 1.16
+					front_mu_long = 1.24
+					rear_mu_long = 1.20
+					dirt_mu_bonus = 0.26
+				"headlights":
+					_headlight_left.spot_range = 72.0
+					_headlight_right.spot_range = 72.0
+					_headlight_left.spot_angle = 48.0
+					_headlight_right.spot_angle = 48.0
+					_headlight_left.light_energy = 5.8
+					_headlight_right.light_energy = 5.8
+					_apply_rally_bar_visibility()
+				"roof_rack":
+					if _roof_rack_visuals != null:
+						_roof_rack_visuals.visible = true
+					if _roof_cargo_shape != null:
+						_roof_cargo_shape.disabled = false
+	_recalculate_performance_stats()
+
+
+func enter_car(player: Node3D) -> void:
+	if is_occupied or _enter_exit_cooldown > 0.0:
+		return
+	_enter_exit_cooldown = 0.30
+	_driver = player
+	is_occupied = true
+	handbrake_on = false
+	is_door_l_open = false
+	is_door_r_open = false
+	AudioManager.play_sfx("door", -7.5, 0.88)
+	_cockpit_yaw = 0.0
+	_cockpit_pitch = -0.05
+	_chase_yaw_offset = 0.0
+	_update_trunk_cargo(1.0)
+	_recalculate_cargo_load()
+
+	if _driver.has_method("set_in_vehicle"):
+		_driver.call("set_in_vehicle", true)
+
+	GameState.set_driving_state(true)
+	GameState.set_interaction_prompt("")
+	GameState.set_camera_mode(use_third_person)
+	_chase_pivot.global_position = get_global_transform_interpolated().origin + Vector3(0.0, 1.35, 0.0)
+	_chase_pivot.reset_physics_interpolation()
+	_activate_current_camera()
+	AudioManager.play_sfx("ignition", -5.5, 1.0)
+	GameState.show_toast("Engine running. [V] Drive • [M] Radio • [T] Wipers • [C] Cam • [F] Lights • [L] Dome • [E] Exit")
+
+
+func try_exit_car() -> void:
+	if not is_occupied or _enter_exit_cooldown > 0.0:
+		return
+	if linear_velocity.length() > 4.5:
+		GameState.show_toast("Slow down to exit!")
+		return
+
+	_enter_exit_cooldown = 0.30
+	is_occupied = false
+	handbrake_on = true
+	GameState.car_fuel = fuel
+	GameState.car_condition = engine_condition
+	GameState.save_game()
+	AudioManager.play_sfx("door", -7.0, 0.94)
+	GameState.set_driving_state(false)
+
+	var exit_pos: Vector3 = _exit_left.global_position
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+		global_position + Vector3(0.0, 0.8, 0.0),
+		_exit_left.global_position + Vector3(0.0, 0.6, 0.0),
+		1
+	)
+	if not space.intersect_ray(query).is_empty():
+		exit_pos = _exit_right.global_position
+
+	if _driver != null:
+		_driver.global_position = exit_pos + Vector3(0.0, 0.05, 0.0)
+		_driver.rotation.y = global_basis.get_euler().y
+		_driver.reset_physics_interpolation()
+		if _driver.has_method("set_in_vehicle"):
+			_driver.call("set_in_vehicle", false)
+		_driver = null
+
+
+func add_fuel(liters: float) -> float:
+	var room: float = maxf(0.0, max_fuel - fuel)
+	var added: float = minf(room, liters)
+	fuel += added
+	return added
+
+
+func _activate_current_camera() -> void:
+	if use_third_person:
+		_chase_camera.current = true
+		_cockpit_camera.current = false
+	else:
+		_cockpit_camera.current = true
+		_chase_camera.current = false
+
+
+func _bind_glb_materials() -> void:
+	_body_paint_mats.clear()
+	var base_col: Color = GameState.get_paint_color(GameState.car_paint_id)
+	var body_mat: ShaderMaterial = _make_paint_wear_mat(base_col, 0.0)
+	var hood_mat: ShaderMaterial = _make_paint_wear_mat(base_col, 0.56)
+	var gate_mat: ShaderMaterial = _make_paint_wear_mat(base_col, 1.04)
+	var door_mat: ShaderMaterial = _make_paint_wear_mat(base_col, 0.30)
+	_body_paint_mats = [body_mat, hood_mat, gate_mat, door_mat]
+
+	_headlight_mat = StandardMaterial3D.new()
+	_headlight_mat.resource_name = "Mat_Headlight_Runtime"
+	_headlight_mat.albedo_color = Color(1.0, 0.78, 0.50)
+	_headlight_mat.roughness = 0.22
+	_headlight_mat.emission_enabled = true
+	_headlight_mat.emission = Color(1.0, 0.68, 0.30)
+	_headlight_mat.emission_energy_multiplier = 0.18
+
+	_taillight_mat = StandardMaterial3D.new()
+	_taillight_mat.resource_name = "Mat_Taillight_Runtime"
+	_taillight_mat.albedo_color = Color(0.76, 0.14, 0.13)
+	_taillight_mat.roughness = 0.26
+	_taillight_mat.emission_enabled = true
+	_taillight_mat.emission = Color(1.0, 0.18, 0.12)
+	_taillight_mat.emission_energy_multiplier = 0.35
+
+	_amber_mat = StandardMaterial3D.new()
+	_amber_mat.resource_name = "Mat_Amber_Runtime"
+	_amber_mat.albedo_color = Color(0.92, 0.50, 0.10)
+	_amber_mat.roughness = 0.28
+	_amber_mat.emission_enabled = true
+	_amber_mat.emission = Color(1.0, 0.52, 0.08)
+	_amber_mat.emission_energy_multiplier = 0.12
+
+	var glass_mat: StandardMaterial3D = StandardMaterial3D.new()
+	glass_mat.resource_name = "Mat_Glass_Runtime"
+	glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	glass_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	glass_mat.albedo_color = Color(0.28, 0.44, 0.52, 0.14)
+	glass_mat.roughness = 0.42
+	glass_mat.metallic_specular = 0.10
+
+	for node: Node in find_children("*", "MeshInstance3D", true, false):
+		var mi: MeshInstance3D = node as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		var target_body_mat: ShaderMaterial = body_mat
+		if _hood_pivot != null and _hood_pivot.is_ancestor_of(mi):
+			target_body_mat = hood_mat
+		elif _trunk_lid_pivot != null and _trunk_lid_pivot.is_ancestor_of(mi):
+			target_body_mat = gate_mat
+		elif (_door_pivot_l != null and _door_pivot_l.is_ancestor_of(mi)) or (_door_pivot_r != null and _door_pivot_r.is_ancestor_of(mi)):
+			target_body_mat = door_mat
+		for surf_idx: int in range(mi.mesh.get_surface_count()):
+			var src_mat: Material = mi.get_active_material(surf_idx)
+			if src_mat == null:
+				continue
+			var mname: String = src_mat.resource_name
+			if mname.begins_with("Mat_Body"):
+				mi.set_surface_override_material(surf_idx, target_body_mat)
+			elif mname.begins_with("Mat_Headlight"):
+				mi.set_surface_override_material(surf_idx, _headlight_mat)
+			elif mname.begins_with("Mat_Taillight"):
+				mi.set_surface_override_material(surf_idx, _taillight_mat)
+			elif mname.begins_with("Mat_Amber"):
+				mi.set_surface_override_material(surf_idx, _amber_mat)
+			elif mname.begins_with("Mat_Glass"):
+				mi.set_surface_override_material(surf_idx, glass_mat)
+
+
+func _make_paint_wear_mat(base_col: Color, y_offset: float) -> ShaderMaterial:
+	var sm: ShaderMaterial = ShaderMaterial.new()
+	sm.shader = WAGON_WEAR_SHADER
+	sm.set_shader_parameter("paint_color", base_col)
+	sm.set_shader_parameter("local_y_offset", y_offset)
+	sm.set_shader_parameter("wear_amount", 0.80)
+	sm.set_shader_parameter("dirt_level", dirt_level)
+	return sm
+
+
+func _apply_dirt_shader() -> void:
+	for sm: ShaderMaterial in _body_paint_mats:
+		sm.set_shader_parameter("dirt_level", dirt_level)
+
+
+func set_dirt_level(level: float) -> void:
+	dirt_level = clampf(level, 0.0, 1.0)
+	GameState.car_dirt_level = dirt_level
+	_apply_dirt_shader()
+
+
+func trigger_car_nap() -> bool:
+	if linear_velocity.length() * 3.6 > 3.5:
+		GameState.show_toast("Pull over and stop the car before taking a nap!")
+		return false
+	if GameState.fatigue_level < 0.25:
+		GameState.show_toast("Not tired enough to nap in the seat.")
+		return false
+	var atm: AtmosphereController = get_tree().get_first_node_in_group("atmosphere_controller") as AtmosphereController
+	if atm != null and atm.has_method("advance_hours"):
+		atm.advance_hours(2.5)
+	else:
+		GameState.time_of_day = fposmod(GameState.time_of_day + 2.5, 24.0)
+	GameState.fatigue_level = maxf(0.35, GameState.fatigue_level - 0.45)
+	GameState.fatigue_changed.emit(GameState.fatigue_level)
+	GameState.reduce_buzz(0.35)
+	GameState.request_nap_fade(0.95)
+	AudioManager.play_sfx("box_drop", -12.0, 0.72)
+	GameState.show_toast("Quick seat nap (+2.5h). Neck's stiff — get a real bed at Pinecrest Motel for full rest!")
+	return true
+
+
+func wash_car_step(amount: float) -> float:
+	dirt_level = clampf(dirt_level - amount, 0.0, 1.0)
+	GameState.car_dirt_level = dirt_level
+	_apply_dirt_shader()
+	return dirt_level
+
+
+func _build_rally_light_bar() -> void:
+	var visuals: Node3D = get_node_or_null("ChassisVisuals") as Node3D
+	if visuals == null:
+		return
+	_rally_bar_node = MODEL_RALLY_BAR.instantiate() as Node3D
+	_rally_bar_node.name = "RallyLightBar"
+	_rally_bar_node.visible = int(upgrade_levels.get("headlights", 1)) >= 2
+	visuals.add_child(_rally_bar_node)
+
+
+func _apply_rally_bar_visibility() -> void:
+	if _rally_bar_node != null:
+		_rally_bar_node.visible = int(upgrade_levels.get("headlights", 1)) >= 2
+
+
+func apply_wheel_style(style_id: String) -> void:
+	var scene_res: PackedScene = MODEL_WHEEL_STEELIE
+	match style_id:
+		"alloy5":
+			scene_res = MODEL_WHEEL_ALLOY5
+		"rally_black":
+			scene_res = MODEL_WHEEL_RALLY_BLACK
+		_:
+			scene_res = MODEL_WHEEL_STEELIE
+	for i: int in range(_wheel_meshes.size()):
+		var spin: Node3D = _wheel_meshes[i]
+		if spin == null:
+			continue
+		for ch: Node in spin.get_children():
+			spin.remove_child(ch)
+			ch.queue_free()
+		var inst: Node3D = scene_res.instantiate() as Node3D
+		inst.name = "WagonWheelModel"
+		if i == 1 or i == 3:
+			inst.rotation.y = PI
+		spin.add_child(inst)
+
+
+func _build_fuzzy_dice() -> void:
+	_dice_pivot = Node3D.new()
+	_dice_pivot.name = "FuzzyDicePivot"
+	_dice_pivot.position = Vector3(-0.07, 0.98, -0.48)
+	_dice_pivot.visible = false
+	add_child(_dice_pivot)
+
+	var string_mat: StandardMaterial3D = StandardMaterial3D.new()
+	string_mat.albedo_color = Color(0.90, 0.86, 0.78)
+	string_mat.roughness = 0.9
+
+	var dice_mat: StandardMaterial3D = StandardMaterial3D.new()
+	dice_mat.albedo_color = Color(0.94, 0.88, 0.76)
+	dice_mat.roughness = 0.95
+
+	var pip_mat: StandardMaterial3D = StandardMaterial3D.new()
+	pip_mat.albedo_color = Color(0.14, 0.14, 0.16)
+	pip_mat.roughness = 0.8
+
+	var cord: MeshInstance3D = MeshInstance3D.new()
+	var cm: CylinderMesh = CylinderMesh.new()
+	cm.top_radius = 0.003
+	cm.bottom_radius = 0.003
+	cm.height = 0.10
+	cm.radial_segments = 6
+	cord.mesh = cm
+	cord.position = Vector3(0.0, -0.05, 0.0)
+	cord.material_override = string_mat
+	_dice_pivot.add_child(cord)
+
+	var specs: Array = [
+		[Vector3(-0.024, -0.108, 0.008), Vector3(0.22, 0.35, -0.18)],
+		[Vector3(0.024, -0.128, -0.012), Vector3(-0.18, -0.42, 0.28)]
+	]
+	for sp: Array in specs:
+		var die: Node3D = Node3D.new()
+		die.position = sp[0] as Vector3
+		die.rotation = sp[1] as Vector3
+		_dice_pivot.add_child(die)
+		var cube: MeshInstance3D = MeshInstance3D.new()
+		var bm: BoxMesh = BoxMesh.new()
+		bm.size = Vector3(0.044, 0.044, 0.044)
+		cube.mesh = bm
+		cube.material_override = dice_mat
+		die.add_child(cube)
+		var pip: MeshInstance3D = MeshInstance3D.new()
+		var pm: BoxMesh = BoxMesh.new()
+		pm.size = Vector3(0.008, 0.008, 0.048)
+		pip.mesh = pm
+		pip.material_override = pip_mat
+		die.add_child(pip)
+		var pip2: MeshInstance3D = MeshInstance3D.new()
+		var pm2: BoxMesh = BoxMesh.new()
+		pm2.size = Vector3(0.048, 0.008, 0.008)
+		pip2.mesh = pm2
+		pip2.material_override = pip_mat
+		die.add_child(pip2)
+
+
+func _apply_fuzzy_dice(equipped: bool) -> void:
+	if _dice_pivot != null:
+		_dice_pivot.visible = equipped
+
+
+func _build_sticker_pack() -> void:
+	if _trunk_lid_pivot == null:
+		return
+	_sticker_group = Node3D.new()
+	_sticker_group.name = "TailgateStickers"
+	_sticker_group.visible = false
+	_trunk_lid_pivot.add_child(_sticker_group)
+
+	var sticker_specs: Array = [
+		[Vector3(0.46, -0.66, 0.156), Vector3(0.20, 0.075, 0.008), 0.08, Color(0.92, 0.56, 0.22)],
+		[Vector3(-0.34, -0.56, 0.156), Vector3(0.14, 0.068, 0.008), -0.10, Color(0.22, 0.62, 0.58)],
+		[Vector3(0.26, -0.74, 0.156), Vector3(0.12, 0.055, 0.008), -0.05, Color(0.84, 0.28, 0.24)]
+	]
+	for sp: Array in sticker_specs:
+		var smi: MeshInstance3D = MeshInstance3D.new()
+		var bm: BoxMesh = BoxMesh.new()
+		bm.size = sp[1] as Vector3
+		smi.mesh = bm
+		smi.position = sp[0] as Vector3
+		smi.rotation.z = float(sp[2])
+		var smat: StandardMaterial3D = StandardMaterial3D.new()
+		smat.albedo_color = sp[3] as Color
+		smat.roughness = 0.55
+		smi.material_override = smat
+		_sticker_group.add_child(smi)
+
+
+func _apply_sticker_pack(equipped: bool) -> void:
+	if _sticker_group != null:
+		_sticker_group.visible = equipped
+
+
+func _build_glovebox() -> void:
+	var visuals: Node3D = get_node_or_null("ChassisVisuals") as Node3D
+	if visuals == null:
+		return
+	var cubby_root: Node3D = Node3D.new()
+	cubby_root.name = "GloveboxRoot"
+	cubby_root.position = Vector3(0.38, 0.43, -0.53)
+	visuals.add_child(cubby_root)
+
+	var dark_mat: StandardMaterial3D = StandardMaterial3D.new()
+	dark_mat.albedo_color = Color(0.14, 0.13, 0.13)
+	dark_mat.roughness = 0.86
+
+	var latch_mat: StandardMaterial3D = StandardMaterial3D.new()
+	latch_mat.albedo_color = Color(0.76, 0.74, 0.70)
+	latch_mat.metallic = 0.65
+	latch_mat.roughness = 0.35
+
+	# Tiny cassette tapes & folded paper map tucked inside
+	var map_mi: MeshInstance3D = MeshInstance3D.new()
+	var mm: BoxMesh = BoxMesh.new()
+	mm.size = Vector3(0.16, 0.02, 0.11)
+	map_mi.mesh = mm
+	map_mi.position = Vector3(0.06, -0.02, -0.06)
+	map_mi.rotation.y = 0.20
+	var map_mat: StandardMaterial3D = StandardMaterial3D.new()
+	map_mat.albedo_color = Color(0.88, 0.82, 0.68)
+	map_mat.roughness = 0.90
+	map_mi.material_override = map_mat
+	cubby_root.add_child(map_mi)
+
+	var tape_mi: MeshInstance3D = MeshInstance3D.new()
+	var tm: BoxMesh = BoxMesh.new()
+	tm.size = Vector3(0.10, 0.018, 0.066)
+	tape_mi.mesh = tm
+	tape_mi.position = Vector3(-0.08, -0.01, -0.05)
+	tape_mi.rotation.y = -0.18
+	var tape_mat: StandardMaterial3D = StandardMaterial3D.new()
+	tape_mat.albedo_color = Color(0.86, 0.44, 0.18)
+	tape_mat.roughness = 0.65
+	tape_mi.material_override = tape_mat
+	cubby_root.add_child(tape_mi)
+
+	# Hinged glovebox lid pivoting open downward
+	_glovebox_pivot = Node3D.new()
+	_glovebox_pivot.name = "GloveboxPivot"
+	_glovebox_pivot.position = Vector3(0.0, -0.055, 0.0)
+	cubby_root.add_child(_glovebox_pivot)
+
+	var lid: MeshInstance3D = MeshInstance3D.new()
+	var lm: BoxMesh = BoxMesh.new()
+	lm.size = Vector3(0.38, 0.13, 0.024)
+	lid.mesh = lm
+	lid.position = Vector3(0.0, 0.065, 0.012)
+	lid.material_override = dark_mat
+	_glovebox_pivot.add_child(lid)
+
+	var latch: MeshInstance3D = MeshInstance3D.new()
+	var chm: BoxMesh = BoxMesh.new()
+	chm.size = Vector3(0.058, 0.020, 0.018)
+	latch.mesh = chm
+	latch.position = Vector3(0.0, 0.105, 0.026)
+	latch.material_override = latch_mat
+	_glovebox_pivot.add_child(latch)
+
+	var inter: InteractablePart = InteractablePart.new()
+	inter.name = "InteractGlovebox"
+	inter.part_action = "toggle_glovebox"
+	inter.position = Vector3(0.0, 0.015, 0.02)
+	var col: CollisionShape3D = CollisionShape3D.new()
+	var bs: BoxShape3D = BoxShape3D.new()
+	bs.size = Vector3(0.42, 0.18, 0.18)
+	col.shape = bs
+	inter.add_child(col)
+	cubby_root.add_child(inter)
+
+
+func get_body_paint_color() -> Color:
+	if not _body_paint_mats.is_empty():
+		var val: Variant = _body_paint_mats[0].get_shader_parameter("paint_color")
+		if val is Color:
+			return val as Color
+	return GameState.get_paint_color(GameState.car_paint_id)
+
+
+func _build_dashboard_charm() -> void:
+	_charm_pivot = Node3D.new()
+	_charm_pivot.name = "DashboardCharmPivot"
+	_charm_pivot.position = Vector3(0.0, 0.98, -0.48)
+	add_child(_charm_pivot)
+
+	var cord: MeshInstance3D = MeshInstance3D.new()
+	var cm: CylinderMesh = CylinderMesh.new()
+	cm.top_radius = 0.004
+	cm.bottom_radius = 0.004
+	cm.height = 0.11
+	cm.radial_segments = 6
+	cord.mesh = cm
+	cord.position = Vector3(0.0, -0.055, 0.0)
+	var cord_mat: StandardMaterial3D = StandardMaterial3D.new()
+	cord_mat.albedo_color = Color(0.88, 0.84, 0.72)
+	cord_mat.roughness = 0.9
+	cord.material_override = cord_mat
+	_charm_pivot.add_child(cord)
+
+	var gold_mat: StandardMaterial3D = StandardMaterial3D.new()
+	gold_mat.albedo_color = Color(0.92, 0.76, 0.32)
+	gold_mat.metallic = 0.55
+	gold_mat.roughness = 0.35
+
+	var cap: MeshInstance3D = MeshInstance3D.new()
+	var cap_m: CylinderMesh = CylinderMesh.new()
+	cap_m.top_radius = 0.012
+	cap_m.bottom_radius = 0.014
+	cap_m.height = 0.016
+	cap_m.radial_segments = 8
+	cap.mesh = cap_m
+	cap.position = Vector3(0.0, -0.105, 0.0)
+	cap.material_override = gold_mat
+	_charm_pivot.add_child(cap)
+	var pine_mat: StandardMaterial3D = StandardMaterial3D.new()
+	pine_mat.albedo_color = Color(0.18, 0.52, 0.28)
+	pine_mat.roughness = 0.82
+
+	var tier_specs: Array = [
+		[0.022, 0.042, -0.128],
+		[0.032, 0.050, -0.156],
+		[0.042, 0.056, -0.186]
+	]
+	for spec: Array in tier_specs:
+		var cone: MeshInstance3D = MeshInstance3D.new()
+		var cone_m: CylinderMesh = CylinderMesh.new()
+		cone_m.top_radius = 0.004
+		cone_m.bottom_radius = float(spec[0])
+		cone_m.height = float(spec[1])
+		cone_m.radial_segments = 6
+		cone.mesh = cone_m
+		cone.position = Vector3(0.0, float(spec[2]), 0.0)
+		cone.material_override = pine_mat
+		_charm_pivot.add_child(cone)
+
+
+func _apply_car_paint(paint_id: String) -> void:
+	var target_col: Color = GameState.get_paint_color(paint_id)
+	for sm: ShaderMaterial in _body_paint_mats:
+		sm.set_shader_parameter("paint_color", target_col)
+
+
+func _apply_dashboard_charm(equipped: bool) -> void:
+	if _charm_pivot != null:
+		_charm_pivot.visible = equipped
+
+
+func _apply_headlights() -> void:
+	_headlight_left.visible = headlights_on
+	_headlight_right.visible = headlights_on
+	if _headlight_mat != null:
+		_headlight_mat.emission_energy_multiplier = 3.2 if headlights_on else 0.18
+
+
+func get_compass_heading_deg() -> float:
+	var fwd: Vector3 = -global_basis.z
+	fwd.y = 0.0
+	if fwd.length_squared() < 0.0001:
+		return 0.0
+	fwd = fwd.normalized()
+	return fposmod(rad_to_deg(atan2(fwd.x, -fwd.z)), 360.0)
+
+
+func get_compass_cardinal() -> String:
+	var deg: float = get_compass_heading_deg()
+	var dirs: Array[String] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+	var idx: int = int(floor((deg + 22.5) / 45.0)) % 8
+	return dirs[idx]
+
+
+func _build_dashboard_compass() -> void:
+	var visuals: Node3D = get_node_or_null("ChassisVisuals") as Node3D
+	if visuals == null:
+		return
+	var housing: Node3D = Node3D.new()
+	housing.name = "DashboardCompass"
+	housing.position = Vector3(0.18, 0.62, -0.62)
+	housing.rotation.x = 0.34
+	visuals.add_child(housing)
+
+	var casing_mat: StandardMaterial3D = StandardMaterial3D.new()
+	casing_mat.albedo_color = Color(0.14, 0.14, 0.15)
+	casing_mat.roughness = 0.55
+
+	var dial_mat: StandardMaterial3D = StandardMaterial3D.new()
+	dial_mat.albedo_color = Color(0.92, 0.88, 0.76)
+	dial_mat.roughness = 0.72
+
+	var red_mat: StandardMaterial3D = StandardMaterial3D.new()
+	red_mat.albedo_color = Color(0.86, 0.20, 0.18)
+	red_mat.roughness = 0.42
+
+	var case_mesh: MeshInstance3D = MeshInstance3D.new()
+	var cm: CylinderMesh = CylinderMesh.new()
+	cm.top_radius = 0.056
+	cm.bottom_radius = 0.062
+	cm.height = 0.036
+	cm.radial_segments = 14
+	case_mesh.mesh = cm
+	case_mesh.material_override = casing_mat
+	housing.add_child(case_mesh)
+
+	var dial_mesh: MeshInstance3D = MeshInstance3D.new()
+	var dm: CylinderMesh = CylinderMesh.new()
+	dm.top_radius = 0.048
+	dm.bottom_radius = 0.048
+	dm.height = 0.008
+	dm.radial_segments = 14
+	dial_mesh.mesh = dm
+	dial_mesh.position.y = 0.017
+	dial_mesh.material_override = dial_mat
+	housing.add_child(dial_mesh)
+
+	_compass_needle = Node3D.new()
+	_compass_needle.name = "CompassNeedle"
+	_compass_needle.position.y = 0.025
+	housing.add_child(_compass_needle)
+
+	var north_tip: MeshInstance3D = MeshInstance3D.new()
+	var nm: BoxMesh = BoxMesh.new()
+	nm.size = Vector3(0.010, 0.005, 0.040)
+	north_tip.mesh = nm
+	north_tip.position = Vector3(0.0, 0.0, -0.018)
+	north_tip.material_override = red_mat
+	_compass_needle.add_child(north_tip)
+
+	var south_tip: MeshInstance3D = MeshInstance3D.new()
+	var sm: BoxMesh = BoxMesh.new()
+	sm.size = Vector3(0.009, 0.005, 0.034)
+	south_tip.mesh = sm
+	south_tip.position = Vector3(0.0, 0.0, 0.016)
+	south_tip.material_override = casing_mat
+	_compass_needle.add_child(south_tip)
+
+
+func toggle_dome_light() -> void:
+	dome_light_on = not dome_light_on
+	_apply_dome_light()
+	AudioManager.play_sfx("radio_click", -7.0, 1.25 if dome_light_on else 0.92)
+	GameState.show_toast("Dome light On" if dome_light_on else "Dome light Off")
+
+
+func _apply_dome_light() -> void:
+	if _dome_light != null:
+		_dome_light.visible = dome_light_on
+	if _dome_lens_mat != null:
+		_dome_lens_mat.emission_energy_multiplier = 1.45 if dome_light_on else 0.0
+		_dome_lens_mat.albedo_color = Color(1.0, 0.72, 0.42) if dome_light_on else Color(0.76, 0.72, 0.66)
+
+
+func _build_dashboard_cluster() -> void:
+	var visuals: Node3D = get_node_or_null("ChassisVisuals") as Node3D
+	if visuals == null:
+		return
+	_dashboard_cluster = DASHBOARD_CLUSTER_SCRIPT.new() as Node3D
+	_dashboard_cluster.name = "DashboardCluster"
+	_dashboard_cluster.position = Vector3(-0.36, 0.580, -0.506)
+	_dashboard_cluster.rotation = Vector3(-0.20, 0.0, 0.0)
+	visuals.add_child(_dashboard_cluster)
+
+
+func _build_handbrake_lever() -> void:
+	var visuals: Node3D = get_node_or_null("ChassisVisuals") as Node3D
+	if visuals == null:
+		return
+
+	var vinyl_mat: StandardMaterial3D = StandardMaterial3D.new()
+	vinyl_mat.albedo_color = Color(0.14, 0.14, 0.16)
+	vinyl_mat.roughness = 0.86
+
+	var steel_mat: StandardMaterial3D = StandardMaterial3D.new()
+	steel_mat.albedo_color = Color(0.68, 0.70, 0.74)
+	steel_mat.metallic = 0.55
+	steel_mat.roughness = 0.36
+
+	var btn_mat: StandardMaterial3D = StandardMaterial3D.new()
+	btn_mat.albedo_color = Color(0.84, 0.18, 0.14)
+	btn_mat.roughness = 0.45
+
+	# Low-poly center console floor tunnel between the front seats
+	var console: MeshInstance3D = MeshInstance3D.new()
+	console.name = "CenterConsoleTunnel"
+	var cm: BoxMesh = BoxMesh.new()
+	cm.size = Vector3(0.22, 0.16, 0.72)
+	console.mesh = cm
+	console.position = Vector3(0.0, 0.22, -0.10)
+	console.material_override = vinyl_mat
+	console.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	visuals.add_child(console)
+
+	# Hinged handbrake lever pivot (0.0 = flat down/released, +0.62 rad = pulled ~35 deg up/locked)
+	_handbrake_pivot = Node3D.new()
+	_handbrake_pivot.name = "HandbrakeLeverPivot"
+	_handbrake_pivot.position = Vector3(0.0, 0.30, 0.06)
+	visuals.add_child(_handbrake_pivot)
+
+	var boot: MeshInstance3D = MeshInstance3D.new()
+	var bm: BoxMesh = BoxMesh.new()
+	bm.size = Vector3(0.09, 0.05, 0.14)
+	boot.mesh = bm
+	boot.position = Vector3(0.0, 0.015, -0.02)
+	boot.material_override = vinyl_mat
+	boot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_handbrake_pivot.add_child(boot)
+
+	var shaft: MeshInstance3D = MeshInstance3D.new()
+	var shm: BoxMesh = BoxMesh.new()
+	shm.size = Vector3(0.024, 0.024, 0.24)
+	shaft.mesh = shm
+	shaft.position = Vector3(0.0, 0.04, -0.12)
+	shaft.material_override = steel_mat
+	shaft.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_handbrake_pivot.add_child(shaft)
+
+	var grip: MeshInstance3D = MeshInstance3D.new()
+	var gm: BoxMesh = BoxMesh.new()
+	gm.size = Vector3(0.046, 0.046, 0.15)
+	grip.mesh = gm
+	grip.position = Vector3(0.0, 0.04, -0.25)
+	grip.material_override = vinyl_mat
+	grip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_handbrake_pivot.add_child(grip)
+
+	var btn: MeshInstance3D = MeshInstance3D.new()
+	var btm: BoxMesh = BoxMesh.new()
+	btm.size = Vector3(0.024, 0.024, 0.032)
+	btn.mesh = btm
+	btn.position = Vector3(0.0, 0.04, -0.335)
+	btn.material_override = btn_mat
+	btn.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_handbrake_pivot.add_child(btn)
+
+	_interact_handbrake = InteractablePart.new()
+	_interact_handbrake.name = "InteractHandbrake"
+	_interact_handbrake.part_action = "toggle_handbrake"
+	_interact_handbrake.position = Vector3(0.0, 0.05, -0.18)
+	_handbrake_shape = CollisionShape3D.new()
+	var hbs: BoxShape3D = BoxShape3D.new()
+	hbs.size = Vector3(0.26, 0.30, 0.46)
+	_handbrake_shape.shape = hbs
+	_interact_handbrake.add_child(_handbrake_shape)
+	_handbrake_pivot.add_child(_interact_handbrake)
+
+	# Glowing red 'P' parking brake indicator LED on dashboard cluster
+	_dash_pbrake_led_mat = StandardMaterial3D.new()
+	_dash_pbrake_led_mat.albedo_color = Color(0.95, 0.18, 0.14)
+	_dash_pbrake_led_mat.emission_enabled = true
+	_dash_pbrake_led_mat.emission = Color(1.0, 0.16, 0.12)
+	_dash_pbrake_led_mat.emission_energy_multiplier = 0.05
+
+	var led: MeshInstance3D = MeshInstance3D.new()
+	led.name = "ParkingBrakeDashLED"
+	var lm: BoxMesh = BoxMesh.new()
+	lm.size = Vector3(0.026, 0.018, 0.012)
+	led.mesh = lm
+	led.position = Vector3(-0.205, 0.530, -0.495)
+	led.material_override = _dash_pbrake_led_mat
+	led.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	visuals.add_child(led)
+
+
+func _build_dashboard_radio() -> void:
+	var visuals: Node3D = get_node_or_null("ChassisVisuals") as Node3D
+	if visuals == null:
+		return
+	var deck: Node3D = Node3D.new()
+	deck.name = "DashboardRadioDeck"
+	deck.position = Vector3(0.0, 0.545, -0.515)
+	deck.rotation = Vector3(-0.18, 0.0, 0.0)
+	visuals.add_child(deck)
+
+	var bezel_mat: StandardMaterial3D = StandardMaterial3D.new()
+	bezel_mat.albedo_color = Color(0.11, 0.12, 0.13)
+	bezel_mat.roughness = 0.78
+
+	var slot_mat: StandardMaterial3D = StandardMaterial3D.new()
+	slot_mat.albedo_color = Color(0.04, 0.04, 0.05)
+	slot_mat.roughness = 0.9
+
+	var knob_mat: StandardMaterial3D = StandardMaterial3D.new()
+	knob_mat.albedo_color = Color(0.62, 0.64, 0.66)
+	knob_mat.metallic = 0.45
+	knob_mat.roughness = 0.35
+
+	var bezel: MeshInstance3D = MeshInstance3D.new()
+	var bm: BoxMesh = BoxMesh.new()
+	bm.size = Vector3(0.20, 0.072, 0.05)
+	bezel.mesh = bm
+	bezel.material_override = bezel_mat
+	bezel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	deck.add_child(bezel)
+
+	var slot: MeshInstance3D = MeshInstance3D.new()
+	var sm: BoxMesh = BoxMesh.new()
+	sm.size = Vector3(0.11, 0.014, 0.012)
+	slot.mesh = sm
+	slot.position = Vector3(0.0, -0.014, 0.024)
+	slot.material_override = slot_mat
+	slot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	deck.add_child(slot)
+
+	_radio_lcd_mat = StandardMaterial3D.new()
+	_radio_lcd_mat.albedo_color = Color(0.88, 0.76, 0.36)
+	_radio_lcd_mat.emission_enabled = true
+	_radio_lcd_mat.emission = Color(0.95, 0.78, 0.32)
+	_radio_lcd_mat.emission_energy_multiplier = 0.08
+	_radio_lcd_mat.roughness = 0.3
+
+	var lcd: MeshInstance3D = MeshInstance3D.new()
+	var lm: BoxMesh = BoxMesh.new()
+	lm.size = Vector3(0.105, 0.019, 0.008)
+	lcd.mesh = lm
+	lcd.position = Vector3(0.0, 0.016, 0.025)
+	lcd.material_override = _radio_lcd_mat
+	lcd.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	deck.add_child(lcd)
+
+	for kx: float in [-0.076, 0.076]:
+		var knob: MeshInstance3D = MeshInstance3D.new()
+		var km: CylinderMesh = CylinderMesh.new()
+		km.top_radius = 0.012
+		km.bottom_radius = 0.013
+		km.height = 0.018
+		km.radial_segments = 10
+		knob.mesh = km
+		knob.position = Vector3(kx, 0.0, 0.028)
+		knob.rotation.x = PI * 0.5
+		knob.material_override = knob_mat
+		knob.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		deck.add_child(knob)
+
+	_interact_radio = InteractablePart.new()
+	_interact_radio.name = "InteractRadio"
+	_interact_radio.part_action = "cycle_radio"
+	_interact_radio.position = Vector3(0.0, 0.0, 0.02)
+	_radio_shape = CollisionShape3D.new()
+	var rs: BoxShape3D = BoxShape3D.new()
+	rs.size = Vector3(0.24, 0.12, 0.14)
+	_radio_shape.shape = rs
+	_interact_radio.add_child(_radio_shape)
+	deck.add_child(_interact_radio)
+
+
+func _setup_vehicle_3d_audio() -> void:
+	_car_radio_3d = AudioStreamPlayer3D.new()
+	_car_radio_3d.name = "CarRadio3D"
+	_car_radio_3d.position = Vector3(0.0, 0.56, -0.45)
+	_car_radio_3d.bus = "Radio"
+	_car_radio_3d.unit_size = 3.0
+	_car_radio_3d.max_distance = 26.0
+	_car_radio_3d.attenuation_filter_cutoff_hz = 14000.0
+	add_child(_car_radio_3d)
+	AudioManager.register_car_radio_player(_car_radio_3d)
+
+	_car_engine_3d = AudioStreamPlayer3D.new()
+	_car_engine_3d.name = "CarEngine3D"
+	_car_engine_3d.position = Vector3(0.0, 0.50, -1.55)
+	_car_engine_3d.bus = "Vehicle"
+	_car_engine_3d.unit_size = 2.4
+	_car_engine_3d.max_distance = 18.0
+	add_child(_car_engine_3d)
+	AudioManager.register_car_engine_player(_car_engine_3d)
+
+
+func apply_saved_transform(pos: Vector3, rot_euler: Vector3, pbrake: bool, hl_on: bool, d_type: int) -> void:
+	global_transform = Transform3D(Basis.from_euler(rot_euler), pos)
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
+	sleeping = false
+	parking_brake_engaged = pbrake
+	handbrake_on = pbrake or (not is_occupied)
+	headlights_on = hl_on
+	drive_type = clampi(d_type, 0, 2) as DriveType
+	fuel = clampf(GameState.car_fuel, 0.0, max_fuel)
+	engine_condition = clampf(GameState.car_condition, 10.0, 100.0)
+	trip_odometer_km = maxf(0.0, GameState.trip_odometer_km)
+	_build_performance_upgrade_nodes()
+	_sync_persistent_upgrades()
+	_apply_headlights()
+	reset_physics_interpolation()
+	if _chase_pivot != null:
+		_chase_pivot.global_position = global_position + Vector3(0.0, 1.35, 0.0)
+		_chase_pivot.reset_physics_interpolation()
+
+
+func set_parking_brake(engaged: bool, play_audio: bool = true) -> void:
+	if parking_brake_engaged == engaged:
+		return
+	parking_brake_engaged = engaged
+	sleeping = false
+	handbrake_on = parking_brake_engaged or (is_occupied and Input.is_action_pressed("jump_handbrake"))
+	if play_audio:
+		AudioManager.play_sfx("handbrake_pull" if engaged else "handbrake_release", -6.0, 1.0)
+	GameState.show_toast("Handbrake pulled — car locked." if engaged else "Handbrake released.")
+
+
+func toggle_parking_brake() -> void:
+	set_parking_brake(not parking_brake_engaged, true)
+
+
+func _update_cockpit_interaction() -> void:
+	if _cockpit_camera == null:
+		return
+	var origin: Vector3 = _cockpit_camera.global_position
+	var end_pt: Vector3 = origin - _cockpit_camera.global_basis.z * 1.75
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(origin, end_pt, 16)
+	q.collide_with_areas = true
+	q.collide_with_bodies = false
+	var hit: Dictionary = space.intersect_ray(q)
+	if not hit.is_empty():
+		var col: Object = hit.get("collider")
+		if col is InteractablePart:
+			var part: InteractablePart = col as InteractablePart
+			if part.part_action in ["toggle_handbrake", "toggle_glovebox", "cycle_radio"]:
+				if _cockpit_target != part:
+					_clear_cockpit_highlight()
+					_cockpit_target = part
+					for m: MeshInstance3D in part.get_highlight_meshes():
+						m.material_overlay = _cockpit_highlight_mat
+						_cockpit_highlighted.append(m)
+				GameState.set_interaction_prompt(get_part_prompt(part.part_action))
+				return
+	if _cockpit_target != null or not _cockpit_highlighted.is_empty():
+		_clear_cockpit_highlight()
+		GameState.set_interaction_prompt("")
+
+
+func _clear_cockpit_highlight() -> void:
+	for m: MeshInstance3D in _cockpit_highlighted:
+		if is_instance_valid(m):
+			m.material_overlay = null
+	_cockpit_highlighted.clear()
+	_cockpit_target = null
+
+
+func recover_to_nearest_road(player_node: Node3D = null) -> bool:
+	var world: Node = get_tree().current_scene
+	if world == null:
+		return false
+	var pen: Variant = world.get("peninsula")
+	if pen == null:
+		return false
+	var roads_var: Variant = pen.get("roads")
+	if not (roads_var is Dictionary):
+		return false
+	var roads: Dictionary = roads_var as Dictionary
+
+	var best_dist_sq: float = INF
+	var best_pos: Vector3 = Vector3.ZERO
+	var best_curve: Curve3D = null
+	var best_off: float = 0.0
+	var found_asphalt: bool = false
+
+	for pass_idx: int in range(2):
+		for rid: Variant in roads.keys():
+			var rdict: Dictionary = roads[rid] as Dictionary
+			if pass_idx == 0 and str(rdict.get("surface", "asphalt")) != "asphalt":
+				continue
+			var c: Curve3D = rdict.get("curve") as Curve3D
+			if c == null or c.get_point_count() < 2 or c.get_baked_length() < 10.0:
+				continue
+			var off: float = c.get_closest_offset(global_position)
+			var pt: Vector3 = c.sample_baked(off)
+			var d_sq: float = pt.distance_squared_to(global_position)
+			if d_sq < best_dist_sq:
+				best_dist_sq = d_sq
+				best_pos = pt
+				best_curve = c
+				best_off = off
+				if pass_idx == 0:
+					found_asphalt = true
+		if found_asphalt:
+			break
+
+	if best_curve == null:
+		GameState.show_toast("No nearby road found to recover to.")
+		return false
+
+	var c_len: float = best_curve.get_baked_length()
+	var p0: Vector3 = best_curve.sample_baked(maxf(0.0, best_off - 3.0))
+	var p1: Vector3 = best_curve.sample_baked(minf(c_len, best_off + 3.0))
+	var fwd: Vector3 = Vector3(p1.x - p0.x, 0.0, p1.z - p0.z)
+	if fwd.length_squared() < 0.001:
+		fwd = Vector3(0.0, 0.0, -1.0)
+	fwd = fwd.normalized()
+	var right: Vector3 = fwd.cross(Vector3.UP).normalized()
+
+	# Pick an obstacle-free recovery slot so player is never teleported behind/inside a broken car or traffic!
+	var slots: Array[Vector2] = [
+		Vector2(0.0, 2.0),
+		Vector2(0.0, -1.8),
+		Vector2(11.0, 2.0),
+		Vector2(-11.0, 2.0),
+		Vector2(14.0, -1.8),
+		Vector2(-14.0, -1.8)
+	]
+	var hazard_pts: Array[Vector3] = []
+	for gname: String in ["road_hazards", "traffic_cars"]:
+		for hn: Node in get_tree().get_nodes_in_group(gname):
+			var h3: Node3D = hn as Node3D
+			if h3 == null:
+				continue
+			if gname == "traffic_cars":
+				hazard_pts.append(h3.global_position)
+			else:
+				for ch_n: Node in h3.get_children():
+					var ch3: Node3D = ch_n as Node3D
+					if ch3 != null:
+						hazard_pts.append(ch3.global_position)
+
+	var target_pos: Vector3 = best_pos + right * 2.0 + Vector3(0.0, 0.58, 0.0)
+	for sl: Vector2 in slots:
+		var cand_off: float = clampf(best_off + sl.x, 1.0, maxf(1.0, c_len - 1.0))
+		var cp: Vector3 = best_curve.sample_baked(cand_off)
+		var cp0: Vector3 = best_curve.sample_baked(maxf(0.0, cand_off - 2.0))
+		var cp1: Vector3 = best_curve.sample_baked(minf(c_len, cand_off + 2.0))
+		var cfwd: Vector3 = Vector3(cp1.x - cp0.x, 0.0, cp1.z - cp0.z)
+		if cfwd.length_squared() < 0.001:
+			cfwd = fwd
+		cfwd = cfwd.normalized()
+		var cright: Vector3 = cfwd.cross(Vector3.UP).normalized()
+		var cand_pos: Vector3 = cp + cright * sl.y + Vector3(0.0, 0.58, 0.0)
+		var blocked: bool = false
+		for hp: Vector3 in hazard_pts:
+			if Vector2(cand_pos.x - hp.x, cand_pos.z - hp.z).length() < 7.5:
+				blocked = true
+				break
+		if not blocked:
+			target_pos = cand_pos
+			fwd = cfwd
+			break
+
+	global_transform = Transform3D(Basis.looking_at(fwd, Vector3.UP), target_pos)
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
+	sleeping = false
+	parking_brake_engaged = true
+	handbrake_on = true
+	reset_physics_interpolation()
+	if _chase_pivot != null:
+		_chase_pivot.reset_physics_interpolation()
+
+	if player_node != null and is_instance_valid(player_node):
+		player_node.global_position = global_transform * Vector3(-2.1, 0.15, 0.0)
+		if player_node is CharacterBody3D:
+			(player_node as CharacterBody3D).velocity = Vector3.ZERO
+		player_node.reset_physics_interpolation()
+
+	AudioManager.play_sfx("wrench", -8.0, 0.95)
+	GameState.show_toast("Car recovered to nearest road! Handbrake ON — click console lever to release.")
+	return true
+
+
+func _polish_rearview_mirror() -> void:
+	var visuals: Node3D = get_node_or_null("ChassisVisuals") as Node3D
+	if visuals == null:
+		return
+	var mir_root: Node3D = Node3D.new()
+	mir_root.name = "RearviewMirrorMount"
+	mir_root.position = Vector3(0.0, 0.99, -0.49)
+	visuals.add_child(mir_root)
+	var dark_mat: StandardMaterial3D = StandardMaterial3D.new()
+	dark_mat.albedo_color = Color(0.11, 0.12, 0.13)
+	dark_mat.roughness = 0.78
+	var stalk: MeshInstance3D = MeshInstance3D.new()
+	var sbm: BoxMesh = BoxMesh.new()
+	sbm.size = Vector3(0.025, 0.085, 0.025)
+	stalk.mesh = sbm
+	stalk.position = Vector3(0.0, 0.04, -0.01)
+	stalk.material_override = dark_mat
+	stalk.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mir_root.add_child(stalk)
+	var glass: MeshInstance3D = MeshInstance3D.new()
+	var gbm: BoxMesh = BoxMesh.new()
+	gbm.size = Vector3(0.175, 0.052, 0.006)
+	glass.mesh = gbm
+	glass.position = Vector3(0.0, -0.005, 0.018)
+	var gmat: StandardMaterial3D = StandardMaterial3D.new()
+	gmat.albedo_color = Color(0.55, 0.62, 0.68)
+	gmat.metallic = 0.85
+	gmat.roughness = 0.12
+	glass.material_override = gmat
+	glass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mir_root.add_child(glass)
+
+
+func _build_dome_light() -> void:
+	var visuals: Node3D = get_node_or_null("ChassisVisuals") as Node3D
+	if visuals == null:
+		return
+	var fixture: Node3D = Node3D.new()
+	fixture.name = "InteriorDomeLight"
+	fixture.position = Vector3(0.0, 1.005, 0.14)
+	visuals.add_child(fixture)
+
+	var bezel_mat: StandardMaterial3D = StandardMaterial3D.new()
+	bezel_mat.albedo_color = Color(0.20, 0.20, 0.21)
+	bezel_mat.roughness = 0.72
+
+	var bezel: MeshInstance3D = MeshInstance3D.new()
+	var bm: BoxMesh = BoxMesh.new()
+	bm.size = Vector3(0.15, 0.018, 0.085)
+	bezel.mesh = bm
+	bezel.material_override = bezel_mat
+	fixture.add_child(bezel)
+
+	_dome_lens_mat = StandardMaterial3D.new()
+	_dome_lens_mat.albedo_color = Color(0.76, 0.72, 0.66)
+	_dome_lens_mat.roughness = 0.35
+	_dome_lens_mat.emission_enabled = true
+	_dome_lens_mat.emission = Color(1.0, 0.58, 0.22)
+	_dome_lens_mat.emission_energy_multiplier = 0.0
+
+	var lens: MeshInstance3D = MeshInstance3D.new()
+	var lm: BoxMesh = BoxMesh.new()
+	lm.size = Vector3(0.12, 0.014, 0.060)
+	lens.mesh = lm
+	lens.position = Vector3(0.0, -0.008, 0.0)
+	lens.material_override = _dome_lens_mat
+	fixture.add_child(lens)
+
+	var switch_nub: MeshInstance3D = MeshInstance3D.new()
+	var sm: BoxMesh = BoxMesh.new()
+	sm.size = Vector3(0.016, 0.012, 0.022)
+	switch_nub.mesh = sm
+	switch_nub.position = Vector3(0.068, -0.008, 0.0)
+	switch_nub.material_override = bezel_mat
+	fixture.add_child(switch_nub)
+
+	_dome_light = OmniLight3D.new()
+	_dome_light.name = "DomeOmniLight"
+	_dome_light.position = Vector3(0.0, -0.09, 0.0)
+	_dome_light.light_color = Color(1.0, 0.62, 0.24)
+	_dome_light.light_energy = 0.34
+	_dome_light.omni_range = 1.65
+	_dome_light.omni_attenuation = 2.4
+	_dome_light.shadow_enabled = false
+	_dome_light.visible = false
+	fixture.add_child(_dome_light)
+
+
+func _build_engine_steam_particles() -> void:
+	_steam_particles = GPUParticles3D.new()
+	_steam_particles.name = "EngineSteamParticles"
+	_steam_particles.amount = 24
+	_steam_particles.lifetime = 1.6
+	_steam_particles.emitting = false
+	_steam_particles.position = Vector3(0.0, 0.66, -1.62)
+	_steam_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_steam_particles.visibility_aabb = AABB(Vector3(-2.0, -0.5, -2.0), Vector3(4.0, 5.0, 4.0))
+
+	var proc: ParticleProcessMaterial = ParticleProcessMaterial.new()
+	proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	proc.emission_box_extents = Vector3(0.28, 0.08, 0.24)
+	proc.direction = Vector3(0.0, 1.0, 0.0)
+	proc.spread = 22.0
+	proc.initial_velocity_min = 0.55
+	proc.initial_velocity_max = 1.15
+	proc.gravity = Vector3(0.12, 0.65, 0.0)
+	proc.scale_min = 0.7
+	proc.scale_max = 1.9
+	_steam_particles.process_material = proc
+
+	var puff_mesh: SphereMesh = SphereMesh.new()
+	puff_mesh.radius = 0.14
+	puff_mesh.height = 0.28
+	puff_mesh.radial_segments = 6
+	puff_mesh.rings = 3
+	var puff_mat: StandardMaterial3D = StandardMaterial3D.new()
+	puff_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	puff_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	puff_mat.albedo_color = Color(0.92, 0.94, 0.96, 0.36)
+	puff_mat.render_priority = 2
+	puff_mesh.material = puff_mat
+	_steam_particles.draw_pass_1 = puff_mesh
+	add_child(_steam_particles)
+
+
+func _mud_timer_reset_stuck() -> void:
+	_mud_stuck_timer = 0.0
+
+
+func _build_hazard_splash_particles() -> void:
+	_mud_splash_particles = _make_splash_emitter("MudSplashParticles", Color(0.28, 0.19, 0.11, 0.80), 0.11)
+	_water_splash_particles = _make_splash_emitter("WaterSplashParticles", Color(0.84, 0.93, 0.96, 0.65), 0.13)
+
+
+func _make_splash_emitter(node_name: String, col: Color, drop_radius: float) -> GPUParticles3D:
+	var gp: GPUParticles3D = GPUParticles3D.new()
+	gp.name = node_name
+	gp.amount = 20
+	gp.lifetime = 0.65
+	gp.emitting = false
+	gp.position = Vector3(0.0, 0.24, 0.0)
+	gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	gp.visibility_aabb = AABB(Vector3(-3.0, -0.5, -3.5), Vector3(6.0, 3.5, 7.0))
+
+	var proc: ParticleProcessMaterial = ParticleProcessMaterial.new()
+	proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	proc.emission_box_extents = Vector3(0.92, 0.08, 1.35)
+	proc.direction = Vector3(0.0, 0.72, 0.68)
+	proc.spread = 48.0
+	proc.initial_velocity_min = 2.0
+	proc.initial_velocity_max = 4.6
+	proc.gravity = Vector3(0.0, -9.8, 0.0)
+	proc.scale_min = 0.55
+	proc.scale_max = 1.35
+	gp.process_material = proc
+
+	var sm: SphereMesh = SphereMesh.new()
+	sm.radius = drop_radius
+	sm.height = drop_radius * 2.0
+	sm.radial_segments = 5
+	sm.rings = 3
+	var smat: StandardMaterial3D = StandardMaterial3D.new()
+	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.albedo_color = col
+	smat.render_priority = 2
+	sm.material = smat
+	gp.draw_pass_1 = sm
+	add_child(gp)
+	return gp
+
+
+func _build_fuel_cap_interactable() -> void:
+	_interact_fuel_cap = InteractablePart.new()
+	_interact_fuel_cap.name = "InteractFuelCap"
+	_interact_fuel_cap.part_action = "refuel_cap"
+	_interact_fuel_cap.position = Vector3(0.86, 0.56, 1.88)
+	var col: CollisionShape3D = CollisionShape3D.new()
+	var bs: BoxShape3D = BoxShape3D.new()
+	bs.size = Vector3(0.46, 0.56, 0.56)
+	col.shape = bs
+	_interact_fuel_cap.add_child(col)
+
+	# Visible retro low-poly fuel filler door on right-rear quarter panel
+	var flap_rim: MeshInstance3D = MeshInstance3D.new()
+	var rim_m: BoxMesh = BoxMesh.new()
+	rim_m.size = Vector3(0.025, 0.16, 0.19)
+	flap_rim.mesh = rim_m
+	flap_rim.position = Vector3(0.01, 0.0, 0.0)
+	var rim_mat: StandardMaterial3D = StandardMaterial3D.new()
+	rim_mat.albedo_color = Color(0.14, 0.15, 0.17)
+	rim_mat.roughness = 0.75
+	flap_rim.material_override = rim_mat
+	flap_rim.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_interact_fuel_cap.add_child(flap_rim)
+
+	var flap_cap: MeshInstance3D = MeshInstance3D.new()
+	var cap_m: CylinderMesh = CylinderMesh.new()
+	cap_m.top_radius = 0.048
+	cap_m.bottom_radius = 0.048
+	cap_m.height = 0.03
+	cap_m.radial_segments = 8
+	flap_cap.mesh = cap_m
+	flap_cap.position = Vector3(0.016, 0.0, 0.0)
+	flap_cap.rotation.z = PI * 0.5
+	var cap_mat: StandardMaterial3D = StandardMaterial3D.new()
+	cap_mat.albedo_color = Color(0.76, 0.78, 0.80)
+	cap_mat.metallic = 0.45
+	cap_mat.roughness = 0.36
+	flap_cap.material_override = cap_mat
+	flap_cap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_interact_fuel_cap.add_child(flap_cap)
+	add_child(_interact_fuel_cap)
+
+
+func _build_performance_upgrade_nodes() -> void:
+	var chassis: Node3D = get_node_or_null("ChassisVisuals") as Node3D
+	if chassis == null:
+		chassis = self
+
+	_turbo_manifold_node = MODEL_PART_TURBO.instantiate() as Node3D
+	_turbo_manifold_node.name = "InstalledTurboManifold"
+	_turbo_manifold_node.position = Vector3(0.0, 0.455, -1.62)
+	_turbo_manifold_node.visible = false
+	chassis.add_child(_turbo_manifold_node)
+
+	_alu_radiator_node = MODEL_PART_RADIATOR.instantiate() as Node3D
+	_alu_radiator_node.name = "InstalledAluRadiator"
+	_alu_radiator_node.position = Vector3(0.0, 0.345, -2.09)
+	_alu_radiator_node.visible = false
+	chassis.add_child(_alu_radiator_node)
+
+	_gearbox_5spd_node = MODEL_PART_GEARBOX.instantiate() as Node3D
+	_gearbox_5spd_node.name = "InstalledGearbox5Spd"
+	_gearbox_5spd_node.position = Vector3(0.0, 0.29, -1.08)
+	_gearbox_5spd_node.visible = false
+	chassis.add_child(_gearbox_5spd_node)
+
+	_sport_exhaust_node = MODEL_PART_EXHAUST.instantiate() as Node3D
+	_sport_exhaust_node.name = "InstalledSportExhaust"
+	_sport_exhaust_node.position = Vector3(0.44, 0.064, 2.28)
+	_sport_exhaust_node.visible = false
+	chassis.add_child(_sport_exhaust_node)
+
+	_interact_exhaust_slot = InteractablePart.new()
+	_interact_exhaust_slot.name = "InteractExhaustSlot"
+	_interact_exhaust_slot.part_action = "install_exhaust"
+	_interact_exhaust_slot.position = Vector3(0.44, 0.14, 2.52)
+	_interact_exhaust_slot.collision_layer = 0
+	_interact_exhaust_slot.collision_mask = 0
+	_exhaust_slot_shape = CollisionShape3D.new()
+	var ex_box: BoxShape3D = BoxShape3D.new()
+	ex_box.size = Vector3(0.68, 0.42, 0.56)
+	_exhaust_slot_shape.shape = ex_box
+	_exhaust_slot_shape.disabled = true
+	_interact_exhaust_slot.add_child(_exhaust_slot_shape)
+	add_child(_interact_exhaust_slot)
+
+	_slot_beacon_mat = StandardMaterial3D.new()
+	_slot_beacon_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_slot_beacon_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_slot_beacon_mat.albedo_color = Color(1.0, 0.78, 0.24, 0.18)
+	_slot_beacon_mat.render_priority = 2
+
+	_engine_slot_beacon = MeshInstance3D.new()
+	_engine_slot_beacon.name = "EngineSlotBeacon"
+	var eng_bm: BoxMesh = BoxMesh.new()
+	eng_bm.size = Vector3(0.86, 0.24, 0.92)
+	_engine_slot_beacon.mesh = eng_bm
+	_engine_slot_beacon.position = Vector3(0.0, 0.54, -1.62)
+	_engine_slot_beacon.material_override = _slot_beacon_mat
+	_engine_slot_beacon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_engine_slot_beacon.visible = false
+	add_child(_engine_slot_beacon)
+
+	_exhaust_slot_beacon = MeshInstance3D.new()
+	_exhaust_slot_beacon.name = "ExhaustSlotBeacon"
+	var exh_bm: BoxMesh = BoxMesh.new()
+	exh_bm.size = Vector3(0.36, 0.22, 0.48)
+	_exhaust_slot_beacon.mesh = exh_bm
+	_exhaust_slot_beacon.position = Vector3(0.44, 0.10, 2.38)
+	_exhaust_slot_beacon.material_override = _slot_beacon_mat
+	_exhaust_slot_beacon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_exhaust_slot_beacon.visible = false
+	add_child(_exhaust_slot_beacon)
