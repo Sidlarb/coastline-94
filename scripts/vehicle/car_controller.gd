@@ -161,6 +161,33 @@ var _turbo_manifold_node: Node3D = null
 var _alu_radiator_node: Node3D = null
 var _gearbox_5spd_node: Node3D = null
 var _sport_exhaust_node: Node3D = null
+var _engine_bay_model: Node3D = null
+var _engine_core_node: Node3D = null
+var _engine_core_base_pos: Vector3 = Vector3.ZERO
+var _turbo_base_pos: Vector3 = Vector3.ZERO
+var _anim_fan_node: Node3D = null
+var _anim_pulley_nodes: Array[Node3D] = []
+var _stock_radiator_node: Node3D = null
+var _stock_air_filter_node: Node3D = null
+var _upgraded_silicone_hoses_node: Node3D = null
+var _upgraded_turbo_piping_node: Node3D = null
+var _hood_prop_rod_node: Node3D = null
+var _engine_vib_phase: float = 0.0
+
+const WINDOW_HOLD_THRESHOLD: float = 0.25
+const WINDOW_MOVE_SPEED: float = 0.58
+var driver_window_open: float = 0.0
+var _driver_window_glass: Node3D = null
+var _driver_window_base_pos: Vector3 = Vector3.ZERO
+var _window_switch_area: InteractablePart = null
+var _window_switch_shape: CollisionShape3D = null
+var _window_switch_rocker: Node3D = null
+var _window_motor_player: AudioStreamPlayer3D = null
+var _window_auto_dir: int = 0
+var _window_btn_held: int = 0
+var _window_hold_time: float = 0.0
+var _window_press_canceled_auto: bool = false
+var _window_was_moving: bool = false
 var _interact_exhaust_slot: InteractablePart = null
 var _exhaust_slot_shape: CollisionShape3D = null
 var _engine_slot_beacon: MeshInstance3D = null
@@ -239,6 +266,7 @@ func _ready() -> void:
 	engine_condition = clampf(GameState.car_condition, 10.0, 100.0)
 	trip_odometer_km = maxf(0.0, GameState.trip_odometer_km)
 	_build_performance_upgrade_nodes()
+	_setup_engine_bay_visuals()
 	_sync_persistent_upgrades()
 	_build_rally_light_bar()
 	_bind_glb_materials()
@@ -250,6 +278,7 @@ func _ready() -> void:
 	_build_dashboard_cluster()
 	_build_handbrake_lever()
 	_build_dashboard_radio()
+	_build_driver_window_controls()
 	_setup_vehicle_3d_audio()
 	_build_dome_light()
 	_build_engine_steam_particles()
@@ -304,8 +333,23 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event as InputEventMouseButton
-		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and not use_third_person and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-			if _cockpit_target != null:
+		if not use_third_person and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			if mb.pressed and (mb.button_index == MOUSE_BUTTON_LEFT or mb.button_index == MOUSE_BUTTON_RIGHT):
+				if _cockpit_target != null and _cockpit_target.part_action == "driver_window_switch":
+					var dir: int = 1 if mb.button_index == MOUSE_BUTTON_LEFT else -1
+					_on_window_switch_pressed(dir)
+					get_viewport().set_input_as_handled()
+					return
+			elif not mb.pressed:
+				if mb.button_index == MOUSE_BUTTON_LEFT and _window_btn_held == 1:
+					_on_window_switch_released(1)
+					get_viewport().set_input_as_handled()
+					return
+				if mb.button_index == MOUSE_BUTTON_RIGHT and _window_btn_held == -1:
+					_on_window_switch_released(-1)
+					get_viewport().set_input_as_handled()
+					return
+			if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and _cockpit_target != null:
 				interact_part(_cockpit_target.part_action, null)
 				get_viewport().set_input_as_handled()
 				return
@@ -389,11 +433,12 @@ func _process(delta: float) -> void:
 	elif _cockpit_target != null or not _cockpit_highlighted.is_empty():
 		_clear_cockpit_highlight()
 
-	# Dynamic cabin sound isolation (closed doors = warm muffled cabin, open door/trunk = live exterior)
+	# Dynamic cabin sound isolation (closed doors = warm muffled cabin, open door/trunk/window = live exterior)
+	_update_driver_window(delta)
 	var open_l_r: float = absf(_door_pivot_l.rotation.y) / 1.15 if _door_pivot_l != null else 0.0
 	var open_r_r: float = absf(_door_pivot_r.rotation.y) / 1.15 if _door_pivot_r != null else 0.0
 	var open_t_r: float = clampf(absf(_trunk_lid_pivot.rotation.x) / 1.2, 0.0, 1.0) * 0.65 if _trunk_lid_pivot != null else 0.0
-	var door_openness: float = clampf(maxf(maxf(open_l_r, open_r_r), open_t_r), 0.0, 1.0)
+	var door_openness: float = clampf(maxf(maxf(open_l_r, open_r_r), maxf(open_t_r, driver_window_open * 0.72)), 0.0, 1.0)
 	var cabin_openness: float = door_openness if is_occupied else 1.0
 	AudioManager.update_cabin_acoustics(cabin_openness)
 	AudioManager.update_radio_acoustics(is_occupied, door_openness)
@@ -418,6 +463,7 @@ func _process(delta: float) -> void:
 		_engine_slot_shape.disabled = not is_hood_open
 
 	_sync_upgrade_slot_states()
+	_update_engine_bay_animation(delta)
 
 	# Steering wheel & cockpit head look (+Z rotates top of wheel left when steer_angle > 0)
 	_steering_wheel.rotation.z = lerpf(_steering_wheel.rotation.z, _steer_angle * 2.4, clampf(delta * 22.0, 0.0, 1.0))
@@ -1412,6 +1458,8 @@ func get_part_prompt(action: String) -> String:
 			if is_occupied:
 				return "[Left Click / M] Radio: %s (Next)" % AudioManager.get_current_radio_label()
 			return "[E / LMB] Radio: %s (Next)" % AudioManager.get_current_radio_label()
+		"driver_window_switch":
+			return "Driver Window [LMB: Down | RMB: Up]"
 		"install_upgrade":
 			return "Engine Bay (Bring a part from the workbench)"
 		"install_exhaust":
@@ -1677,6 +1725,14 @@ func _recalculate_performance_stats() -> void:
 		_gearbox_5spd_node.visible = has_gbx
 	if _sport_exhaust_node != null:
 		_sport_exhaust_node.visible = has_exh
+	if _stock_radiator_node != null:
+		_stock_radiator_node.visible = not has_rad
+	if _upgraded_silicone_hoses_node != null:
+		_upgraded_silicone_hoses_node.visible = has_rad
+	if _stock_air_filter_node != null:
+		_stock_air_filter_node.visible = not has_engine
+	if _upgraded_turbo_piping_node != null:
+		_upgraded_turbo_piping_node.visible = has_engine
 
 
 func _sync_upgrade_slot_states() -> void:
@@ -1773,6 +1829,8 @@ func try_exit_car() -> void:
 		return
 
 	_enter_exit_cooldown = 0.30
+	if _window_btn_held != 0:
+		_on_window_switch_released(_window_btn_held)
 	is_occupied = false
 	handbrake_on = true
 	GameState.car_fuel = fuel
@@ -2552,6 +2610,7 @@ func apply_saved_transform(pos: Vector3, rot_euler: Vector3, pbrake: bool, hl_on
 	engine_condition = clampf(GameState.car_condition, 10.0, 100.0)
 	trip_odometer_km = maxf(0.0, GameState.trip_odometer_km)
 	_build_performance_upgrade_nodes()
+	_setup_engine_bay_visuals()
 	_sync_persistent_upgrades()
 	_apply_headlights()
 	reset_physics_interpolation()
@@ -2589,7 +2648,7 @@ func _update_cockpit_interaction() -> void:
 		var col: Object = hit.get("collider")
 		if col is InteractablePart:
 			var part: InteractablePart = col as InteractablePart
-			if part.part_action in ["toggle_handbrake", "toggle_glovebox", "cycle_radio"]:
+			if part.part_action in ["toggle_handbrake", "toggle_glovebox", "cycle_radio", "driver_window_switch"]:
 				if _cockpit_target != part:
 					_clear_cockpit_highlight()
 					_cockpit_target = part
@@ -3014,3 +3073,252 @@ func _build_performance_upgrade_nodes() -> void:
 	_exhaust_slot_beacon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_exhaust_slot_beacon.visible = false
 	add_child(_exhaust_slot_beacon)
+
+
+func _setup_engine_bay_visuals() -> void:
+	_engine_bay_model = get_node_or_null("ChassisVisuals/WagonEngineBayModel") as Node3D
+	if _turbo_manifold_node != null:
+		_turbo_base_pos = _turbo_manifold_node.position
+	if _engine_bay_model == null:
+		return
+
+	_engine_core_node = _engine_bay_model.find_child("Engine_Core", true, false) as Node3D
+	if _engine_core_node != null:
+		_engine_core_base_pos = _engine_core_node.position
+
+	_anim_fan_node = _engine_bay_model.find_child("Anim_Fan", true, false) as Node3D
+	_anim_pulley_nodes.clear()
+	var pulleys_parent: Node = _engine_bay_model.find_child("Anim_Pulleys", true, false)
+	if pulleys_parent != null:
+		for child: Node in pulleys_parent.get_children():
+			if child is Node3D:
+				_anim_pulley_nodes.append(child as Node3D)
+
+	_stock_radiator_node = _engine_bay_model.find_child("Stock_Radiator", true, false) as Node3D
+	_stock_air_filter_node = _engine_bay_model.find_child("Stock_AirFilter", true, false) as Node3D
+	_upgraded_silicone_hoses_node = _engine_bay_model.find_child("Upgraded_SiliconeHoses", true, false) as Node3D
+	_upgraded_turbo_piping_node = _engine_bay_model.find_child("Upgraded_TurboPiping", true, false) as Node3D
+	_hood_prop_rod_node = _engine_bay_model.find_child("Hood_PropRod", true, false) as Node3D
+
+
+func _update_engine_bay_animation(delta: float) -> void:
+	var running: bool = fuel > 0.01 and engine_rpm > 100.0
+	if running:
+		var omega: float = (engine_rpm / 60.0) * TAU * 0.25
+		var d_angle: float = omega * delta
+		if _anim_fan_node != null:
+			_anim_fan_node.rotation.z = wrapf(_anim_fan_node.rotation.z + d_angle, -TAU, TAU)
+		for idx: int in range(_anim_pulley_nodes.size()):
+			var pulley: Node3D = _anim_pulley_nodes[idx]
+			if pulley != null:
+				var ratio: float = 1.0 if idx == 0 else (1.18 if idx == 1 else 1.45)
+				pulley.rotation.z = wrapf(pulley.rotation.z + d_angle * ratio, -TAU, TAU)
+
+		_engine_vib_phase += delta * lerpf(28.0, 62.0, clampf((engine_rpm - idle_rpm) / 4500.0, 0.0, 1.0))
+		var wear_boost: float = 1.8 if engine_condition < 50.0 else 1.0
+		var vib_x: float = sin(_engine_vib_phase * 1.13) * 0.0014 * wear_boost
+		var vib_y: float = cos(_engine_vib_phase * 1.91) * 0.0008 * wear_boost
+		var vib_off: Vector3 = Vector3(vib_x, vib_y, 0.0)
+		if _engine_core_node != null:
+			_engine_core_node.position = _engine_core_base_pos + vib_off
+		if _turbo_manifold_node != null and _turbo_manifold_node.visible:
+			_turbo_manifold_node.position = _turbo_base_pos + vib_off
+	else:
+		if _engine_core_node != null:
+			_engine_core_node.position = _engine_core_node.position.lerp(_engine_core_base_pos, clampf(delta * 10.0, 0.0, 1.0))
+		if _turbo_manifold_node != null:
+			_turbo_manifold_node.position = _turbo_manifold_node.position.lerp(_turbo_base_pos, clampf(delta * 10.0, 0.0, 1.0))
+
+	if _hood_prop_rod_node != null:
+		var hood_open_t: float = clampf(_hood_pivot.rotation.x / 1.08, 0.0, 1.0)
+		_hood_prop_rod_node.rotation.x = hood_open_t * 1.7736
+
+
+func _build_driver_window_controls() -> void:
+	if _door_pivot_l == null:
+		return
+
+	_driver_window_glass = _door_pivot_l.find_child("DriverWindowGlass", true, false) as Node3D
+	if _driver_window_glass != null:
+		_driver_window_base_pos = _driver_window_glass.position
+
+	# Retro 90s power-window rocker switch mounted flush on driver door armrest
+	var switch_mount: Node3D = Node3D.new()
+	switch_mount.name = "DriverWindowSwitchMount"
+	switch_mount.position = Vector3(0.112, 0.030, 0.34)
+	switch_mount.rotation.z = -0.18
+	_door_pivot_l.add_child(switch_mount)
+
+	var bezel_mat: StandardMaterial3D = StandardMaterial3D.new()
+	bezel_mat.albedo_color = Color(0.11, 0.11, 0.13)
+	bezel_mat.roughness = 0.72
+
+	var bezel: MeshInstance3D = MeshInstance3D.new()
+	bezel.name = "SwitchBezel"
+	var bezel_bm: BoxMesh = BoxMesh.new()
+	bezel_bm.size = Vector3(0.046, 0.016, 0.066)
+	bezel.mesh = bezel_bm
+	bezel.material_override = bezel_mat
+	bezel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	switch_mount.add_child(bezel)
+
+	_window_switch_rocker = Node3D.new()
+	_window_switch_rocker.name = "SwitchRockerPivot"
+	_window_switch_rocker.position = Vector3(0.0, 0.008, 0.0)
+	switch_mount.add_child(_window_switch_rocker)
+
+	var btn_mat: StandardMaterial3D = StandardMaterial3D.new()
+	btn_mat.albedo_color = Color(0.20, 0.21, 0.24)
+	btn_mat.roughness = 0.54
+	var btn_mesh: MeshInstance3D = MeshInstance3D.new()
+	btn_mesh.name = "RockerButton"
+	var btn_bm: BoxMesh = BoxMesh.new()
+	btn_bm.size = Vector3(0.026, 0.016, 0.038)
+	btn_mesh.mesh = btn_bm
+	btn_mesh.position = Vector3(0.0, 0.004, 0.0)
+	btn_mesh.material_override = btn_mat
+	btn_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_window_switch_rocker.add_child(btn_mesh)
+
+	var icon_mat: StandardMaterial3D = StandardMaterial3D.new()
+	icon_mat.albedo_color = Color(0.95, 0.80, 0.42)
+	icon_mat.emission_enabled = true
+	icon_mat.emission = Color(0.95, 0.72, 0.28)
+	icon_mat.emission_energy_multiplier = 0.35
+	var icon_bar: MeshInstance3D = MeshInstance3D.new()
+	var icon_bm: BoxMesh = BoxMesh.new()
+	icon_bm.size = Vector3(0.016, 0.004, 0.006)
+	icon_bar.mesh = icon_bm
+	icon_bar.position = Vector3(0.0, 0.013, 0.0)
+	icon_bar.material_override = icon_mat
+	icon_bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_window_switch_rocker.add_child(icon_bar)
+
+	# Clickable Area3D offset slightly inboard (x=+0.130) so InteractDoorL never shadows it
+	_window_switch_area = InteractablePart.new()
+	_window_switch_area.name = "InteractDriverWindowSwitch"
+	_window_switch_area.part_action = "driver_window_switch"
+	_window_switch_area.position = Vector3(0.130, 0.035, 0.34)
+	_window_switch_area.collision_layer = 16
+	_window_switch_area.collision_mask = 0
+	_window_switch_shape = CollisionShape3D.new()
+	var sw_box: BoxShape3D = BoxShape3D.new()
+	sw_box.size = Vector3(0.09, 0.08, 0.11)
+	_window_switch_shape.shape = sw_box
+	_window_switch_area.add_child(_window_switch_shape)
+	_door_pivot_l.add_child(_window_switch_area)
+
+	# Procedural looping 90s DC electric window motor sound
+	_window_motor_player = AudioStreamPlayer3D.new()
+	_window_motor_player.name = "WindowMotorAudio3D"
+	_window_motor_player.position = Vector3(0.08, 0.18, 0.38)
+	_window_motor_player.unit_size = 2.0
+	_window_motor_player.max_distance = 10.0
+	_window_motor_player.volume_db = -60.0
+	if AudioServer.get_bus_index("SFX") != -1:
+		_window_motor_player.bus = "SFX"
+	_window_motor_player.stream = _gen_window_motor_loop()
+	_door_pivot_l.add_child(_window_motor_player)
+
+
+func _gen_window_motor_loop() -> AudioStreamWAV:
+	var mix_rate: int = 22050
+	var num_samples: int = 11025 # 0.5 s seamless loop
+	var data: PackedByteArray = PackedByteArray()
+	data.resize(num_samples * 2)
+	var lp: float = 0.0
+	for i: int in range(num_samples):
+		var t: float = float(i) / float(mix_rate)
+		var hum: float = sin(t * TAU * 186.0) * 0.24 + sin(t * TAU * 372.0) * 0.10
+		var gear: float = sin(t * TAU * 558.0) * 0.04
+		var noise: float = sin(float(i) * 1.7321) * cos(float(i) * 0.618)
+		lp = lp * 0.85 + noise * 0.15
+		var s: float = clampf((hum + gear + lp * 0.14) * 0.52, -1.0, 1.0)
+		var pcm: int = int(s * 32767.0)
+		data.encode_s16(i * 2, pcm)
+	var wav: AudioStreamWAV = AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = mix_rate
+	wav.stereo = false
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_begin = 0
+	wav.loop_end = num_samples
+	wav.data = data
+	return wav
+
+
+func _on_window_switch_pressed(dir: int) -> void:
+	AudioManager.play_sfx("radio_click", -9.0, 1.08 if dir > 0 else 0.90)
+	if _window_auto_dir == dir:
+		_window_auto_dir = 0
+		_window_press_canceled_auto = true
+	elif _window_auto_dir == -dir:
+		_window_auto_dir = 0
+		_window_press_canceled_auto = false
+	else:
+		_window_press_canceled_auto = false
+	_window_btn_held = dir
+	_window_hold_time = 0.0
+
+
+func _on_window_switch_released(dir: int) -> void:
+	if _window_btn_held != dir:
+		return
+	if _window_hold_time < WINDOW_HOLD_THRESHOLD and not _window_press_canceled_auto:
+		_window_auto_dir = dir
+	else:
+		_window_auto_dir = 0
+	_window_btn_held = 0
+	_window_hold_time = 0.0
+	_window_press_canceled_auto = false
+
+
+func _update_driver_window(delta: float) -> void:
+	if _window_switch_area != null and _window_switch_shape != null:
+		var sw_ready: bool = is_occupied or is_door_l_open
+		_window_switch_area.collision_layer = 16 if sw_ready else 0
+		_window_switch_shape.disabled = not sw_ready
+
+	if not is_occupied and _window_btn_held != 0:
+		_on_window_switch_released(_window_btn_held)
+
+	if _window_btn_held != 0:
+		_window_hold_time += delta
+
+	var move_dir: int = 0
+	if _window_btn_held != 0:
+		move_dir = _window_btn_held
+	elif _window_auto_dir != 0:
+		move_dir = _window_auto_dir
+
+	var prev_open: float = driver_window_open
+	if move_dir != 0:
+		driver_window_open = clampf(driver_window_open + float(move_dir) * WINDOW_MOVE_SPEED * delta, 0.0, 1.0)
+		if (move_dir > 0 and driver_window_open >= 1.0) or (move_dir < 0 and driver_window_open <= 0.0):
+			if _window_auto_dir == move_dir:
+				_window_auto_dir = 0
+			if absf(driver_window_open - prev_open) > 0.0001:
+				AudioManager.play_sfx("radio_click", -12.0, 0.72)
+
+	var moving: bool = absf(driver_window_open - prev_open) > 0.0001
+
+	if _driver_window_glass != null:
+		_driver_window_glass.scale.y = lerpf(1.0, 0.01, driver_window_open)
+		_driver_window_glass.position.y = _driver_window_base_pos.y - driver_window_open * 0.018
+		_driver_window_glass.visible = driver_window_open < 0.995
+
+	if _window_switch_rocker != null:
+		var target_tilt: float = -0.26 if _window_btn_held > 0 else (0.26 if _window_btn_held < 0 else 0.0)
+		_window_switch_rocker.rotation.x = lerpf(_window_switch_rocker.rotation.x, target_tilt, clampf(delta * 18.0, 0.0, 1.0))
+
+	if _window_motor_player != null:
+		if moving:
+			if not _window_motor_player.playing:
+				_window_motor_player.play()
+			_window_motor_player.pitch_scale = 1.06 if move_dir > 0 else 0.94
+			_window_motor_player.volume_db = lerpf(_window_motor_player.volume_db, -13.0, clampf(delta * 14.0, 0.0, 1.0))
+		else:
+			_window_motor_player.volume_db = lerpf(_window_motor_player.volume_db, -60.0, clampf(delta * 16.0, 0.0, 1.0))
+			if _window_was_moving and _window_motor_player.volume_db <= -55.0:
+				_window_motor_player.stop()
+	_window_was_moving = moving

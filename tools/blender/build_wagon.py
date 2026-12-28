@@ -28,10 +28,13 @@ import bmesh
 import bpy
 from mathutils import Euler, Matrix, Vector
 
-PROJECT_ROOT = r"c:\Users\mehme\OneDrive\Documents\GodotYeniDeneme\coastline-94"
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 BLEND_PATH = os.path.join(PROJECT_ROOT, "assets", "blender", "coastline94_wagon.blend")
 MODELS_DIR = os.path.join(PROJECT_ROOT, "assets", "models")
-AUDIT_DIR = r"C:\Users\mehme\.gemini\antigravity\brain\57001c5e-58aa-4289-bbbf-5ad0682b4b35\scratch"
+AUDIT_DIR = os.environ.get(
+    "AUDIT_DIR",
+    r"C:\Users\SUHABAYAR\.gemini\antigravity\brain\b0b62916-2293-4f6c-85fb-2b601e175161\scratch",
+)
 AUDIT_PNG = os.path.join(AUDIT_DIR, "blender_wagon_v2_1_audit.png")
 
 # Exact Godot pivot correspondence: (bx, by, bz) -> (bx, bz, -by)
@@ -555,25 +558,7 @@ def build_wagon_body(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
         mb.add_box((sx * 0.71, -2.312, 0.328), (0.118, 0.030, 0.125), "Mat_Taillight", bevel_width=0.005)
 
     # --- LONG ENGINE BAY INTERIOR (y = +0.88 .. +2.26) ---
-    mb.add_box((0.0, 0.88, 0.34), (1.42, 0.08, 0.42), "Mat_Dark")  # Firewall
-    mb.add_box((0.0, 1.56, 0.16), (1.26, 1.32, 0.04), "Mat_Dark")  # Bay floor
-    mb.add_box((0.0, 2.18, 0.33), (1.18, 0.09, 0.27), "Mat_Dark")  # Radiator core
-    mb.add_cylinder((0.0, 2.18, 0.47), 0.036, 0.036, 0.028, 8, "Mat_Chrome")
-    # Classic Volvo Redblock inline-4 + ribbed valve cover (top <= 0.48 so UpgradedManifold sits cleanly on top!)
-    mb.add_box((0.0, 1.62, 0.31), (0.42, 0.66, 0.22), "Mat_EngineMetal", bevel_width=0.012)
-    mb.add_box((0.0, 1.62, 0.435), (0.28, 0.56, 0.048), "Mat_Chrome", bevel_width=0.005)
-    # Round vintage air-cleaner drum + intake snorkel + upper coolant hose
-    mb.add_cylinder((-0.34, 1.50, 0.41), 0.14, 0.14, 0.078, 12, "Mat_Dark")
-    mb.add_strut((-0.36, 1.64, 0.41), (-0.42, 1.98, 0.39), 0.052, 0.044, "Mat_Dark", bevel_width=0.004)
-    mb.add_strut((0.08, 1.88, 0.42), (0.14, 2.16, 0.40), 0.040, 0.040, "Mat_Dark", bevel_width=0.004)
-    # Battery & washer bottle
-    mb.add_box((-0.44, 1.92, 0.30), (0.22, 0.25, 0.18), "Mat_Battery", bevel_width=0.008)
-    mb.add_cylinder((-0.49, 1.88, 0.405), 0.016, 0.016, 0.028, 6, "Mat_Taillight")
-    mb.add_cylinder((-0.39, 1.88, 0.405), 0.016, 0.016, 0.028, 6, "Mat_Chrome")
-    mb.add_box((0.46, 1.24, 0.29), (0.18, 0.22, 0.17), "Mat_Trim", bevel_width=0.008)
-    # Inner fender towers
-    for sx in (-1.0, 1.0):
-        mb.add_box((sx * 0.62, 1.34, 0.35), (0.06, 0.56, 0.26), "Mat_Dark")
+    # Replaced by modular assets/models/wagon_engine_bay.glb (tools/blender/build_engine_bay.py)
 
     # --- SLEEK LOW-SLUNG 3-WINDOW ESTATE GREENHOUSE (z = 0.56 .. 1.08) ---
     # 12° inward tumblehome: beltline x = ±0.770 -> roof edge x = ±0.645
@@ -702,6 +687,32 @@ def build_wagon_hood(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
     # Front chrome nose lip + subtle coastal chip rust kiss
     mb.add_box((0.0, 1.455, -0.062), (1.44, 0.028, 0.020), "Mat_Chrome")
     mb.add_box((-0.24, 1.435, -0.050), (0.32, 0.030, 0.010), "Mat_Rust")
+
+    # Underside dark insulation pad & subtle X-rib bracing recessed cleanly along -0.045 rad hood slope
+    # Local z stays just under the -0.048 slab underside so closed hood clears all engine bay parts.
+    def _hood_under_z(ly: float, drop: float = 0.0) -> float:
+        return -0.025 + (ly - 0.73) * math.tan(-0.045) - 0.024 - drop
+
+    pad_y0, pad_y1 = 0.24, 1.20
+    pad_ym = (pad_y0 + pad_y1) * 0.5
+    mb.add_box(
+        (0.0, pad_ym, _hood_under_z(pad_ym, 0.008)),
+        (1.06, pad_y1 - pad_y0, 0.014),
+        "Mat_Dark",
+        rot_euler=(-0.045, 0.0, 0.0),
+        bevel_width=0.003,
+    )
+    # Perimeter frame ribs
+    frame_y0, frame_y1, frame_x = 0.19, 1.25, 0.56
+    mb.add_strut((-frame_x, frame_y0, _hood_under_z(frame_y0, 0.015)), (frame_x, frame_y0, _hood_under_z(frame_y0, 0.015)), 0.036, 0.016, "Mat_Body", bevel_width=0.002)
+    mb.add_strut((-frame_x, frame_y1, _hood_under_z(frame_y1, 0.015)), (frame_x, frame_y1, _hood_under_z(frame_y1, 0.015)), 0.036, 0.016, "Mat_Body", bevel_width=0.002)
+    mb.add_strut((-frame_x, frame_y0, _hood_under_z(frame_y0, 0.015)), (-frame_x, frame_y1, _hood_under_z(frame_y1, 0.015)), 0.036, 0.016, "Mat_Body", bevel_width=0.002)
+    mb.add_strut((frame_x, frame_y0, _hood_under_z(frame_y0, 0.015)), (frame_x, frame_y1, _hood_under_z(frame_y1, 0.015)), 0.036, 0.016, "Mat_Body", bevel_width=0.002)
+    # Classic X-rib bracing across the insulation pad
+    mb.add_strut((-frame_x, frame_y0, _hood_under_z(frame_y0, 0.018)), (frame_x, frame_y1, _hood_under_z(frame_y1, 0.018)), 0.034, 0.012, "Mat_Body", bevel_width=0.002)
+    mb.add_strut((frame_x, frame_y0, _hood_under_z(frame_y0, 0.018)), (-frame_x, frame_y1, _hood_under_z(frame_y1, 0.018)), 0.034, 0.012, "Mat_Body", bevel_width=0.002)
+    # Center striker loop near front latch (aligns with radiator support latch at world y=2.22)
+    mb.add_box((0.0, 1.36, _hood_under_z(1.36, 0.022)), (0.06, 0.04, 0.032), "Mat_Chrome", bevel_width=0.003)
     return mb.finalize()
 
 
@@ -796,6 +807,29 @@ def build_wagon_front_door(mats: dict[str, bpy.types.Material], side: float) -> 
     mb.add_strut(rel(side * 0.764, -0.135, 0.560), rel(side * 0.648, -0.135, 1.028), 0.036, 0.036, "Mat_Dark", bevel_width=0.003)
 
     # Flush tinted front door window glass
+    glass_pts = [
+        (-0.754 * (-side), -0.125, 0.575),
+        (-0.750 * (-side), 0.720, 0.575),
+        (-0.648 * (-side), 0.365, 1.012),
+        (-0.650 * (-side), -0.125, 1.012),
+    ]
+    if side < 0:
+        door_obj = mb.finalize()
+        glass_origin_world = Vector((-0.752, 0.30, 0.568))
+        glass_mb = MeshBuilder("DriverWindowGlass", [mats["glass"]])
+        glass_mb.add_slab_4pt(
+            [
+                (x - glass_origin_world.x, y - glass_origin_world.y, z - glass_origin_world.z)
+                for (x, y, z) in glass_pts
+            ],
+            0.018,
+            "Mat_Glass",
+        )
+        glass_obj = glass_mb.finalize()
+        glass_obj.parent = door_obj
+        glass_obj.location = Vector(rel(glass_origin_world.x, glass_origin_world.y, glass_origin_world.z))
+        return door_obj
+
     mb.add_slab_4pt(
         [
             rel(side * 0.754, -0.125, 0.575),
@@ -867,6 +901,8 @@ def export_glb_single(obj: bpy.types.Object, filepath: str) -> None:
     os.makedirs(os.path.dirname(filepath), exist_ok=True)
     bpy.ops.object.select_all(action="DESELECT")
     obj.select_set(True)
+    for child in obj.children_recursive:
+        child.select_set(True)
     bpy.context.view_layer.objects.active = obj
     saved_loc = obj.location.copy()
     saved_rot = obj.rotation_euler.copy()
@@ -884,7 +920,8 @@ def export_glb_single(obj: bpy.types.Object, filepath: str) -> None:
     )
     obj.location = saved_loc
     obj.rotation_euler = saved_rot
-    print(f"[EXPORT_GLB] {filepath} tris={tri_count(obj)}")
+    total_tris = tri_count(obj) + sum(tri_count(c) for c in obj.children_recursive if c.type == "MESH")
+    print(f"[EXPORT_GLB] {filepath} tris={total_tris}")
 
 
 def render_audit_sheet(

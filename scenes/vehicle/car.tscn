@@ -8,6 +8,7 @@
 [ext_resource type="PackedScene" path="res://assets/models/wagon_wheel.glb" id="6_wwheel"]
 [ext_resource type="PackedScene" path="res://assets/models/wagon_door_fl.glb" id="7_wdoorfl"]
 [ext_resource type="PackedScene" path="res://assets/models/wagon_door_fr.glb" id="8_wdoorfr"]
+[ext_resource type="PackedScene" path="res://assets/models/wagon_engine_bay.glb" id="9_wenginebay"]
 
 [sub_resource type="StandardMaterial3D" id="Mat_Body"]
 albedo_color = Color(0.28, 0.56, 0.55, 1)
@@ -263,6 +264,8 @@ shape = SubResource("Col_TrunkLip")
 [node name="ChassisVisuals" type="Node3D" parent="."]
 
 [node name="WagonBodyModel" parent="ChassisVisuals" instance=ExtResource("3_wbody")]
+
+[node name="WagonEngineBayModel" parent="ChassisVisuals" instance=ExtResource("9_wenginebay")]
 
 [node name="EngineBlockMesh" type="Node3D" parent="ChassisVisuals"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.36, -1.62)
