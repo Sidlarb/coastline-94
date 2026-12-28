@@ -111,40 +111,45 @@ class MB:
 def build_shell(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
     mb = MB("StarterGarageShell", mats)
     # Concrete slab floor (top at z=0.02 so flush with lot)
-    mb.box((0.0, 0.0, -0.08), (11.6, 6.8, 0.20), "concrete")
-    # Back wall
-    mb.box((0.0, -3.18, 1.56), (11.4, 0.24, 3.12), "plaster")
-    # Outer side walls (raised to meet roof underside with zero gap)
-    mb.box((-5.58, 0.0, 1.66), (0.24, 6.6, 3.32), "plaster")
-    mb.box((5.58, 0.0, 1.66), (0.24, 6.6, 3.32), "plaster")
-    # Interior bay divider pillars (partial depth so bays feel roomy inside!)
+    mb.box((0.0, 0.0, -0.08), (11.60, 6.80, 0.20), "concrete")
+    # Outer side walls (x outer ±5.70, inner ±5.46; y: -3.30..+3.14 recessed 2 cm behind front piers/header!)
+    mb.box((-5.58, -0.08, 1.65), (0.24, 6.44, 3.30), "plaster")
+    mb.box((5.58, -0.08, 1.65), (0.24, 6.44, 3.30), "plaster")
+    # Back wall (full height 3.30 m, narrowed X to embed inside outer side walls with zero corner coplanarity)
+    mb.box((0.0, -3.18, 1.65), (11.16, 0.24, 3.30), "plaster")
+
+    # Interior bay divider walls: FULL DEPTH (back wall -3.16 to inside front pillar +2.96)
+    # and FULL HEIGHT (floor 0.00 to inside roof slab 3.30) — zero visibility leaks between bays!
+    # Width 0.22 m is narrower than 0.56 m front pillar so zero coplanar faces.
     for dx in (-1.8, 1.8):
-        mb.box((dx, 2.95, 1.32), (0.56, 0.42, 2.64), "plaster", bevel=0.02)
-        mb.box((dx, -0.5, 1.44), (0.18, 5.2, 2.88), "plaster")
-        # Protective yellow/dark bumper posts at front pillars
-        mb.box((dx - 0.20, 3.18, 0.42), (0.10, 0.10, 0.84), "stripe")
-        mb.box((dx + 0.20, 3.18, 0.42), (0.10, 0.10, 0.84), "stripe")
-    # Outer front piers
-    for sx in (-5.42, 5.42):
-        mb.box((sx, 2.95, 1.32), (0.56, 0.42, 2.64), "plaster", bevel=0.02)
+        mb.box((dx, -0.10, 1.65), (0.22, 6.12, 3.30), "plaster")
+        # Front divider pillar (y: 2.74..3.16, z: 0.00..2.48, jamb faces at dx ± 0.28)
+        mb.box((dx, 2.95, 1.24), (0.56, 0.42, 2.48), "plaster", bevel=0.015)
+        # Protective yellow corner bumper posts (cleanly proud of pillar front 3.16 and clear of tracks)
+        mb.box((dx - 0.20, 3.18, 0.44), (0.09, 0.10, 0.84), "stripe")
+        mb.box((dx + 0.20, 3.18, 0.44), (0.09, 0.10, 0.84), "stripe")
 
-    # Front header wall above doors + teal retro fascia band & mustard stripe (flush with piers)
-    mb.box((0.0, 3.06, 2.94), (11.4, 0.40, 0.92), "plaster")
-    mb.box((0.0, 3.24, 3.08), (11.56, 0.14, 0.56), "fascia", bevel=0.015)
-    mb.box((0.0, 3.32, 2.83), (11.56, 0.04, 0.10), "stripe")
+    # Outer front piers (full height 0..3.30, y: 2.74..3.16 proud 2 cm of side walls, outer ±5.68 recessed 2 cm)
+    for sx in (-5.40, 5.40):
+        mb.box((sx, 2.95, 1.65), (0.56, 0.42, 3.30), "plaster", bevel=0.015)
 
-    # Shutter header housing boxes above each bay
+    # Front header wall between outer piers (x: -5.12..+5.12, z: 2.48..3.30, y: 2.74..3.16)
+    mb.box((0.0, 2.95, 2.89), (10.24, 0.42, 0.82), "plaster")
+    # Teal retro fascia band (y: 3.14..3.32, embedded 2 cm into header, proud of piers/walls) & mustard stripe
+    mb.box((0.0, 3.23, 3.04), (11.56, 0.18, 0.56), "fascia", bevel=0.015)
+    mb.box((0.0, 3.325, 2.81), (11.58, 0.05, 0.10), "stripe")
+
+    # Shutter header housing boxes & non-coplanar vertical side guide tracks
     for bx in BAY_XS:
-        mb.box((bx, 3.10, 2.58), (BAY_OPEN_W + 0.18, 0.34, 0.26), "dark", bevel=0.015)
-        # Side guide tracks
-        mb.box((bx - BAY_OPEN_W * 0.5 - 0.04, 3.10, 1.24), (0.08, 0.12, 2.48), "dark")
-        mb.box((bx + BAY_OPEN_W * 0.5 + 0.04, 3.10, 1.24), (0.08, 0.12, 2.48), "dark")
-        # Retro bay sign backing plaque above each shutter
-        mb.box((bx, 3.325, 3.10), (0.62, 0.04, 0.34), "dark", bevel=0.008)
-        # Subtle overhead ceiling lamp housing inside bay
-        mb.box((bx, 0.4, 2.86), (1.10, 0.24, 0.06), "dark")
+        # Header box (y: 2.94..3.26, 10 cm proud of pillar front 3.16, z: 2.45..2.71)
+        mb.box((bx, 3.10, 2.58), (3.20, 0.32, 0.26), "dark", bevel=0.012)
+        # Vertical side guide tracks (x spans ±[1.48..1.54], y: 3.015..3.185 — 2.5 cm proud of pillar front 3.16!)
+        mb.box((bx - 1.51, 3.10, 1.24), (0.06, 0.17, 2.44), "dark")
+        mb.box((bx + 1.51, 3.10, 1.24), (0.06, 0.17, 2.44), "dark")
+        # Overhead ceiling lamp housing mounted flush against roof underside (z=3.27)
+        mb.box((bx, 0.4, 3.24), (1.10, 0.24, 0.06), "dark")
 
-    # Sloped corrugated metal roof (flat slight shed roof, zero side gaps)
+    # Flat corrugated metal roof slab (z: 3.27..3.41) & ribs
     mb.box((0.0, 0.10, 3.34), (11.96, 7.20, 0.14), "roof", bevel=0.02)
     for rx in range(-5, 6):
         mb.box((float(rx) * 1.04, 0.10, 3.42), (0.14, 7.16, 0.05), "dark")
@@ -154,16 +159,18 @@ def build_shell(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
 
 def build_shutter(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
     mb = MB("StarterGarageShutter", mats)
-    # Local origin at TOP drum center (0, 0, 0) -> hangs down -Z from 0 to -BAY_OPEN_H (-2.48)
+    # Local origin at TOP drum center (0, 0, 0) -> hangs down -Z to -2.46 (resting cleanly on floor slab z=0.02)
+    # Width 2.98 (±1.49) tucked cleanly inside vertical guide tracks without coplanar pillar overlap
+    shutter_len = BAY_OPEN_H - 0.02
     slats = 16
-    slat_h = BAY_OPEN_H / slats
+    slat_h = shutter_len / slats
     for i in range(slats):
         cz = -(i + 0.5) * slat_h
         dy = 0.014 if (i % 2 == 0) else -0.008
-        mb.box((0.0, dy, cz), (BAY_OPEN_W, 0.042, slat_h - 0.006), "shutter")
+        mb.box((0.0, dy, cz), (2.98, 0.042, slat_h - 0.006), "shutter")
     # Bottom heavy steel bar + bright red pull handle
-    mb.box((0.0, 0.0, -BAY_OPEN_H + 0.045), (BAY_OPEN_W + 0.02, 0.065, 0.09), "dark", bevel=0.008)
-    mb.box((0.0, 0.055, -BAY_OPEN_H + 0.18), (0.34, 0.04, 0.05), "handle", bevel=0.006)
+    mb.box((0.0, 0.0, -shutter_len + 0.045), (2.97, 0.065, 0.09), "dark", bevel=0.008)
+    mb.box((0.0, 0.055, -shutter_len + 0.18), (0.34, 0.04, 0.05), "handle", bevel=0.006)
     return mb.finalize()
 
 
