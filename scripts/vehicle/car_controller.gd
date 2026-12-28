@@ -86,6 +86,7 @@ var _is_being_pushed: bool = false
 var _push_steer_input: float = 0.0
 var _push_brake_input: bool = false
 var headlights_on: bool = false
+var headlight_mode: int = 0 # 0 = Off, 1 = Low Beam, 2 = High Beam
 var dome_light_on: bool = false
 var hazards_on: bool = false
 var handbrake_on: bool = true
@@ -203,7 +204,14 @@ var _window_hold_time: float = 0.0
 var _window_press_canceled_auto: bool = false
 var _window_was_moving: bool = false
 var _brake_bounce_light: OmniLight3D = null
+var _brake_spot_l: SpotLight3D = null
+var _brake_spot_r: SpotLight3D = null
 var _is_braking_lights: bool = false
+var _interact_door_l: Area3D = null
+var _door_l_shape: CollisionShape3D = null
+var _interior_latch_area: InteractablePart = null
+var _interior_latch_shape: CollisionShape3D = null
+var _interior_latch_lever: Node3D = null
 var _mirror_viewports: Array[SubViewport] = []
 var _mirror_cameras: Array[Camera3D] = []
 var _mirror_anchors: Array[Marker3D] = []
@@ -299,6 +307,9 @@ func _ready() -> void:
 	_build_handbrake_lever()
 	_build_dashboard_radio()
 	_build_driver_window_controls()
+	_interact_door_l = get_node_or_null("DoorPivotL/InteractDoorL") as Area3D
+	_door_l_shape = get_node_or_null("DoorPivotL/InteractDoorL/CollisionShape3D") as CollisionShape3D
+	_build_interior_door_latch()
 	_setup_vehicle_3d_audio()
 	_build_dome_light()
 	_build_engine_steam_particles()
@@ -373,9 +384,10 @@ func _unhandled_input(event: InputEvent) -> void:
 					get_viewport().set_input_as_handled()
 					return
 			if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and _cockpit_target != null:
-				interact_part(_cockpit_target.part_action, null)
-				get_viewport().set_input_as_handled()
-				return
+				if _cockpit_target.part_action != "toggle_door_l_latch":
+					interact_part(_cockpit_target.part_action, null)
+					get_viewport().set_input_as_handled()
+					return
 
 	if event.is_action_pressed("camera_toggle"):
 		use_third_person = not use_third_person
@@ -384,9 +396,17 @@ func _unhandled_input(event: InputEvent) -> void:
 		GameState.show_toast("Camera: Chase" if use_third_person else "Camera: Cockpit")
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("headlights"):
-		headlights_on = not headlights_on
+		headlight_mode = (headlight_mode + 1) % 3
+		headlights_on = headlight_mode > 0
 		_apply_headlights()
-		GameState.show_toast("Headlights On" if headlights_on else "Headlights Off")
+		var hl_lbl: String = "Headlights: Off" if headlight_mode == 0 else ("Headlights: Low Beam" if headlight_mode == 1 else "Headlights: High Beam")
+		GameState.show_toast(hl_lbl)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo and (event as InputEventKey).keycode == KEY_H:
+		headlight_mode = 1 if headlight_mode == 2 else 2
+		headlights_on = true
+		_apply_headlights()
+		GameState.show_toast("Headlights: High Beam" if headlight_mode == 2 else "Headlights: Low Beam")
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("toggle_dome_light"):
 		toggle_dome_light()
@@ -415,9 +435,16 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("rotate_item") and (global_basis.y.y < 0.55 or _last_grounded_count == 0) and linear_velocity.length() < 3.0:
 		_recover_flipped_car()
 		get_viewport().set_input_as_handled()
-	elif event.is_action_pressed("interact") and _enter_exit_cooldown <= 0.0:
-		try_exit_car()
-		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("interact"):
+		if _cockpit_target != null and _cockpit_target.part_action == "toggle_door_l_latch":
+			if _enter_exit_cooldown <= 0.0:
+				is_door_l_open = not is_door_l_open
+				_enter_exit_cooldown = 0.22
+				AudioManager.play_sfx("door", -7.5, 1.04 if is_door_l_open else 0.88)
+			get_viewport().set_input_as_handled()
+		elif _enter_exit_cooldown <= 0.0:
+			try_exit_car()
+			get_viewport().set_input_as_handled()
 
 
 func _process(delta: float) -> void:
@@ -433,6 +460,14 @@ func _process(delta: float) -> void:
 
 	if _door_pivot_l != null:
 		_door_pivot_l.rotation.y = lerpf(_door_pivot_l.rotation.y, -1.15 if is_door_l_open else 0.0, clampf(delta * 8.0, 0.0, 1.0))
+	if _interact_door_l != null and _door_l_shape != null:
+		_interact_door_l.collision_layer = 0 if is_occupied else 16
+		_door_l_shape.disabled = is_occupied
+	if _interior_latch_area != null and _interior_latch_shape != null:
+		_interior_latch_area.collision_layer = 16 if is_occupied else 0
+		_interior_latch_shape.disabled = not is_occupied
+	if _interior_latch_lever != null:
+		_interior_latch_lever.rotation.y = lerpf(_interior_latch_lever.rotation.y, 0.42 if is_door_l_open else 0.0, clampf(delta * 14.0, 0.0, 1.0))
 	if _door_pivot_r != null:
 		_door_pivot_r.rotation.y = lerpf(_door_pivot_r.rotation.y, 1.15 if is_door_r_open else 0.0, clampf(delta * 8.0, 0.0, 1.0))
 	if _glovebox_pivot != null:
@@ -521,7 +556,8 @@ func _process(delta: float) -> void:
 			headlights_on,
 			hazards_on and _hazard_lit,
 			is_occupied,
-			delta
+			delta,
+			headlight_mode == 2
 		)
 
 	# Windshield wipers animation
@@ -571,7 +607,12 @@ func _process(delta: float) -> void:
 			_taillight_mat.emission = Color(1.0, 0.18, 0.12)
 			_taillight_mat.emission_energy_multiplier = 0.12
 	if _brake_bounce_light != null:
-		_brake_bounce_light.light_energy = 1.45 if braking else (0.22 if headlights_on else 0.0)
+		_brake_bounce_light.light_energy = 0.0
+	var rear_energy: float = 2.4 if braking else (0.32 if headlights_on else 0.0)
+	if _brake_spot_l != null:
+		_brake_spot_l.light_energy = rear_energy
+	if _brake_spot_r != null:
+		_brake_spot_r.light_energy = rear_energy
 
 	# Flashing hazard blinkers (keep blinking even outside car while repairing under hood!)
 	if _amber_mat != null:
@@ -1487,14 +1528,10 @@ func _has_long_trunk_cargo() -> bool:
 func get_part_prompt(action: String) -> String:
 	match action:
 		"enter_car":
-			return "[E] Enter Car"
-		"toggle_door_l":
-			if is_occupied:
-				return "[Left Click] Close Driver Door" if is_door_l_open else "[Left Click] Open Driver Door"
+			return "[E] Sit in Driver Seat"
+		"toggle_door_l", "toggle_door_l_latch":
 			return "[E] Close Driver Door" if is_door_l_open else "[E] Open Driver Door"
 		"toggle_door_r":
-			if is_occupied:
-				return "[Left Click] Close Passenger Door" if is_door_r_open else "[Left Click] Open Passenger Door"
 			return "[E] Close Passenger Door" if is_door_r_open else "[E] Open Passenger Door"
 		"push_car_door_l":
 			return "[E] Push & Steer Car"
@@ -1530,7 +1567,7 @@ func interact_part(action: String, player: Node3D) -> void:
 	match action:
 		"enter_car":
 			enter_car(player)
-		"toggle_door_l":
+		"toggle_door_l", "toggle_door_l_latch":
 			is_door_l_open = not is_door_l_open
 			AudioManager.play_sfx("door", -7.5, 1.04 if is_door_l_open else 0.88)
 		"toggle_door_r":
@@ -2345,10 +2382,57 @@ func _apply_dashboard_charm(equipped: bool) -> void:
 
 
 func _apply_headlights() -> void:
+	var has_hl_upg: bool = int(upgrade_levels.get("headlights", 1)) >= 2
+	headlights_on = headlight_mode > 0
 	_headlight_left.visible = headlights_on
 	_headlight_right.visible = headlights_on
+	var spot_rng: float = 0.0
+	var spot_ang: float = 44.0
+	var spot_e: float = 0.0
+	var spot_atten: float = 1.35
+	var pitch_deg: float = -7.5
+	var spot_col: Color = Color(1.0, 0.84, 0.58)
+	if headlight_mode == 1: # Low Beam
+		if has_hl_upg:
+			spot_rng = 76.0
+			spot_ang = 50.0
+			spot_e = 9.5
+			spot_atten = 1.25
+			pitch_deg = -6.5
+			spot_col = Color(1.0, 0.88, 0.66)
+		else:
+			spot_rng = 52.0
+			spot_ang = 44.0
+			spot_e = 6.8
+			spot_atten = 1.35
+			pitch_deg = -7.5
+			spot_col = Color(1.0, 0.84, 0.58)
+	elif headlight_mode == 2: # High Beam
+		if has_hl_upg:
+			spot_rng = 135.0
+			spot_ang = 62.0
+			spot_e = 17.0
+			spot_atten = 1.12
+			pitch_deg = -1.8
+			spot_col = Color(1.0, 0.94, 0.82)
+		else:
+			spot_rng = 92.0
+			spot_ang = 54.0
+			spot_e = 12.5
+			spot_atten = 1.18
+			pitch_deg = -2.2
+			spot_col = Color(1.0, 0.90, 0.72)
+	for hl: SpotLight3D in [_headlight_left, _headlight_right]:
+		if hl == null:
+			continue
+		hl.spot_range = spot_rng
+		hl.spot_angle = spot_ang
+		hl.light_energy = spot_e
+		hl.spot_attenuation = spot_atten
+		hl.light_color = spot_col
+		hl.rotation_degrees.x = pitch_deg
 	if _headlight_mat != null:
-		_headlight_mat.emission_energy_multiplier = 3.2 if headlights_on else 0.18
+		_headlight_mat.emission_energy_multiplier = 6.5 if headlight_mode == 2 else (3.2 if headlight_mode == 1 else 0.18)
 
 
 func get_compass_heading_deg() -> float:
@@ -2712,7 +2796,7 @@ func _update_cockpit_interaction() -> void:
 		var col: Object = hit.get("collider")
 		if col is InteractablePart:
 			var part: InteractablePart = col as InteractablePart
-			if part.part_action in ["toggle_handbrake", "toggle_glovebox", "cycle_radio", "driver_window_switch", "toggle_door_l", "toggle_door_r"]:
+			if part.part_action in ["toggle_handbrake", "toggle_glovebox", "cycle_radio", "driver_window_switch", "toggle_door_l_latch"]:
 				if _cockpit_target != part:
 					_clear_cockpit_highlight()
 					_cockpit_target = part
@@ -2723,7 +2807,7 @@ func _update_cockpit_interaction() -> void:
 				return
 	if _cockpit_target != null or not _cockpit_highlighted.is_empty():
 		_clear_cockpit_highlight()
-		GameState.set_interaction_prompt("")
+	GameState.set_interaction_prompt("[E] Exit Car" if (is_occupied and is_door_l_open) else "")
 
 
 func _clear_cockpit_highlight() -> void:
@@ -2886,15 +2970,78 @@ func _polish_rearview_mirror() -> void:
 
 
 func _build_brake_bounce_light() -> void:
-	_brake_bounce_light = OmniLight3D.new()
-	_brake_bounce_light.name = "BrakeBounceLight"
-	_brake_bounce_light.position = Vector3(0.0, 0.42, 2.48)
-	_brake_bounce_light.light_color = Color(1.0, 0.10, 0.06)
-	_brake_bounce_light.light_energy = 0.0
-	_brake_bounce_light.omni_range = 4.4
-	_brake_bounce_light.omni_attenuation = 1.6
-	_brake_bounce_light.shadow_enabled = false
-	add_child(_brake_bounce_light)
+	# Strictly rearward-facing SpotLight3Ds outside rear lenses so ZERO red light bleeds into trunk or cabin!
+	_brake_bounce_light = null
+	for side_cfg: Array in [["BrakeSpotL", -0.71], ["BrakeSpotR", 0.71]]:
+		var sp: SpotLight3D = SpotLight3D.new()
+		sp.name = String(side_cfg[0])
+		sp.position = Vector3(float(side_cfg[1]), 0.36, 2.38)
+		sp.rotation_degrees = Vector3(-16.0, 180.0, 0.0)
+		sp.light_color = Color(1.0, 0.10, 0.06)
+		sp.light_energy = 0.0
+		sp.spot_range = 6.2
+		sp.spot_angle = 52.0
+		sp.spot_attenuation = 1.5
+		sp.shadow_enabled = false
+		add_child(sp)
+		if float(side_cfg[1]) < 0.0:
+			_brake_spot_l = sp
+		else:
+			_brake_spot_r = sp
+
+
+func _build_interior_door_latch() -> void:
+	if _door_pivot_l == null:
+		return
+	var latch_root: Node3D = Node3D.new()
+	latch_root.name = "InteriorDoorLatchL"
+	latch_root.position = Vector3(0.098, 0.145, 0.24)
+	_door_pivot_l.add_child(latch_root)
+
+	var bezel_mat: StandardMaterial3D = StandardMaterial3D.new()
+	bezel_mat.albedo_color = Color(0.11, 0.11, 0.13)
+	bezel_mat.roughness = 0.76
+	var bezel: MeshInstance3D = MeshInstance3D.new()
+	bezel.name = "LatchBezel"
+	var bm: BoxMesh = BoxMesh.new()
+	bm.size = Vector3(0.018, 0.046, 0.115)
+	bezel.mesh = bm
+	bezel.material_override = bezel_mat
+	bezel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	latch_root.add_child(bezel)
+
+	_interior_latch_lever = Node3D.new()
+	_interior_latch_lever.name = "LatchLeverPivot"
+	_interior_latch_lever.position = Vector3(0.008, 0.0, -0.036)
+	latch_root.add_child(_interior_latch_lever)
+
+	var chrome_mat: StandardMaterial3D = StandardMaterial3D.new()
+	chrome_mat.albedo_color = Color(0.76, 0.78, 0.80)
+	chrome_mat.metallic = 0.78
+	chrome_mat.roughness = 0.28
+	var lever_mesh: MeshInstance3D = MeshInstance3D.new()
+	lever_mesh.name = "LatchLeverMesh"
+	var lm: BoxMesh = BoxMesh.new()
+	lm.size = Vector3(0.014, 0.020, 0.082)
+	lever_mesh.mesh = lm
+	lever_mesh.position = Vector3(0.006, 0.0, 0.036)
+	lever_mesh.material_override = chrome_mat
+	lever_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_interior_latch_lever.add_child(lever_mesh)
+
+	_interior_latch_area = InteractablePart.new()
+	_interior_latch_area.name = "InteractDoorLatchL"
+	_interior_latch_area.part_action = "toggle_door_l_latch"
+	_interior_latch_area.position = Vector3(0.118, 0.145, 0.24)
+	_interior_latch_area.collision_layer = 0
+	_interior_latch_area.collision_mask = 0
+	_interior_latch_shape = CollisionShape3D.new()
+	var l_box: BoxShape3D = BoxShape3D.new()
+	l_box.size = Vector3(0.08, 0.09, 0.14)
+	_interior_latch_shape.shape = l_box
+	_interior_latch_shape.disabled = true
+	_interior_latch_area.add_child(_interior_latch_shape)
+	_door_pivot_l.add_child(_interior_latch_area)
 
 
 func _build_working_mirrors() -> void:

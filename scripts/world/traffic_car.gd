@@ -50,6 +50,11 @@ var _track_x: float = 0.78
 var _prev_linear_velocity: Vector3 = Vector3.ZERO
 var _horn_audio_3d: AudioStreamPlayer3D = null
 var _smoke_particles: GPUParticles3D = null
+var _high_beam_exposure: float = 0.0
+var _high_beam_horn_cd: float = 0.0
+var _angry_horn_timer: float = 0.0
+var _angry_flash_timer: float = 0.0
+var _sustained_horn_stream: AudioStreamWAV = null
 
 
 func _ready() -> void:
@@ -151,6 +156,7 @@ func _physics_process(delta: float) -> void:
 			_tick_wrecked(delta)
 
 	_apply_four_wheel_suspension_and_tires(delta, drive_enabled, target_speed)
+	_update_high_beam_reaction(delta)
 	var fwd_spd_now: float = linear_velocity.dot(-global_basis.z)
 	if crash_state == "cruising":
 		if target_speed < fwd_spd_now - 0.8 or fwd_spd_now < 0.8:
@@ -689,10 +695,11 @@ func _build_visuals_and_collision(body_color: Color, vehicle_style: String) -> v
 	_horn_audio_3d.name = "TrafficHorn3D"
 	_horn_audio_3d.position = Vector3(0.0, 0.8, -_body_len * 0.42)
 	_horn_audio_3d.bus = "Exterior"
-	_horn_audio_3d.unit_size = 7.0
-	_horn_audio_3d.max_distance = 48.0
+	_horn_audio_3d.unit_size = 9.0
+	_horn_audio_3d.max_distance = 96.0
 	_horn_audio_3d.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_SQUARE_DISTANCE
 	add_child(_horn_audio_3d)
+	_sustained_horn_stream = _gen_sustained_horn_loop(vehicle_style)
 
 	# Hood smoke particles for heavy crashes (render_priority = 2)
 	_smoke_particles = GPUParticles3D.new()
@@ -727,3 +734,87 @@ func _build_visuals_and_collision(body_color: Color, vehicle_style: String) -> v
 	puff_mesh.material = puff_mat
 	_smoke_particles.draw_pass_1 = puff_mesh
 	add_child(_smoke_particles)
+
+
+func _gen_sustained_horn_loop(vehicle_style: String) -> AudioStreamWAV:
+	var mix_rate: int = 22050
+	var num_samples: int = 11025 # 0.5 s seamless loop
+	var data: PackedByteArray = PackedByteArray()
+	data.resize(num_samples * 2)
+	var f1: float = 392.0
+	var f2: float = 494.0
+	if vehicle_style in ["flatbed", "camper"]:
+		f1 = 294.0
+		f2 = 370.0
+	elif vehicle_style == "van":
+		f1 = 330.0
+		f2 = 415.0
+	elif vehicle_style == "pickup":
+		f1 = 350.0
+		f2 = 440.0
+	elif vehicle_style == "hatchback":
+		f1 = 440.0
+		f2 = 554.0
+	for i: int in range(num_samples):
+		var t: float = float(i) / float(mix_rate)
+		# Classic dual-tone brassy 90s car horn waveform
+		var a: float = sin(t * TAU * f1) + 0.35 * sin(t * TAU * f1 * 2.0) + 0.16 * sin(t * TAU * f1 * 3.0)
+		var b: float = sin(t * TAU * f2) + 0.35 * sin(t * TAU * f2 * 2.0) + 0.16 * sin(t * TAU * f2 * 3.0)
+		var s: float = clampf((a + b) * 0.24, -1.0, 1.0)
+		data.encode_s16(i * 2, int(s * 32767.0))
+	var wav: AudioStreamWAV = AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = mix_rate
+	wav.stereo = false
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_begin = 0
+	wav.loop_end = num_samples
+	wav.data = data
+	return wav
+
+
+func _update_high_beam_reaction(delta: float) -> void:
+	if _high_beam_horn_cd > 0.0:
+		_high_beam_horn_cd = maxf(0.0, _high_beam_horn_cd - delta)
+
+	if _angry_flash_timer > 0.0:
+		_angry_flash_timer = maxf(0.0, _angry_flash_timer - delta)
+		_flash_t += delta * 14.0
+		if _angry_flash_timer <= 0.0 and not _is_braking:
+			_flash_t = 0.0
+
+	if _angry_horn_timer > 0.0:
+		_angry_horn_timer = maxf(0.0, _angry_horn_timer - delta)
+		if _angry_horn_timer <= 0.0 and _horn_audio_3d != null and _horn_audio_3d.stream == _sustained_horn_stream:
+			_horn_audio_3d.stop()
+
+	var player_car: Node3D = get_tree().get_first_node_in_group("player_vehicle") as Node3D
+	var exposed: bool = false
+	if player_car != null and crash_state == "cruising":
+		var hl_mode_var: Variant = player_car.get("headlight_mode")
+		var hl_mode: int = int(hl_mode_var) if hl_mode_var != null else 0
+		if hl_mode == 2:
+			var to_npc: Vector3 = global_position - player_car.global_position
+			var dist: float = to_npc.length()
+			if dist >= 6.0 and dist <= 88.0:
+				var p_fwd: Vector3 = (-player_car.global_basis.z).normalized()
+				var n_fwd: Vector3 = (-global_basis.z).normalized()
+				var dir_to_npc: Vector3 = to_npc / dist
+				var in_beam: bool = p_fwd.dot(dir_to_npc) > 0.88
+				var oncoming: bool = n_fwd.dot(p_fwd) < -0.55 and (-to_npc).dot(n_fwd) > 4.0
+				exposed = in_beam and oncoming
+
+	if exposed and _high_beam_horn_cd <= 0.0:
+		_high_beam_exposure += delta
+		if _high_beam_exposure > 2.0:
+			_high_beam_exposure = 0.0
+			_angry_horn_timer = randf_range(2.6, 3.4)
+			_angry_flash_timer = 1.6
+			_high_beam_horn_cd = 25.0
+			if _horn_audio_3d != null and _sustained_horn_stream != null:
+				_horn_audio_3d.stream = _sustained_horn_stream
+				_horn_audio_3d.volume_db = -1.5
+				_horn_audio_3d.pitch_scale = randf_range(0.97, 1.03)
+				_horn_audio_3d.play()
+	else:
+		_high_beam_exposure = maxf(0.0, _high_beam_exposure - delta * 2.5)

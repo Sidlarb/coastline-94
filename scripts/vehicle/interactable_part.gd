@@ -44,7 +44,7 @@ func hold_interact(delta: float) -> void:
 
 func get_highlight_meshes() -> Array[MeshInstance3D]:
 	var result: Array[MeshInstance3D] = []
-	if part_action in ["toggle_trunk", "toggle_hood", "toggle_door_l", "toggle_door_r", "toggle_handbrake", "toggle_glovebox"]:
+	if part_action in ["toggle_trunk", "toggle_hood", "toggle_handbrake", "toggle_glovebox"]:
 		var pivot: Node = get_parent()
 		if pivot != null:
 			for child: Node in pivot.find_children("*", "MeshInstance3D", true, false):
@@ -56,6 +56,15 @@ func get_highlight_meshes() -> Array[MeshInstance3D]:
 			var mesh_f: MeshInstance3D = child_f as MeshInstance3D
 			if mesh_f != null:
 				result.append(mesh_f)
+	elif part_action == "toggle_door_l_latch":
+		var pl: Node = get_parent()
+		if pl != null:
+			var latch_node: Node = pl.find_child("InteriorDoorLatchL", true, false)
+			if latch_node != null:
+				for child_l: Node in latch_node.find_children("*", "MeshInstance3D", true, false):
+					var mesh_l: MeshInstance3D = child_l as MeshInstance3D
+					if mesh_l != null:
+						result.append(mesh_l)
 	elif part_action == "driver_window_switch":
 		var p: Node = get_parent()
 		if p != null:

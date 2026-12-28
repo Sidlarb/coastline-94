@@ -187,10 +187,10 @@ size = Vector3(0.11, 0.024, 0.022)
 size = Vector3(1.38, 0.74, 1.48)
 
 [sub_resource type="BoxShape3D" id="Interact_Door"]
-size = Vector3(0.46, 0.56, 0.52)
+size = Vector3(0.56, 0.64, 0.62)
 
 [sub_resource type="BoxShape3D" id="Interact_PushDoorFrame"]
-size = Vector3(0.36, 0.30, 0.88)
+size = Vector3(0.22, 0.16, 0.42)
 
 [sub_resource type="BoxShape3D" id="Interact_DoorPanel"]
 size = Vector3(0.18, 0.94, 0.90)
@@ -508,7 +508,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.82, 0.25, 0.16)
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.68, 0.25, -0.08)
 
 [node name="InteractDoorLeft" type="Area3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.36, 0.44, 0.10)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.42, 0.48, 0.08)
 collision_layer = 0
 collision_mask = 0
 script = ExtResource("2_part")
@@ -530,7 +530,7 @@ shape = SubResource("Interact_Door")
 disabled = true
 
 [node name="InteractPushDoorL" type="Area3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.72, 0.96, -0.26)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.68, 1.08, -0.52)
 collision_layer = 0
 collision_mask = 0
 script = ExtResource("2_part")

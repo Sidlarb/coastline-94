@@ -75,6 +75,7 @@ var _speed_deg: float = -130.0
 var _rpm_deg: float = -130.0
 var _fuel_deg: float = 0.0
 var _temp_deg: float = -110.0
+var _high_beam_lit: bool = false
 
 
 func _ready() -> void:
@@ -98,6 +99,10 @@ func get_temp_needle_deg() -> float:
 	return _temp_deg
 
 
+func is_high_beam_lamp_lit() -> bool:
+	return _high_beam_lit
+
+
 func update_gauges(
 	speed_kmh: float,
 	rpm: float,
@@ -109,7 +114,8 @@ func update_gauges(
 	headlights_on: bool,
 	hazard_lit: bool,
 	occupied: bool,
-	delta: float
+	delta: float,
+	high_beam_on: bool = false
 ) -> void:
 	var spd_clamped: float = clampf(speed_kmh, 0.0, SPEED_MAX)
 	var rpm_clamped: float = clampf(rpm if occupied else 0.0, 0.0, RPM_MAX)
@@ -156,7 +162,13 @@ func update_gauges(
 		_lcd_label.text = "%s  •  %05.1f km" % [shown_gear, clampf(trip_km, 0.0, 999.9)]
 		_lcd_label.modulate = Color(1.0, 0.72, 0.24, 1.0 if occupied else 0.35)
 
-	_set_lamp(_lamp_headlights, headlights_on, Color(0.24, 0.72, 1.0), 2.4)
+	_high_beam_lit = high_beam_on
+	if high_beam_on:
+		_set_lamp(_lamp_headlights, true, Color(0.18, 0.54, 1.0), 3.4)
+	elif headlights_on:
+		_set_lamp(_lamp_headlights, true, Color(0.28, 0.88, 0.44), 2.0)
+	else:
+		_set_lamp(_lamp_headlights, false, Color(0.24, 0.72, 1.0), 0.0)
 	_set_lamp(_lamp_hazards, hazard_lit, Color(1.0, 0.62, 0.10), 2.6)
 	_set_lamp(_lamp_fuel, occupied and fuel_ratio < 0.20, Color(1.0, 0.36, 0.08), 2.4)
 	_set_lamp(_lamp_engine, occupied and (engine_cond < 45.0 or heat_c >= 105.0), Color(1.0, 0.16, 0.12), 2.6)
