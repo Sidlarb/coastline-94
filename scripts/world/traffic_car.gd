@@ -377,7 +377,7 @@ func _tick_fender_recover(delta: float) -> void:
 		return
 
 	if _recover_timer <= 0.0:
-		var player_car: Node3D = get_tree().get_first_node_in_group("player_vehicle") as Node3D
+		var player_car: Node3D = GameState.get_active_vehicle(global_position) as Node3D
 		var clear_of_player: bool = (player_car == null or player_car.global_position.distance_to(global_position) > 6.5)
 		if clear_of_player:
 			_dist = proj_d
@@ -481,7 +481,7 @@ func reset_to_cruise() -> void:
 
 func _evaluate_player_hazard() -> Dictionary:
 	var result: Dictionary = {"yield": false, "dodge": 0.0, "fwd_dist": 999.0}
-	var player_car: Node3D = get_tree().get_first_node_in_group("player_vehicle") as Node3D
+	var player_car: Node3D = GameState.get_active_vehicle(global_position) as Node3D
 	if player_car == null:
 		return result
 	var to_player: Vector3 = player_car.global_position - global_position
@@ -571,7 +571,7 @@ func _get_listener_position() -> Vector3:
 	var cam: Camera3D = get_viewport().get_camera_3d()
 	if is_instance_valid(cam):
 		return cam.global_position
-	var player_car: Node3D = get_tree().get_first_node_in_group("player_vehicle") as Node3D
+	var player_car: Node3D = GameState.get_active_vehicle(global_position) as Node3D
 	if is_instance_valid(player_car):
 		return player_car.global_position
 	return Vector3.ZERO
@@ -788,7 +788,7 @@ func _update_high_beam_reaction(delta: float) -> void:
 		if _angry_horn_timer <= 0.0 and _horn_audio_3d != null and _horn_audio_3d.stream == _sustained_horn_stream:
 			_horn_audio_3d.stop()
 
-	var player_car: Node3D = get_tree().get_first_node_in_group("player_vehicle") as Node3D
+	var player_car: Node3D = GameState.get_active_vehicle(global_position) as Node3D
 	var exposed: bool = false
 	if player_car != null and crash_state == "cruising":
 		var hl_mode_var: Variant = player_car.get("headlight_mode")

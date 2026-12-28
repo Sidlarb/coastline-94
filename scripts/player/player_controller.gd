@@ -146,7 +146,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if not is_pushing_car and not GameState.is_seated_on_bench:
 		if event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo and (event as InputEventKey).keycode == KEY_BACKSPACE:
-			var rec_car: CarController = get_tree().get_first_node_in_group("player_vehicle") as CarController
+			var rec_car: CarController = GameState.get_active_vehicle(global_position)
 			if rec_car != null:
 				rec_car.recover_to_nearest_road(self)
 				get_viewport().set_input_as_handled()
@@ -263,7 +263,7 @@ func _physics_process(delta: float) -> void:
 
 	# Lightweight void-fall rescue safety net
 	if global_position.y < -18.0:
-		var rescue_car: CarController = get_tree().get_first_node_in_group("player_vehicle") as CarController
+		var rescue_car: CarController = GameState.get_active_vehicle(global_position)
 		if rescue_car != null and rescue_car.global_position.y < -15.0:
 			rescue_car.recover_to_nearest_road(self)
 		elif rescue_car != null:
@@ -326,7 +326,7 @@ func _update_interaction(delta: float) -> void:
 	var held_upg_id: String = ""
 	if _held_item is UpgradePart:
 		held_upg_id = (_held_item as UpgradePart).upgrade_id
-	var player_car: Node = get_tree().get_first_node_in_group("player_vehicle")
+	var player_car: Node = GameState.get_active_vehicle(global_position)
 	if player_car != null and player_car.has_method("set_held_upgrade_hint"):
 		player_car.call("set_held_upgrade_hint", held_upg_id)
 	if active_nozzle_kind != "":
@@ -436,7 +436,7 @@ func _trigger_interact(target: Node) -> void:
 		item.pickup(_hold_point)
 		AudioManager.play_sfx("box_pickup", -8.0, 1.0)
 		if was_in_trunk:
-			var car: Node = get_tree().get_first_node_in_group("player_vehicle")
+			var car: Node = GameState.get_active_vehicle(global_position)
 			if car != null and car.has_method("notify_cargo_removed"):
 				car.call("notify_cargo_removed")
 	elif target is RoadGearItem:
@@ -457,7 +457,7 @@ func _trigger_interact(target: Node) -> void:
 		gear.pickup(_hold_point)
 		AudioManager.play_sfx("box_pickup", -8.0, 1.08)
 		if was_gear_in_trunk:
-			var car_g: Node = get_tree().get_first_node_in_group("player_vehicle")
+			var car_g: Node = GameState.get_active_vehicle(global_position)
 			if car_g != null and car_g.has_method("notify_cargo_removed"):
 				car_g.call("notify_cargo_removed")
 	elif target is UpgradePart:

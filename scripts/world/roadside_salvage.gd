@@ -115,11 +115,11 @@ func interact(_player: Node3D) -> void:
 				GameState.jerrycan_fuel += add_can
 				var rem: float = 6.0 - add_can
 				if rem > 0.1:
-					var car: CarController = get_tree().get_first_node_in_group("player_vehicle") as CarController
+					var car: CarController = GameState.get_active_vehicle(global_position)
 					if car != null:
 						car.add_fuel(rem)
 			else:
-				var car2: CarController = get_tree().get_first_node_in_group("player_vehicle") as CarController
+				var car2: CarController = GameState.get_active_vehicle(global_position)
 				if car2 != null:
 					car2.add_fuel(6.0)
 			AudioManager.play_sfx("glug", -5.5, 1.0)
@@ -130,7 +130,7 @@ func interact(_player: Node3D) -> void:
 			AudioManager.play_sfx("cash", -5.0, 1.05)
 			GameState.show_toast("Found hidden cash tin (+$%d)!" % amt)
 		"repair_kit":
-			var car3: CarController = get_tree().get_first_node_in_group("player_vehicle") as CarController
+			var car3: CarController = GameState.get_active_vehicle(global_position)
 			if car3 != null:
 				car3.engine_condition = minf(100.0, car3.engine_condition + 30.0)
 				GameState.car_condition = car3.engine_condition

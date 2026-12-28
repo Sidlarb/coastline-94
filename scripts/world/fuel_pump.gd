@@ -25,12 +25,16 @@ func _process(delta: float) -> void:
 
 
 func _get_nearby_car() -> CarController:
-	var car: CarController = get_tree().get_first_node_in_group("player_vehicle") as CarController
-	if car == null:
-		return null
-	if car.global_position.distance_to(global_position) > max_car_distance:
-		return null
-	return car
+	var best: CarController = null
+	var best_d: float = max_car_distance
+	for node: Node in get_tree().get_nodes_in_group("player_vehicle"):
+		if node is CarController:
+			var c: CarController = node as CarController
+			var d: float = c.global_position.distance_to(global_position)
+			if d <= best_d:
+				best_d = d
+				best = c
+	return best
 
 
 func get_interaction_prompt() -> String:

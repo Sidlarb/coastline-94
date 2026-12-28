@@ -3,6 +3,10 @@ extends RigidBody3D
 
 enum DriveType { RWD, FWD, AWD }
 
+@export var car_spec_id: String = "wagon"
+var car_spec: CarSpec = null
+var _custom_paint_applied: bool = false
+var _spec_wheel_scene: PackedScene = null
 @export var drive_type: DriveType = DriveType.RWD
 @export var base_mass: float = 1150.0
 @export var rest_length: float = 0.50
@@ -290,6 +294,8 @@ func _ready() -> void:
 	for pivot: Node3D in _wheel_pivots:
 		_wheel_meshes.append(pivot.get_node("SpinMesh") as Node3D)
 
+	_apply_car_spec()
+
 	fuel = clampf(GameState.car_fuel, 0.0, max_fuel)
 	engine_condition = clampf(GameState.car_condition, 10.0, 100.0)
 	trip_odometer_km = maxf(0.0, GameState.trip_odometer_km)
@@ -326,7 +332,8 @@ func _ready() -> void:
 	_cockpit_highlight_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_cockpit_highlight_mat.albedo_color = Color(1.0, 0.86, 0.44, 0.16)
 	_cockpit_highlight_mat.render_priority = 2
-	_apply_car_paint(GameState.car_paint_id)
+	if car_spec_id == "wagon":
+		_apply_car_paint(GameState.car_paint_id)
 	_apply_dashboard_charm(GameState.has_dashboard_charm)
 	_apply_fuzzy_dice(GameState.has_fuzzy_dice)
 	_apply_sticker_pack(GameState.has_sticker_pack)
@@ -451,9 +458,10 @@ func _process(delta: float) -> void:
 	if _enter_exit_cooldown > 0.0:
 		_enter_exit_cooldown = maxf(0.0, _enter_exit_cooldown - delta)
 
-	# Smooth animated hinges (-2.35 rad lifts tailgate high above standing eye-level, just like real wagon gas struts)
+	# Smooth animated hinges (-2.35 rad lifts tailgate high above standing eye-level; sedan trunk opens -0.95 rad)
 	var trunk_propped: bool = (not is_trunk_open) and _has_long_trunk_cargo()
-	var target_trunk_x: float = -2.35 if is_trunk_open else (-0.62 if trunk_propped else 0.0)
+	var open_trunk_ang: float = -car_spec.trunk_open_angle_x if (car_spec != null and car_spec.spec_id == "touring_sedan") else -2.35
+	var target_trunk_x: float = open_trunk_ang if is_trunk_open else (-0.62 if trunk_propped else 0.0)
 	var target_hood_x: float = 1.08 if is_hood_open else 0.0
 	_trunk_lid_pivot.rotation.x = lerpf(_trunk_lid_pivot.rotation.x, target_trunk_x, clampf(delta * 7.5, 0.0, 1.0))
 	_hood_pivot.rotation.x = lerpf(_hood_pivot.rotation.x, target_hood_x, clampf(delta * 7.5, 0.0, 1.0))
@@ -913,8 +921,10 @@ func _physics_process(delta: float) -> void:
 					wheel_on_dirt = true
 					wheel_in_mud = true
 					any_on_dirt = true
-					surface_mu = 0.34 + (0.16 if tires_lv >= 2 else 0.0) + dirt_mu_bonus * 0.5 + (0.18 if drive_type == DriveType.AWD else 0.0)
-					surface_roll_drag = 34.0 * (0.68 if drive_type == DriveType.AWD else 1.0) * (0.82 if susp_lv >= 2 else 1.0)
+					var spec_mg: float = car_spec.mud_grip_mult if car_spec != null else 1.0
+					var spec_md: float = car_spec.mud_drag_mult if car_spec != null else 1.0
+					surface_mu = (0.34 + (0.16 if tires_lv >= 2 else 0.0) + dirt_mu_bonus * 0.5 + (0.18 if drive_type == DriveType.AWD else 0.0)) * spec_mg
+					surface_roll_drag = 34.0 * spec_md * (0.68 if drive_type == DriveType.AWD else 1.0) * (0.82 if susp_lv >= 2 else 1.0)
 				elif hit_node.is_in_group("surface_water_ford"):
 					cur_water_wheels += 1
 					surface_mu = 0.62 + (0.08 if tires_lv >= 2 else 0.0) + (0.08 if drive_type == DriveType.AWD else 0.0)
@@ -1130,7 +1140,8 @@ func _physics_process(delta: float) -> void:
 
 	if is_on_washboard and car_speed > 13.5:
 		_washboard_phase += delta * car_speed * 2.4
-		var wf: float = clampf((car_speed - 13.5) / 10.0, 0.0, 1.0) * (0.55 if susp_lv >= 2 else 1.0)
+		var spec_wb: float = car_spec.washboard_mult if car_spec != null else 1.0
+		var wf: float = clampf((car_speed - 13.5) / 10.0, 0.0, 1.0) * (0.55 if susp_lv >= 2 else 1.0) * spec_wb
 		apply_central_force(up_dir * sin(_washboard_phase) * 3400.0 * wf)
 		apply_torque(up_dir * cos(_washboard_phase * 0.65) * 420.0 * wf)
 		if is_occupied and _washboard_sfx_cd <= 0.0:
@@ -1146,7 +1157,8 @@ func _physics_process(delta: float) -> void:
 					item_wb.apply_jolt(delta * 8.0 * wf)
 
 	if mud_wheel_count >= 2 and car_speed > 0.25:
-		var mud_visc: float = 210.0 * (0.58 if drive_type == DriveType.AWD else 1.0) * (0.76 if susp_lv >= 2 else 1.0) * (0.82 if tires_lv >= 2 else 1.0)
+		var spec_mud_d: float = car_spec.mud_drag_mult if car_spec != null else 1.0
+		var mud_visc: float = 210.0 * spec_mud_d * (0.58 if drive_type == DriveType.AWD else 1.0) * (0.76 if susp_lv >= 2 else 1.0) * (0.82 if tires_lv >= 2 else 1.0)
 		var horiz_mv: Vector3 = Vector3(linear_velocity.x, 0.0, linear_velocity.z)
 		apply_central_force(-horiz_mv * mud_visc)
 
@@ -1181,7 +1193,7 @@ func _physics_process(delta: float) -> void:
 				_sizzle_player.play()
 			if is_occupied:
 				GameState.show_toast("*TSSSS!* Cool stream water is rapidly cooling the engine!")
-		if is_occupied and car_speed > 7.8 and _water_sputter_cd <= 0.0:
+		if is_occupied and car_speed > (7.8 + (car_spec.stream_clearance_bonus * 12.0 if car_spec != null else 0.0)) and _water_sputter_cd <= 0.0:
 			_sputter_timer = maxf(_sputter_timer, 1.15)
 			_water_sputter_cd = 5.0
 			engine_heat = minf(108.0, engine_heat + 3.5)
@@ -1564,6 +1576,7 @@ func get_part_prompt(action: String) -> String:
 
 
 func interact_part(action: String, player: Node3D) -> void:
+	GameState.set_active_vehicle(self)
 	match action:
 		"enter_car":
 			enter_car(player)
@@ -1796,16 +1809,20 @@ func _recalculate_performance_stats() -> void:
 	var has_gbx: bool = int(upgrade_levels.get("gearbox", 1)) >= 2
 	var has_exh: bool = int(upgrade_levels.get("exhaust", 1)) >= 2
 
-	peak_engine_torque = (275.0 if has_engine else 210.0) + (14.0 if has_exh else 0.0)
+	var base_t: float = car_spec.peak_engine_torque if car_spec != null else 210.0
+	var base_s: float = car_spec.max_forward_speed if car_spec != null else 30.5
+	var base_cool: float = car_spec.cooling_efficiency_base if car_spec != null else 1.0
+	var base_eco: float = car_spec.fuel_economy_mult if car_spec != null else 1.0
+	peak_engine_torque = base_t + (65.0 if has_engine else 0.0) + (14.0 if has_exh else 0.0)
 	redline_rpm = 6500.0 if has_engine else 6000.0
 	if has_gbx:
 		gear_ratios = [3.55, 2.38, 1.68, 1.24, 0.94]
 	else:
 		gear_ratios = [3.55, 2.38, 1.72, 1.32]
-	max_forward_speed = 30.5 + (5.0 if has_engine else 0.0) + (3.0 if has_gbx else 0.0)
-	cooling_efficiency = 1.65 if has_rad else 1.0
+	max_forward_speed = base_s + (5.0 if has_engine else 0.0) + (3.0 if has_gbx else 0.0)
+	cooling_efficiency = base_cool * (1.65 if has_rad else 1.0)
 	wear_rate_multiplier = 0.72 if has_rad else 1.0
-	fuel_economy_multiplier = 0.86 if has_gbx else 1.0
+	fuel_economy_multiplier = base_eco * (0.86 if has_gbx else 1.0)
 	exhaust_level = 2 if has_exh else 1
 
 	if _upgraded_manifold != null:
@@ -1895,6 +1912,7 @@ func enter_car(player: Node3D) -> void:
 	_enter_exit_cooldown = 0.30
 	_driver = player
 	is_occupied = true
+	GameState.set_active_vehicle(self)
 	handbrake_on = false
 	is_door_l_open = false
 	is_door_r_open = false
@@ -1977,7 +1995,7 @@ func _activate_current_camera() -> void:
 
 func _bind_glb_materials() -> void:
 	_body_paint_mats.clear()
-	var base_col: Color = GameState.get_paint_color(GameState.car_paint_id)
+	var base_col: Color = car_spec.default_paint_color if (car_spec != null and car_spec_id != "wagon") else GameState.get_paint_color(GameState.car_paint_id)
 	var body_mat: ShaderMaterial = _make_paint_wear_mat(base_col, 0.0)
 	var hood_mat: ShaderMaterial = _make_paint_wear_mat(base_col, 0.56)
 	var gate_mat: ShaderMaterial = _make_paint_wear_mat(base_col, 1.04)
@@ -2100,24 +2118,24 @@ func _build_rally_light_bar() -> void:
 		return
 	_rally_bar_node = MODEL_RALLY_BAR.instantiate() as Node3D
 	_rally_bar_node.name = "RallyLightBar"
-	_rally_bar_node.visible = int(upgrade_levels.get("headlights", 1)) >= 2
+	_rally_bar_node.visible = (car_spec_id == "wagon") and int(upgrade_levels.get("headlights", 1)) >= 2
 	visuals.add_child(_rally_bar_node)
 
 
 func _apply_rally_bar_visibility() -> void:
 	if _rally_bar_node != null:
-		_rally_bar_node.visible = int(upgrade_levels.get("headlights", 1)) >= 2
+		_rally_bar_node.visible = (car_spec_id == "wagon") and int(upgrade_levels.get("headlights", 1)) >= 2
 
 
 func apply_wheel_style(style_id: String) -> void:
-	var scene_res: PackedScene = MODEL_WHEEL_STEELIE
+	var scene_res: PackedScene = _spec_wheel_scene if _spec_wheel_scene != null else MODEL_WHEEL_STEELIE
 	match style_id:
 		"alloy5":
 			scene_res = MODEL_WHEEL_ALLOY5
 		"rally_black":
 			scene_res = MODEL_WHEEL_RALLY_BLACK
 		_:
-			scene_res = MODEL_WHEEL_STEELIE
+			scene_res = _spec_wheel_scene if _spec_wheel_scene != null else MODEL_WHEEL_STEELIE
 	for i: int in range(_wheel_meshes.size()):
 		var spin: Node3D = _wheel_meshes[i]
 		if spin == null:
@@ -2371,6 +2389,9 @@ func _build_dashboard_charm() -> void:
 
 
 func _apply_car_paint(paint_id: String) -> void:
+	if car_spec_id != "wagon" and GameState.get_active_vehicle() != self and not _custom_paint_applied:
+		return
+	_custom_paint_applied = true
 	var target_col: Color = GameState.get_paint_color(paint_id)
 	for sm: ShaderMaterial in _body_paint_mats:
 		sm.set_shader_parameter("paint_color", target_col)
@@ -2537,7 +2558,7 @@ func _build_dashboard_cluster() -> void:
 		return
 	_dashboard_cluster = DASHBOARD_CLUSTER_SCRIPT.new() as Node3D
 	_dashboard_cluster.name = "DashboardCluster"
-	_dashboard_cluster.position = Vector3(-0.36, 0.580, -0.506)
+	_dashboard_cluster.position = car_spec.dashboard_cluster_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(-0.36, 0.580, -0.506)
 	_dashboard_cluster.rotation = Vector3(-0.20, 0.0, 0.0)
 	visuals.add_child(_dashboard_cluster)
 
@@ -2942,7 +2963,7 @@ func _polish_rearview_mirror() -> void:
 		return
 	var mir_root: Node3D = Node3D.new()
 	mir_root.name = "RearviewMirrorMount"
-	mir_root.position = Vector3(0.0, 0.99, -0.49)
+	mir_root.position = car_spec.rearview_mirror_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.0, 0.99, -0.49)
 	visuals.add_child(mir_root)
 	var dark_mat: StandardMaterial3D = StandardMaterial3D.new()
 	dark_mat.albedo_color = Color(0.11, 0.12, 0.13)
@@ -2972,10 +2993,12 @@ func _polish_rearview_mirror() -> void:
 func _build_brake_bounce_light() -> void:
 	# Strictly rearward-facing SpotLight3Ds outside rear lenses so ZERO red light bleeds into trunk or cabin!
 	_brake_bounce_light = null
-	for side_cfg: Array in [["BrakeSpotL", -0.71], ["BrakeSpotR", 0.71]]:
+	var bl_pos: Vector3 = car_spec.brake_spot_l_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(-0.71, 0.36, 2.38)
+	var br_pos: Vector3 = car_spec.brake_spot_r_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.71, 0.36, 2.38)
+	for side_cfg: Array in [["BrakeSpotL", bl_pos, -1.0], ["BrakeSpotR", br_pos, 1.0]]:
 		var sp: SpotLight3D = SpotLight3D.new()
 		sp.name = String(side_cfg[0])
-		sp.position = Vector3(float(side_cfg[1]), 0.36, 2.38)
+		sp.position = side_cfg[1] as Vector3
 		sp.rotation_degrees = Vector3(-16.0, 180.0, 0.0)
 		sp.light_color = Color(1.0, 0.10, 0.06)
 		sp.light_energy = 0.0
@@ -2984,7 +3007,7 @@ func _build_brake_bounce_light() -> void:
 		sp.spot_attenuation = 1.5
 		sp.shadow_enabled = false
 		add_child(sp)
-		if float(side_cfg[1]) < 0.0:
+		if float(side_cfg[2]) < 0.0:
 			_brake_spot_l = sp
 		else:
 			_brake_spot_r = sp
@@ -2993,9 +3016,10 @@ func _build_brake_bounce_light() -> void:
 func _build_interior_door_latch() -> void:
 	if _door_pivot_l == null:
 		return
+	var latch_pos: Vector3 = car_spec.door_latch_local_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.098, 0.145, 0.24)
 	var latch_root: Node3D = Node3D.new()
 	latch_root.name = "InteriorDoorLatchL"
-	latch_root.position = Vector3(0.098, 0.145, 0.24)
+	latch_root.position = latch_pos
 	_door_pivot_l.add_child(latch_root)
 
 	var bezel_mat: StandardMaterial3D = StandardMaterial3D.new()
@@ -3032,7 +3056,7 @@ func _build_interior_door_latch() -> void:
 	_interior_latch_area = InteractablePart.new()
 	_interior_latch_area.name = "InteractDoorLatchL"
 	_interior_latch_area.part_action = "toggle_door_l_latch"
-	_interior_latch_area.position = Vector3(0.118, 0.145, 0.24)
+	_interior_latch_area.position = latch_pos + Vector3(0.02, 0.0, 0.0)
 	_interior_latch_area.collision_layer = 0
 	_interior_latch_area.collision_mask = 0
 	_interior_latch_shape = CollisionShape3D.new()
@@ -3065,28 +3089,30 @@ func _build_working_mirrors() -> void:
 			140.0
 		)
 	if _door_pivot_l != null:
+		var ml_pos: Vector3 = car_spec.mirror_l_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(-0.108, 0.335, 0.198)
 		_add_mirror_unit(
 			"SideMirrorL",
 			_door_pivot_l,
-			Vector3(-0.108, 0.335, 0.198),
+			ml_pos,
 			Vector3(0.0, 2.0, 0.0),
 			Vector2(0.096, 0.068),
 			_door_pivot_l,
-			Vector3(-0.12, 0.335, 0.22),
+			ml_pos + Vector3(-0.012, 0.0, 0.022),
 			Vector3(-2.0, 174.0, 0.0),
 			Vector2i(256, 160),
 			56.0,
 			130.0
 		)
 	if _door_pivot_r != null:
+		var mr_pos: Vector3 = car_spec.mirror_r_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.108, 0.335, 0.198)
 		_add_mirror_unit(
 			"SideMirrorR",
 			_door_pivot_r,
-			Vector3(0.108, 0.335, 0.198),
+			mr_pos,
 			Vector3(0.0, -2.0, 0.0),
 			Vector2(0.096, 0.068),
 			_door_pivot_r,
-			Vector3(0.12, 0.335, 0.22),
+			mr_pos + Vector3(0.012, 0.0, 0.022),
 			Vector3(-2.0, -174.0, 0.0),
 			Vector2i(256, 160),
 			56.0,
@@ -3513,7 +3539,7 @@ func _build_fuel_cap_interactable() -> void:
 	_interact_fuel_cap = InteractablePart.new()
 	_interact_fuel_cap.name = "InteractFuelCap"
 	_interact_fuel_cap.part_action = "refuel_cap"
-	_interact_fuel_cap.position = Vector3(0.86, 0.56, 1.88)
+	_interact_fuel_cap.position = car_spec.fuel_cap_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.86, 0.56, 1.88)
 	var col: CollisionShape3D = CollisionShape3D.new()
 	var bs: BoxShape3D = BoxShape3D.new()
 	bs.size = Vector3(0.46, 0.56, 0.56)
@@ -3557,27 +3583,33 @@ func _build_performance_upgrade_nodes() -> void:
 	if chassis == null:
 		chassis = self
 
+	var eb_off: Vector3 = car_spec.engine_bay_offset if (car_spec != null and car_spec_id != "wagon") else Vector3.ZERO
+	var eb_scl: Vector3 = car_spec.engine_bay_scale if (car_spec != null and car_spec_id != "wagon") else Vector3.ONE
+
 	_turbo_manifold_node = MODEL_PART_TURBO.instantiate() as Node3D
 	_turbo_manifold_node.name = "InstalledTurboManifold"
-	_turbo_manifold_node.position = Vector3(0.0, 0.415, -1.62)
+	_turbo_manifold_node.position = eb_off + Vector3(0.0, 0.415 * eb_scl.y, -1.62 * eb_scl.z)
+	_turbo_manifold_node.scale = eb_scl
 	_turbo_manifold_node.visible = false
 	chassis.add_child(_turbo_manifold_node)
 
 	_alu_radiator_node = MODEL_PART_RADIATOR.instantiate() as Node3D
 	_alu_radiator_node.name = "InstalledAluRadiator"
-	_alu_radiator_node.position = Vector3(0.0, 0.345, -2.09)
+	_alu_radiator_node.position = eb_off + Vector3(0.0, 0.345 * eb_scl.y, -2.09 * eb_scl.z)
+	_alu_radiator_node.scale = eb_scl
 	_alu_radiator_node.visible = false
 	chassis.add_child(_alu_radiator_node)
 
 	_gearbox_5spd_node = MODEL_PART_GEARBOX.instantiate() as Node3D
 	_gearbox_5spd_node.name = "InstalledGearbox5Spd"
-	_gearbox_5spd_node.position = Vector3(0.0, 0.29, -1.08)
+	_gearbox_5spd_node.position = eb_off + Vector3(0.0, 0.29 * eb_scl.y, -1.08 * eb_scl.z)
+	_gearbox_5spd_node.scale = eb_scl
 	_gearbox_5spd_node.visible = false
 	chassis.add_child(_gearbox_5spd_node)
 
 	_sport_exhaust_node = MODEL_PART_EXHAUST.instantiate() as Node3D
 	_sport_exhaust_node.name = "InstalledSportExhaust"
-	_sport_exhaust_node.position = Vector3(0.44, 0.064, 2.28)
+	_sport_exhaust_node.position = car_spec.exhaust_slot_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.44, 0.064, 2.28)
 	_sport_exhaust_node.visible = false
 	chassis.add_child(_sport_exhaust_node)
 
@@ -3692,9 +3724,10 @@ func _build_driver_window_controls() -> void:
 		_driver_window_base_pos = _driver_window_glass.position
 
 	# Retro 90s power-window rocker switch mounted flush on driver door armrest
+	var sw_pos: Vector3 = car_spec.window_switch_local_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.112, 0.030, 0.34)
 	var switch_mount: Node3D = Node3D.new()
 	switch_mount.name = "DriverWindowSwitchMount"
-	switch_mount.position = Vector3(0.112, 0.030, 0.34)
+	switch_mount.position = sw_pos
 	switch_mount.rotation.z = -0.18
 	_door_pivot_l.add_child(switch_mount)
 
@@ -3747,7 +3780,7 @@ func _build_driver_window_controls() -> void:
 	_window_switch_area = InteractablePart.new()
 	_window_switch_area.name = "InteractDriverWindowSwitch"
 	_window_switch_area.part_action = "driver_window_switch"
-	_window_switch_area.position = Vector3(0.130, 0.035, 0.34)
+	_window_switch_area.position = sw_pos + Vector3(0.018, 0.005, 0.0)
 	_window_switch_area.collision_layer = 16
 	_window_switch_area.collision_mask = 0
 	_window_switch_shape = CollisionShape3D.new()
@@ -3871,3 +3904,143 @@ func _update_driver_window(delta: float) -> void:
 			if _window_was_moving and _window_motor_player.volume_db <= -55.0:
 				_window_motor_player.stop()
 	_window_was_moving = moving
+
+
+func _replace_child_glb(parent_node: Node, old_name: String, scene_path: String) -> Node3D:
+	if parent_node == null or scene_path.is_empty():
+		return null
+	var packed: PackedScene = load(scene_path) as PackedScene
+	if packed == null:
+		push_warning("CarSpec could not load model: %s" % scene_path)
+		return null
+	var old_node: Node = parent_node.get_node_or_null(old_name)
+	if old_node != null:
+		parent_node.remove_child(old_node)
+		old_node.queue_free()
+	var inst: Node3D = packed.instantiate() as Node3D
+	inst.name = old_name
+	parent_node.add_child(inst)
+	return inst
+
+
+func _apply_car_spec() -> void:
+	car_spec = CarSpec.create_spec(car_spec_id)
+	drive_type = car_spec.default_drive_type as DriveType
+	base_mass = car_spec.base_mass
+	mass = base_mass
+	center_of_mass = car_spec.center_of_mass
+	rest_length = car_spec.rest_length
+	wheel_radius = car_spec.wheel_radius
+	spring_stiffness = car_spec.spring_stiffness
+	bump_damping = car_spec.bump_damping
+	rebound_damping = car_spec.rebound_damping
+	anti_roll_stiffness = car_spec.anti_roll_stiffness
+	max_steer_angle = car_spec.max_steer_angle
+	peak_engine_torque = car_spec.peak_engine_torque
+	max_forward_speed = car_spec.max_forward_speed
+	front_mu_lat = car_spec.front_mu_lat
+	rear_mu_lat = car_spec.rear_mu_lat
+	front_mu_long = car_spec.front_mu_long
+	rear_mu_long = car_spec.rear_mu_long
+	max_fuel = car_spec.max_fuel
+	fuel_economy_multiplier = car_spec.fuel_economy_mult
+	cooling_efficiency = car_spec.cooling_efficiency_base
+
+	if car_spec_id == "wagon":
+		return
+
+	_spec_wheel_scene = load(car_spec.wheel_model_path) as PackedScene
+
+	var visuals: Node3D = get_node_or_null("ChassisVisuals") as Node3D
+	if visuals != null:
+		_replace_child_glb(visuals, "WagonBodyModel", car_spec.body_model_path)
+		var eb: Node3D = visuals.get_node_or_null("WagonEngineBayModel") as Node3D
+		if eb != null:
+			eb.position = car_spec.engine_bay_offset
+			eb.scale = car_spec.engine_bay_scale
+		var eng_blk: Node3D = visuals.get_node_or_null("EngineBlockMesh") as Node3D
+		if eng_blk != null:
+			eng_blk.position = car_spec.engine_block_pos
+
+	if _hood_pivot != null:
+		_hood_pivot.position = car_spec.hood_pivot_pos
+		_replace_child_glb(_hood_pivot, "WagonHoodModel", car_spec.hood_model_path)
+		if _interact_hood != null:
+			_interact_hood.position = car_spec.hood_interact_offset
+			var hcs: CollisionShape3D = _interact_hood.get_node_or_null("CollisionShape3D") as CollisionShape3D
+			if hcs != null and hcs.shape is BoxShape3D:
+				(hcs.shape as BoxShape3D).size = car_spec.hood_col_size
+
+	if _trunk_lid_pivot != null:
+		_trunk_lid_pivot.position = car_spec.trunk_pivot_pos
+		_replace_child_glb(_trunk_lid_pivot, "WagonTailgateModel", car_spec.trunk_model_path)
+		if _interact_trunk != null:
+			_interact_trunk.position = car_spec.trunk_interact_offset
+
+	if _door_pivot_l != null:
+		_door_pivot_l.position = car_spec.door_l_pivot_pos
+		_replace_child_glb(_door_pivot_l, "DoorFLModel", car_spec.door_fl_model_path)
+	if _door_pivot_r != null:
+		_door_pivot_r.position = car_spec.door_r_pivot_pos
+		_replace_child_glb(_door_pivot_r, "DoorFRModel", car_spec.door_fr_model_path)
+
+	for i: int in range(mini(_wheel_rays.size(), car_spec.wheel_positions.size())):
+		var wp: Vector3 = car_spec.wheel_positions[i]
+		_wheel_rays[i].position = Vector3(wp.x, car_spec.wheel_ray_y, wp.z)
+		_wheel_rays[i].target_position = Vector3(0.0, -car_spec.wheel_ray_length, 0.0)
+		_wheel_pivots[i].position = Vector3(wp.x, car_spec.wheel_mesh_y, wp.z)
+
+	if _headlight_left != null:
+		_headlight_left.position = car_spec.headlight_l_pos
+	if _headlight_right != null:
+		_headlight_right.position = car_spec.headlight_r_pos
+	if _cockpit_camera != null:
+		_cockpit_camera.position = car_spec.cockpit_cam_pos
+	if _steering_wheel != null:
+		_steering_wheel.position = car_spec.steering_wheel_pos
+	if _interact_seat_l != null:
+		_interact_seat_l.position = car_spec.seat_l_pos
+	if _interact_seat_r != null:
+		_interact_seat_r.position = car_spec.seat_r_pos
+	if _exit_left != null:
+		_exit_left.position = car_spec.exit_l_pos
+	if _exit_right != null:
+		_exit_right.position = car_spec.exit_r_pos
+	if _interact_push_door_l != null:
+		_interact_push_door_l.position = car_spec.push_door_l_pos
+	if _interact_push_rear != null:
+		_interact_push_rear.position = car_spec.push_rear_pos
+	var ipf: Node3D = get_node_or_null("InteractPushFront") as Node3D
+	if ipf != null:
+		ipf.position = car_spec.push_front_pos
+	if _trunk_zone != null:
+		_trunk_zone.position = car_spec.trunk_zone_pos
+		var tcs: CollisionShape3D = _trunk_zone.get_node_or_null("CollisionShape3D") as CollisionShape3D
+		if tcs != null and tcs.shape is BoxShape3D:
+			(tcs.shape as BoxShape3D).size = car_spec.trunk_zone_size
+	if _interact_engine_slot != null:
+		_interact_engine_slot.position = car_spec.engine_slot_pos
+	if _wiper_l != null:
+		_wiper_l.position = car_spec.wiper_l_pos
+	if _wiper_r != null:
+		_wiper_r.position = car_spec.wiper_r_pos
+	if _roof_rack_visuals != null:
+		_roof_rack_visuals.position = car_spec.roof_rack_pos
+	if _roof_cargo_zone != null:
+		_roof_cargo_zone.position = car_spec.roof_cargo_pos
+
+	var col_floor: CollisionShape3D = get_node_or_null("ColFloor") as CollisionShape3D
+	if col_floor != null and col_floor.shape is BoxShape3D:
+		col_floor.position = car_spec.chassis_floor_pos
+		(col_floor.shape as BoxShape3D).size = car_spec.chassis_floor_size
+	var col_eng: CollisionShape3D = get_node_or_null("ColEngineBay") as CollisionShape3D
+	if col_eng != null and col_eng.shape is BoxShape3D:
+		col_eng.position = car_spec.engine_col_pos
+		(col_eng.shape as BoxShape3D).size = car_spec.engine_col_size
+	var col_roof: CollisionShape3D = get_node_or_null("ColRoof") as CollisionShape3D
+	if col_roof != null and col_roof.shape is BoxShape3D:
+		col_roof.position = car_spec.roof_col_pos
+		(col_roof.shape as BoxShape3D).size = car_spec.roof_col_size
+	var col_lip: CollisionShape3D = get_node_or_null("ColTrunkLip") as CollisionShape3D
+	if col_lip != null:
+		col_lip.position = car_spec.trunk_lip_pos

@@ -82,6 +82,8 @@ var expedition_repairs_count: int = 0
 var _last_tel_fuel: float = -1.0
 var _was_overheating: bool = false
 var _loaded_world_snapshot: Dictionary = {}
+var active_vehicle: Node = null
+var active_car_spec_id: String = "wagon"
 var installed_upgrades: Dictionary = {
 	"engine": 1,
 	"radiator": 1,
@@ -431,11 +433,13 @@ func save_game(custom_path: String = "") -> bool:
 			var r_save: Variant = tree.current_scene.get("peninsula")
 			if r_save != null and "expedition_id" in r_save:
 				payload["expedition_id"] = str(r_save.get("expedition_id"))
-		var car_node: Node = tree.get_first_node_in_group("player_vehicle")
+		var car_node: Node = get_active_vehicle()
 		if car_node is CarController:
 			var car: CarController = car_node as CarController
 			car_fuel = car.fuel
 			car_condition = car.engine_condition
+			active_car_spec_id = car.car_spec_id
+			payload["car_spec_id"] = car.car_spec_id
 			payload["car_fuel"] = car.fuel
 			payload["car_condition"] = car.engine_condition
 			var cp: Vector3 = car.global_position
@@ -616,8 +620,17 @@ func apply_loaded_world_snapshot() -> void:
 					apply_transforms = false
 
 	if apply_transforms and _loaded_world_snapshot.has("car_pos"):
-		var car_node: Node = tree.get_first_node_in_group("player_vehicle")
+		var saved_spec_id: String = str(_loaded_world_snapshot.get("car_spec_id", ""))
+		var car_node: Node = null
+		if not saved_spec_id.is_empty():
+			for cn: Node in tree.get_nodes_in_group("player_vehicle"):
+				if cn is CarController and (cn as CarController).car_spec_id == saved_spec_id:
+					car_node = cn
+					break
+		if car_node == null:
+			car_node = get_active_vehicle()
 		if car_node is CarController:
+			set_active_vehicle(car_node)
 			var cp_arr: Array = _loaded_world_snapshot["car_pos"] as Array
 			var cr_arr: Array = _loaded_world_snapshot.get("car_rot", [0.0, 0.0, 0.0]) as Array
 			restored_car_pos = Vector3(float(cp_arr[0]), float(cp_arr[1]), float(cp_arr[2]))
@@ -638,7 +651,7 @@ func apply_loaded_world_snapshot() -> void:
 			var pn: CharacterBody3D = player_node as CharacterBody3D
 			var target_p: Vector3 = Vector3(float(pp_arr[0]), float(pp_arr[1]), float(pp_arr[2]))
 			if has_valid_car_pos and target_p.distance_to(restored_car_pos) > 45.0:
-				var car_ref: Node3D = tree.get_first_node_in_group("player_vehicle") as Node3D
+				var car_ref: Node3D = get_active_vehicle() as Node3D
 				if car_ref != null:
 					target_p = car_ref.global_transform * Vector3(3.4, 0.4, 1.5)
 			pn.global_position = target_p
@@ -749,3 +762,40 @@ func format_clock() -> String:
 	var hours: int = int(floor(wrapped))
 	var mins: int = int(floor((wrapped - float(hours)) * 60.0))
 	return "%02d:%02d" % [hours, mins]
+
+
+func set_active_vehicle(car: Node) -> void:
+	if is_instance_valid(car) and car is CarController:
+		active_vehicle = car
+		var c: CarController = car as CarController
+		active_car_spec_id = c.car_spec_id
+		car_fuel = c.fuel
+		car_condition = c.engine_condition
+
+
+func get_active_vehicle(near_pos: Vector3 = Vector3.INF) -> CarController:
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return null
+	var cars: Array[Node] = tree.get_nodes_in_group("player_vehicle")
+	for cn: Node in cars:
+		if is_instance_valid(cn) and cn is CarController and (cn as CarController).is_occupied:
+			return cn as CarController
+	if near_pos != Vector3.INF:
+		var best: CarController = null
+		var best_d: float = INF
+		for cn2: Node in cars:
+			if is_instance_valid(cn2) and cn2 is CarController:
+				var c2: CarController = cn2 as CarController
+				var d: float = c2.global_position.distance_to(near_pos)
+				if d < best_d:
+					best_d = d
+					best = c2
+		if best != null:
+			return best
+	if is_instance_valid(active_vehicle) and active_vehicle is CarController:
+		return active_vehicle as CarController
+	for cn3: Node in cars:
+		if is_instance_valid(cn3) and cn3 is CarController:
+			return cn3 as CarController
+	return null

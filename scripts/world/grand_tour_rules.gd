@@ -1542,7 +1542,8 @@ func _register_chunk_centerline(
 		if gallery_mode and d >= c_len * 0.16 and d <= c_len * 0.44:
 			flags |= 8
 		var stop_d_rel: float = absf(d - stop_dist) if has_stop else 9999.0
-		if has_stop and stop_d_rel < 24.0:
+		var stop_flag_rad: float = 40.0 if (has_stop and stop_dist <= 20.1 and d <= 75.0) else 24.0
+		if has_stop and stop_d_rel < stop_flag_rad:
 			flags |= 4
 		var town_d_rel: float = absf(d - town_dist_m) if has_town else 9999.0
 		if has_town and town_d_rel < 30.0:
@@ -1819,7 +1820,8 @@ func sample_world_terrain(wx: float, wz: float) -> Dictionary:
 	if is_stop:
 		var in_apron: bool = (lat_signed >= -15.0 and lat_signed <= 38.0)
 		if in_apron:
-			var fw: float = 1.0 - smoothstep(20.0, 34.0, _cl_stop_d[best_i])
+			var is_start_apron: bool = (wz > -75.0 and wz < 15.0)
+			var fw: float = (1.0 - smoothstep(32.0, 44.0, _cl_stop_d[best_i])) if is_start_apron else (1.0 - smoothstep(20.0, 34.0, _cl_stop_d[best_i]))
 			y = lerpf(y, ref_p.y - 0.32, clampf(fw, 0.0, 1.0))
 
 	# Flatten clean town plaza / tea garden terrace apron strictly BELOW flat hub elevation

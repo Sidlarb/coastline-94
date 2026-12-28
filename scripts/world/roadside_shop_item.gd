@@ -111,7 +111,7 @@ func interact(_player: Node3D) -> void:
 			AudioManager.play_sfx("sip", -7.0, 1.18)
 			GameState.show_toast("Crunchy salty road pretzels! Keeps you awake a bit longer.")
 		"duct_tape":
-			var car: CarController = get_tree().get_first_node_in_group("player_vehicle") as CarController
+			var car: CarController = GameState.get_active_vehicle(global_position)
 			if is_instance_valid(car) and car.engine_condition >= 98.5:
 				GameState.show_toast("Engine is already in great shape.")
 				return

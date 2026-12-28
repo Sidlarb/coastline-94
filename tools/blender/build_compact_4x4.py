@@ -1,0 +1,571 @@
+"""
+Coastline '94 — Procedural Retro Low-Poly Compact 90s 4x4 (Fiat Panda 4x4 / Lada Niva vibe)
+Exports modular glTF 2.0 (.glb) assets aligned to CarSpec "compact_4x4" pivots:
+  - assets/models/compact4x4_body.glb
+  - assets/models/compact4x4_hood.glb
+  - assets/models/compact4x4_tailgate.glb
+  - assets/models/compact4x4_door_fl.glb (includes child DriverWindowGlass)
+  - assets/models/compact4x4_door_fr.glb
+  - assets/models/compact4x4_wheel.glb (chunky knobby tire, radius 0.33 m, outer face -X)
+
+Coordinate mapping (Blender -> Godot export_yup=True):
+  Blender (bx, by, bz) -> Godot (gx, gy, gz) = (bx, bz, -by)
+  +X = Right | +Y = Front (Godot -Z) | +Z = Up (Godot +Y)
+"""
+
+import math
+import os
+import bmesh
+import bpy
+from mathutils import Euler, Matrix, Vector
+
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+BLEND_PATH = os.path.join(PROJECT_ROOT, "assets", "blender", "coastline94_compact4x4.blend")
+MODELS_DIR = os.path.join(PROJECT_ROOT, "assets", "models")
+AUDIT_DIR = os.environ.get(
+    "AUDIT_DIR",
+    r"C:\Users\SUHABAYAR\.gemini\antigravity\brain\b0b62916-2293-4f6c-85fb-2b601e175161\scratch",
+)
+AUDIT_PNG = os.path.join(AUDIT_DIR, "blender_compact4x4_audit.png")
+
+HOOD_PIVOT = Vector((0.0, 0.68, 0.66))
+TAILGATE_PIVOT = Vector((0.0, -1.72, 1.20))
+DOOR_FL_PIVOT = Vector((-0.74, 0.60, 0.36))
+DOOR_FR_PIVOT = Vector((0.74, 0.60, 0.36))
+WHEELS = [
+    ("FL", Vector((-0.75, 1.12, 0.04)), False),
+    ("FR", Vector((0.75, 1.12, 0.04)), True),
+    ("RL", Vector((-0.75, -1.12, 0.04)), False),
+    ("RR", Vector((0.75, -1.12, 0.04)), True),
+]
+WHEEL_RADIUS = 0.33
+
+
+def clear_scene() -> None:
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+
+
+def make_material(
+    name: str,
+    color: tuple[float, float, float, float],
+    roughness: float = 0.55,
+    metallic: float = 0.0,
+    alpha: float = 1.0,
+    emission_color: tuple[float, float, float, float] | None = None,
+    emission_strength: float = 0.0,
+) -> bpy.types.Material:
+    mat = bpy.data.materials.new(name=name)
+    mat.use_nodes = True
+    bsdf = next(n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+    bsdf.inputs["Base Color"].default_value = color
+    bsdf.inputs["Roughness"].default_value = roughness
+    bsdf.inputs["Metallic"].default_value = metallic
+    if "Alpha" in bsdf.inputs:
+        bsdf.inputs["Alpha"].default_value = alpha
+    if emission_color is not None and emission_strength > 0.0:
+        if "Emission Color" in bsdf.inputs:
+            bsdf.inputs["Emission Color"].default_value = emission_color
+        if "Emission Strength" in bsdf.inputs:
+            bsdf.inputs["Emission Strength"].default_value = emission_strength
+    if alpha < 1.0:
+        if hasattr(mat, "blend_method"):
+            try:
+                mat.blend_method = "BLEND"
+            except Exception:
+                pass
+        if hasattr(mat, "use_backface_culling"):
+            mat.use_backface_culling = False
+    mat.diffuse_color = color
+    return mat
+
+
+def create_materials() -> dict[str, bpy.types.Material]:
+    return {
+        "body": make_material("Mat_Body", (0.78, 0.60, 0.16, 1.0), roughness=0.46, metallic=0.10),
+        "trim": make_material("Mat_Trim", (0.86, 0.83, 0.74, 1.0), roughness=0.62, metallic=0.02),
+        "dark": make_material("Mat_Dark", (0.14, 0.14, 0.16, 1.0), roughness=0.90, metallic=0.04),
+        "chrome": make_material("Mat_Chrome", (0.82, 0.84, 0.86, 1.0), roughness=0.28, metallic=0.86),
+        "glass": make_material("Mat_Glass", (0.46, 0.70, 0.78, 1.0), roughness=0.10, metallic=0.08, alpha=0.34),
+        "interior": make_material("Mat_Interior", (0.34, 0.30, 0.24, 1.0), roughness=0.92),
+        "carpet": make_material("Mat_Carpet", (0.13, 0.13, 0.13, 1.0), roughness=0.96),
+        "headlight": make_material(
+            "Mat_Headlight",
+            (0.96, 0.93, 0.80, 1.0),
+            roughness=0.18,
+            emission_color=(1.0, 0.92, 0.72, 1.0),
+            emission_strength=0.28,
+        ),
+        "taillight": make_material(
+            "Mat_Taillight",
+            (0.78, 0.12, 0.11, 1.0),
+            roughness=0.24,
+            emission_color=(1.0, 0.18, 0.12, 1.0),
+            emission_strength=0.48,
+        ),
+        "amber": make_material("Mat_Amber", (0.94, 0.48, 0.08, 1.0), roughness=0.30),
+        "tire": make_material("Mat_Tire", (0.10, 0.10, 0.11, 1.0), roughness=0.96),
+        "rim": make_material("Mat_Rim", (0.76, 0.76, 0.74, 1.0), roughness=0.40, metallic=0.42),
+    }
+
+
+class MB:
+    def __init__(self, name: str, mats: dict[str, bpy.types.Material]) -> None:
+        self.name = name
+        self.mat_list = list(mats.values())
+        self.mat_idx = {m.name: i for i, m in enumerate(self.mat_list)}
+        self.mats = mats
+        self.bm = bmesh.new()
+
+    def _assign(self, faces: list[bmesh.types.BMFace], key: str, smooth: bool = False) -> None:
+        idx = self.mat_idx[self.mats[key].name]
+        for f in faces:
+            if f.is_valid:
+                f.material_index = idx
+                f.smooth = smooth
+
+    def box(
+        self,
+        center: tuple[float, float, float],
+        size: tuple[float, float, float],
+        key: str,
+        rot: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        bevel: float = 0.0,
+        smooth: bool = False,
+    ) -> None:
+        m = Matrix.Translation(Vector(center)) @ Euler(rot, "XYZ").to_matrix().to_4x4() @ Matrix.Diagonal((*size, 1.0))
+        res = bmesh.ops.create_cube(self.bm, size=1.0, matrix=m)
+        verts = res["verts"]
+        faces = list({f for v in verts for f in v.link_faces})
+        self._assign(faces, key, smooth)
+        if bevel > 0.0:
+            edges = list({e for v in verts for e in v.link_edges})
+            bres = bmesh.ops.bevel(self.bm, geom=edges, offset=bevel, segments=1, profile=0.5, affect="EDGES", clamp_overlap=True)
+            bfaces = [g for g in bres.get("faces", []) if isinstance(g, bmesh.types.BMFace)]
+            self._assign(bfaces, key, smooth)
+
+    def cyl(
+        self,
+        center: tuple[float, float, float],
+        r1: float,
+        r2: float,
+        depth: float,
+        segs: int,
+        key: str,
+        rot: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        smooth: bool = False,
+    ) -> None:
+        m = Matrix.Translation(Vector(center)) @ Euler(rot, "XYZ").to_matrix().to_4x4()
+        res = bmesh.ops.create_cone(
+            self.bm, cap_ends=True, cap_tris=False, segments=segs, radius1=r1, radius2=r2, depth=depth, matrix=m
+        )
+        faces = list({f for v in res["verts"] for f in v.link_faces})
+        self._assign(faces, key, smooth)
+
+    def prism_yz(self, pts_yz: list[tuple[float, float]], x0: float, x1: float, key: str, smooth: bool = False) -> None:
+        fv = [self.bm.verts.new((x0, y, z)) for (y, z) in pts_yz]
+        bv = [self.bm.verts.new((x1, y, z)) for (y, z) in pts_yz]
+        faces = [self.bm.faces.new(fv), self.bm.faces.new(list(reversed(bv)))]
+        n = len(pts_yz)
+        for i in range(n):
+            j = (i + 1) % n
+            faces.append(self.bm.faces.new([fv[i], fv[j], bv[j], bv[i]]))
+        self._assign(faces, key, smooth)
+
+    def slab(self, corners: list[tuple[float, float, float]], thickness: float, key: str, smooth: bool = False) -> None:
+        v0, v1, v2, v3 = [Vector(c) for c in corners]
+        n = (v1 - v0).cross(v3 - v0)
+        if n.length_squared < 1e-8:
+            return
+        n = n.normalized() * (thickness * 0.5)
+        va = [self.bm.verts.new(tuple(v - n)) for v in (v0, v1, v2, v3)]
+        vb = [self.bm.verts.new(tuple(v + n)) for v in (v0, v1, v2, v3)]
+        faces = [self.bm.faces.new(list(reversed(va))), self.bm.faces.new(vb)]
+        for i in range(4):
+            j = (i + 1) % 4
+            faces.append(self.bm.faces.new([va[i], va[j], vb[j], vb[i]]))
+        self._assign(faces, key, smooth)
+
+    def finalize(self, loc: Vector = Vector((0.0, 0.0, 0.0))) -> bpy.types.Object:
+        bmesh.ops.recalc_face_normals(self.bm, faces=self.bm.faces)
+        mesh = bpy.data.meshes.new(self.name)
+        self.bm.to_mesh(mesh)
+        self.bm.free()
+        for m in self.mat_list:
+            mesh.materials.append(m)
+        obj = bpy.data.objects.new(self.name, mesh)
+        obj.location = loc
+        bpy.context.collection.objects.link(obj)
+        return obj
+
+
+def _build_side_wall(mb: MB, side: float) -> None:
+    x_out = side * 0.745
+    x_in = side * 0.655
+    x0, x1 = (x_out, x_in) if side < 0 else (x_in, x_out)
+
+    # Front fender (short boxy nose y=0.60 to 1.76, raised arch over 0.33m tire at y=1.12)
+    front_pts = [
+        (0.60, 0.06), (0.68, 0.06), (0.68, 0.30), (0.86, 0.45), (1.38, 0.45),
+        (1.56, 0.30), (1.56, 0.06), (1.76, 0.06), (1.76, 0.60), (0.60, 0.66),
+    ]
+    mb.prism_yz(front_pts, x0, x1, "body")
+
+    # Rear quarter panel (door back edge y=-0.34 to tail y=-1.74, arch at y=-1.12)
+    rear_pts = [
+        (-0.34, 0.06), (-0.68, 0.06), (-0.68, 0.30), (-0.86, 0.45), (-1.38, 0.45),
+        (-1.56, 0.30), (-1.56, 0.06), (-1.74, 0.06), (-1.74, 0.66), (-0.34, 0.66),
+    ]
+    mb.prism_yz(rear_pts, x0, x1, "body")
+
+    # Matte dark lower off-road cladding (Panda 4x4 iconic vibe — sealed cleanly to door edge!)
+    mb.box((side * 0.75, 0.13, 0.14), (0.04, 1.04, 0.16), "dark", bevel=0.008)
+    mb.box((side * 0.75, -0.50, 0.16), (0.04, 0.42, 0.22), "dark", bevel=0.008)
+    mb.box((side * 0.75, -1.65, 0.18), (0.04, 0.22, 0.24), "dark", bevel=0.008)
+    mb.box((side * 0.75, 1.66, 0.18), (0.04, 0.22, 0.24), "dark", bevel=0.008)
+
+    # Chunky matte dark wheel arch flares
+    for ay in (1.12, -1.12):
+        mb.box((side * 0.765, ay, 0.455), (0.055, 0.56, 0.045), "dark", bevel=0.008)
+        mb.box((side * 0.765, ay + 0.36, 0.31), (0.055, 0.045, 0.30), "dark", rot=(0.52, 0.0, 0.0))
+        mb.box((side * 0.765, ay - 0.36, 0.31), (0.055, 0.045, 0.30), "dark", rot=(-0.52, 0.0, 0.0))
+        mb.box((side * 0.60, ay, 0.26), (0.04, 0.88, 0.42), "dark")
+
+
+def build_body(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
+    mb = MB("Compact4x4Body", mats)
+
+    # Raised floor pan & skid plate
+    mb.box((0.0, -0.02, 0.08), (1.30, 3.38, 0.10), "dark", bevel=0.015)
+    mb.box((0.0, -0.04, 0.14), (1.26, 2.86, 0.04), "carpet")
+    mb.box((0.0, 1.72, 0.08), (0.94, 0.44, 0.04), "chrome", rot=(0.35, 0.0, 0.0)) # Front skid plate
+
+    # Engine bay lower floor & firewall (compact height raised for tall 4x4 clearance)
+    mb.box((0.0, 1.24, 0.14), (1.16, 1.02, 0.05), "dark")
+    mb.box((0.0, 0.68, 0.38), (1.40, 0.08, 0.52), "body", bevel=0.01) # Firewall
+    mb.box((0.0, 1.74, 0.34), (1.40, 0.08, 0.44), "body", bevel=0.01) # Front core support
+
+    # Rear cargo sill
+    mb.box((0.0, -1.72, 0.28), (1.44, 0.08, 0.38), "body", bevel=0.01)
+
+    _build_side_wall(mb, -1.0)
+    _build_side_wall(mb, 1.0)
+
+    # Upright tall boxy roof (z=1.21) with simple black utility roof rails
+    mb.box((0.0, -0.58, 1.20), (1.26, 2.16, 0.065), "body", bevel=0.02)
+    for s in (-1.0, 1.0):
+        mb.box((s * 0.55, -0.60, 1.265), (0.04, 1.82, 0.04), "dark")
+        mb.box((s * 0.55, 0.24, 1.24), (0.045, 0.08, 0.05), "dark")
+        mb.box((s * 0.55, -1.44, 1.24), (0.045, 0.08, 0.05), "dark")
+
+    # Upright boxy A, B, D pillars + large rear side glass
+    for s in (-1.0, 1.0):
+        # A-pillar
+        mb.slab(
+            [
+                (s * 0.70, 0.64, 0.65), (s * 0.64, 0.64, 0.65),
+                (s * 0.58, 0.44, 1.20), (s * 0.64, 0.44, 1.20),
+            ],
+            0.055, "body",
+        )
+        # B-pillar
+        mb.box((s * 0.68, -0.34, 0.93), (0.06, 0.08, 0.56), "dark")
+        # Upright D-pillar
+        mb.box((s * 0.68, -1.66, 0.93), (0.08, 0.14, 0.56), "body", bevel=0.01)
+        # Rear panoramic boxy side window
+        mb.slab(
+            [
+                (s * 0.69, -0.38, 0.67), (s * 0.69, -1.60, 0.67),
+                (s * 0.63, -1.60, 1.17), (s * 0.63, -0.38, 1.17),
+            ],
+            0.02, "glass",
+        )
+
+    # Steep upright windshield
+    mb.slab(
+        [(-0.65, 0.63, 0.66), (0.65, 0.63, 0.66), (0.59, 0.44, 1.19), (-0.59, 0.44, 1.19)],
+        0.025, "glass",
+    )
+
+    # Interior: simple charming 90s boxy dash, front seats, rear folding bench
+    mb.box((0.0, 0.50, 0.58), (1.30, 0.30, 0.22), "dark", bevel=0.018)
+    mb.box((0.0, 0.10, 0.26), (0.18, 0.80, 0.18), "dark", bevel=0.01)
+    for s in (-1.0, 1.0):
+        mb.box((s * 0.34, -0.04, 0.26), (0.44, 0.44, 0.12), "interior", bevel=0.02)
+        mb.box((s * 0.34, -0.22, 0.54), (0.42, 0.11, 0.52), "interior", rot=(-0.12, 0.0, 0.0), bevel=0.02)
+        mb.box((s * 0.34, -0.26, 0.84), (0.21, 0.09, 0.15), "interior", bevel=0.015)
+    # Compact rear bench
+    mb.box((0.0, -0.82, 0.28), (1.18, 0.38, 0.12), "interior", bevel=0.02)
+    mb.box((0.0, -1.00, 0.54), (1.18, 0.11, 0.44), "interior", rot=(-0.10, 0.0, 0.0), bevel=0.02)
+
+    # Rearview mirror
+    mb.box((0.0, 0.39, 1.17), (0.02, 0.03, 0.06), "dark")
+    mb.box((0.0, 0.38, 1.14), (0.20, 0.03, 0.065), "dark", bevel=0.008)
+
+    # Front fascia: matte dark rugged grille with round Lada Niva/Panda headlights
+    mb.box((0.0, 1.79, 0.46), (1.38, 0.07, 0.24), "dark", bevel=0.012)
+    for gx in (-0.24, -0.14, -0.04, 0.06, 0.16, 0.26):
+        mb.box((gx, 1.828, 0.46), (0.025, 0.02, 0.18), "trim")
+    for s in (-1.0, 1.0):
+        mb.cyl((s * 0.48, 1.825, 0.46), 0.10, 0.10, 0.045, 16, "headlight", rot=(math.pi * 0.5, 0.0, 0.0))
+        mb.box((s * 0.62, 1.815, 0.54), (0.09, 0.06, 0.055), "amber", bevel=0.006)
+
+    # Rugged boxy bumpers
+    mb.box((0.0, 1.85, 0.22), (1.52, 0.18, 0.18), "dark", bevel=0.025)
+    mb.box((0.0, 1.94, 0.22), (0.38, 0.02, 0.11), "trim")
+    mb.box((0.0, -1.81, 0.24), (1.52, 0.18, 0.18), "dark", bevel=0.025)
+
+    # Vertical boxy taillights in rear corners
+    for s in (-1.0, 1.0):
+        mb.box((s * 0.66, -1.755, 0.48), (0.12, 0.06, 0.24), "taillight", bevel=0.008)
+        mb.box((s * 0.66, -1.76, 0.61), (0.12, 0.06, 0.08), "amber", bevel=0.006)
+    mb.cyl((-0.40, -1.78, 0.14), 0.036, 0.036, 0.22, 10, "chrome", rot=(math.pi * 0.5, 0.0, 0.0))
+
+    # Fuel filler cap area right rear
+    mb.box((0.755, -1.28, 0.54), (0.02, 0.12, 0.12), "dark", bevel=0.005)
+
+    return mb.finalize()
+
+
+def build_hood(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
+    mb = MB("Compact4x4Hood", mats)
+    # Local origin at HOOD_PIVOT (0.0, 0.68, 0.66) -> forward +Y to +1.10
+    # Raised boxy hood seated cleanly on front radiator support
+    mb.box((0.0, 0.55, -0.022), (1.36, 1.10, 0.055), "body", rot=(-0.035, 0.0, 0.0), bevel=0.018)
+    mb.box((0.0, 0.54, 0.012), (0.72, 0.84, 0.03), "body", rot=(-0.035, 0.0, 0.0), bevel=0.012)
+    # Classic retro dark hood air scoop vent
+    mb.box((0.0, 0.26, 0.036), (0.38, 0.16, 0.022), "dark", bevel=0.005)
+    # Underside pad & X-bracing
+    mb.box((0.0, 0.54, -0.055), (1.16, 0.90, 0.015), "dark", rot=(-0.035, 0.0, 0.0))
+    return mb.finalize(HOOD_PIVOT)
+
+
+def build_tailgate(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
+    mb = MB("Compact4x4Tailgate", mats)
+    # Local origin at TAILGATE_PIVOT (0.0, -1.72, 1.20) -> extends down -Z to -0.78
+    mb.box((0.0, -0.02, -0.60), (1.28, 0.07, 0.42), "body", bevel=0.012)
+    mb.box((0.0, -0.02, -0.04), (1.28, 0.07, 0.08), "body", bevel=0.008)
+    mb.box((-0.60, -0.02, -0.24), (0.09, 0.07, 0.34), "body")
+    mb.box((0.60, -0.02, -0.24), (0.09, 0.07, 0.34), "body")
+    mb.box((0.0, -0.02, -0.24), (1.12, 0.025, 0.34), "glass")
+    # Tailgate license plate & handle
+    mb.box((0.0, -0.06, -0.58), (0.38, 0.025, 0.12), "trim")
+    mb.box((0.0, -0.06, -0.45), (0.18, 0.03, 0.04), "dark")
+    # External rear-mounted spare tire (iconic compact 4x4 silhouette!)
+    mb.cyl((0.26, -0.17, -0.56), 0.28, 0.28, 0.18, 16, "tire", rot=(math.pi * 0.5, 0.0, 0.0))
+    mb.cyl((0.26, -0.25, -0.56), 0.15, 0.15, 0.04, 12, "rim", rot=(math.pi * 0.5, 0.0, 0.0))
+    return mb.finalize(TAILGATE_PIVOT)
+
+
+def build_front_door(mats: dict[str, bpy.types.Material], side: float) -> bpy.types.Object:
+    is_left = side < 0.0
+    name = "Compact4x4DoorFL" if is_left else "Compact4x4DoorFR"
+    pivot = DOOR_FL_PIVOT if is_left else DOOR_FR_PIVOT
+    mb = MB(name, mats)
+    # Local origin at hinge (±0.74, 0.60, 0.36) -> extends backward -Y by 0.94 m
+    mb.box((0.0, -0.47, 0.02), (0.08, 0.94, 0.58), "body", bevel=0.012)
+    # Lower dark cladding matching body
+    mb.box((side * 0.045, -0.47, -0.16), (0.028, 0.92, 0.16), "dark")
+    mb.box((side * 0.048, -0.78, 0.18), (0.024, 0.12, 0.032), "dark", bevel=0.004)
+    # Interior card & armrest
+    mb.box((-side * 0.045, -0.47, 0.02), (0.025, 0.86, 0.50), "interior")
+    mb.box((-side * 0.075, -0.45, 0.08), (0.055, 0.44, 0.05), "dark", bevel=0.008)
+    # Tall upright window frame
+    mb.box((0.0, -0.92, 0.56), (0.045, 0.045, 0.55), "dark")
+    mb.box((-side * 0.035, -0.54, 0.83), (0.045, 0.78, 0.04), "dark")
+    mb.slab(
+        [
+            (0.0, -0.05, 0.31), (0.0, -0.09, 0.31),
+            (-side * 0.05, -0.20, 0.83), (-side * 0.05, -0.16, 0.83),
+        ],
+        0.045, "dark",
+    )
+    # Chunky boxy side mirror
+    mb.box((side * 0.09, -0.14, 0.36), (0.14, 0.05, 0.045), "dark")
+    mb.box((side * 0.18, -0.14, 0.38), (0.14, 0.08, 0.13), "dark", bevel=0.01)
+
+    if not is_left:
+        mb.slab(
+            [
+                (-0.01, -0.10, 0.32), (-0.01, -0.90, 0.32),
+                (-side * 0.05, -0.90, 0.81), (-side * 0.05, -0.20, 0.81),
+            ],
+            0.018, "glass",
+        )
+    door_obj = mb.finalize(pivot)
+
+    if is_left:
+        gmb = MB("DriverWindowGlass", mats)
+        gmb.slab(
+            [
+                (0.0, -0.10, 0.32), (0.0, -0.90, 0.32),
+                (0.05, -0.90, 0.81), (0.05, -0.20, 0.81),
+            ],
+            0.018, "glass",
+        )
+        glass_obj = gmb.finalize(Vector((0.0, 0.0, 0.0)))
+        glass_obj.parent = door_obj
+
+    return door_obj
+
+
+def build_wheel(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
+    mb = MB("Compact4x4Wheel", mats)
+    # Chunky off-road tire (radius 0.33, width 0.25)
+    mb.cyl((0.0, 0.0, 0.0), WHEEL_RADIUS, WHEEL_RADIUS, 0.25, 16, "tire", rot=(0.0, math.pi * 0.5, 0.0))
+    # Subtle tread lugs around perimeter
+    for i in range(12):
+        ang = i * (2.0 * math.pi / 12.0)
+        ty = math.cos(ang) * (WHEEL_RADIUS - 0.008)
+        tz = math.sin(ang) * (WHEEL_RADIUS - 0.008)
+        mb.box((0.0, ty, tz), (0.26, 0.06, 0.032), "tire", rot=(ang, 0.0, 0.0))
+    # Rugged steelie rim
+    mb.cyl((-0.02, 0.0, 0.0), 0.17, 0.17, 0.22, 12, "rim", rot=(0.0, math.pi * 0.5, 0.0))
+    mb.cyl((-0.115, 0.0, 0.0), 0.072, 0.072, 0.04, 10, "dark", rot=(0.0, math.pi * 0.5, 0.0))
+    for i in range(5):
+        ang = i * (2.0 * math.pi / 5.0)
+        mb.box((-0.125, math.cos(ang) * 0.046, math.sin(ang) * 0.046), (0.02, 0.02, 0.02), "chrome")
+    return mb.finalize()
+
+
+def export_glb(obj: bpy.types.Object, filepath: str) -> None:
+    os.makedirs(os.path.dirname(filepath), exist_ok=True)
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    for c in obj.children_recursive:
+        c.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    saved_loc, saved_rot = obj.location.copy(), obj.rotation_euler.copy()
+    obj.location = Vector((0.0, 0.0, 0.0))
+    obj.rotation_euler = (0.0, 0.0, 0.0)
+    bpy.ops.export_scene.gltf(
+        filepath=filepath,
+        export_format="GLB",
+        use_selection=True,
+        export_apply=True,
+        export_yup=True,
+        export_texcoords=True,
+        export_normals=True,
+        export_materials="EXPORT",
+    )
+    obj.location, obj.rotation_euler = saved_loc, saved_rot
+    print(f"[EXPORT_GLB] {filepath}")
+
+
+def render_audit(out_path: str, hood: bpy.types.Object, gate: bpy.types.Object, dfl: bpy.types.Object, dfr: bpy.types.Object) -> None:
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    sc = bpy.context.scene
+    sc.render.engine = "CYCLES"
+    sc.cycles.device = "CPU"
+    sc.cycles.samples = 20
+    sc.cycles.use_denoising = False
+    sc.render.resolution_x, sc.render.resolution_y = 640, 360
+    sc.render.image_settings.file_format = "PNG"
+
+    world = bpy.data.worlds.new("AuditWorld")
+    sc.world = world
+    world.use_nodes = True
+    bg = next(n for n in world.node_tree.nodes if n.type == "BACKGROUND")
+    bg.inputs["Color"].default_value = (0.76, 0.79, 0.82, 1.0)
+    bg.inputs["Strength"].default_value = 0.90
+
+    fbm = bmesh.new()
+    bmesh.ops.create_grid(fbm, x_segments=1, y_segments=1, size=14.0, matrix=Matrix.Translation((0.0, 0.0, -0.29)))
+    fm = bpy.data.meshes.new("Floor")
+    fbm.to_mesh(fm)
+    fbm.free()
+    fobj = bpy.data.objects.new("Floor", fm)
+    bpy.context.collection.objects.link(fobj)
+    fobj.data.materials.append(make_material("Mat_Floor", (0.55, 0.53, 0.50, 1.0), roughness=0.92))
+
+    sun = bpy.data.objects.new("Sun", bpy.data.lights.new("Sun", type="SUN"))
+    sun.data.energy = 3.2
+    sun.rotation_euler = (math.radians(48.0), math.radians(16.0), math.radians(38.0))
+    bpy.context.collection.objects.link(sun)
+
+    fill = bpy.data.objects.new("Fill", bpy.data.lights.new("Fill", type="SUN"))
+    fill.data.energy = 1.1
+    fill.data.color = (0.75, 0.86, 1.0)
+    fill.rotation_euler = (math.radians(65.0), 0.0, math.radians(-140.0))
+    bpy.context.collection.objects.link(fill)
+
+    cam = bpy.data.objects.new("Cam", bpy.data.cameras.new("Cam"))
+    cam.data.lens = 45.0
+    bpy.context.collection.objects.link(cam)
+    sc.camera = cam
+
+    views = [
+        ("front34", Vector((-4.1, 4.3, 1.6)), Vector((0.0, 0.0, 0.52)), False),
+        ("rear34", Vector((4.0, -4.3, 1.6)), Vector((0.0, -0.2, 0.52)), False),
+        ("side", Vector((-6.2, 0.0, 0.55)), Vector((0.0, 0.0, 0.52)), False),
+        ("open", Vector((-3.6, 3.8, 1.9)), Vector((0.0, 0.2, 0.55)), True),
+    ]
+    tmps = []
+    for lbl, pos, tgt, opn in views:
+        hood.rotation_euler = (math.radians(52.0), 0.0, 0.0) if opn else (0.0, 0.0, 0.0)
+        gate.rotation_euler = (math.radians(-92.0), 0.0, 0.0) if opn else (0.0, 0.0, 0.0)
+        dfl.rotation_euler = (0.0, 0.0, math.radians(-58.0)) if opn else (0.0, 0.0, 0.0)
+        dfr.rotation_euler = (0.0, 0.0, math.radians(58.0)) if opn else (0.0, 0.0, 0.0)
+        cam.location = pos
+        cam.rotation_euler = (tgt - pos).to_track_quat("-Z", "Y").to_euler()
+        p = os.path.join(AUDIT_DIR, f"_tmp_4x4_{lbl}.png")
+        sc.render.filepath = p
+        bpy.ops.render.render(write_still=True)
+        tmps.append(p)
+
+    hood.rotation_euler = gate.rotation_euler = dfl.rotation_euler = dfr.rotation_euler = (0.0, 0.0, 0.0)
+    w, h = 640, 360
+    sheet = bpy.data.images.new("Compact4x4Sheet", width=w * 2, height=h * 2, alpha=False)
+    px_out = [0.0] * (w * 2 * h * 2 * 4)
+    for p, (ox, oy) in zip(tmps, [(0, h), (w, h), (0, 0), (w, 0)]):
+        img = bpy.data.images.load(p)
+        px = list(img.pixels)
+        for row in range(h):
+            s = row * w * 4
+            d = ((oy + row) * (w * 2) + ox) * 4
+            px_out[d : d + w * 4] = px[s : s + w * 4]
+        bpy.data.images.remove(img)
+        os.remove(p)
+    sheet.pixels[:] = px_out
+    sheet.filepath_raw = out_path
+    sheet.file_format = "PNG"
+    sheet.save()
+    bpy.data.images.remove(sheet)
+    for o in (fobj, sun, fill, cam):
+        bpy.data.objects.remove(o, do_unlink=True)
+    print(f"[AUDIT_SHEET] {out_path}")
+
+
+def main() -> None:
+    clear_scene()
+    mats = create_materials()
+    body = build_body(mats)
+    hood = build_hood(mats)
+    gate = build_tailgate(mats)
+    dfl = build_front_door(mats, -1.0)
+    dfr = build_front_door(mats, 1.0)
+    wheel = build_wheel(mats)
+
+    export_glb(body, os.path.join(MODELS_DIR, "compact4x4_body.glb"))
+    export_glb(hood, os.path.join(MODELS_DIR, "compact4x4_hood.glb"))
+    export_glb(gate, os.path.join(MODELS_DIR, "compact4x4_tailgate.glb"))
+    export_glb(dfl, os.path.join(MODELS_DIR, "compact4x4_door_fl.glb"))
+    export_glb(dfr, os.path.join(MODELS_DIR, "compact4x4_door_fr.glb"))
+    export_glb(wheel, os.path.join(MODELS_DIR, "compact4x4_wheel.glb"))
+
+    wheel.location = WHEELS[0][1]
+    for sfx, pos, flp in WHEELS[1:]:
+        inst = wheel.copy()
+        inst.name = f"Compact4x4Wheel_{sfx}"
+        inst.location = pos
+        if flp:
+            inst.rotation_euler = (0.0, 0.0, math.pi)
+        bpy.context.collection.objects.link(inst)
+
+    render_audit(AUDIT_PNG, hood, gate, dfl, dfr)
+    os.makedirs(os.path.dirname(BLEND_PATH), exist_ok=True)
+    bpy.ops.wm.save_as_mainfile(filepath=BLEND_PATH)
+    print(f"[BLEND_SAVED] {BLEND_PATH}")
+
+
+if __name__ == "__main__":
+    main()

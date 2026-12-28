@@ -15,7 +15,7 @@ func get_interaction_prompt() -> String:
 
 
 func interact(_player: Node3D) -> void:
-	var car: CarController = get_tree().get_first_node_in_group("player_vehicle") as CarController
+	var car: CarController = GameState.get_active_vehicle(global_position)
 	if car != null:
 		GameState.car_fuel = car.fuel
 		GameState.car_condition = car.engine_condition

@@ -15,6 +15,8 @@ const ROAD_GEAR_ITEM_SCRIPT: Script = preload("res://scripts/world/road_gear_ite
 const SCENIC_BENCH_SCRIPT: Script = preload("res://scripts/world/scenic_bench.gd")
 const TRAFFIC_CAR_SCRIPT: Script = preload("res://scripts/world/traffic_car.gd")
 const ROADSIDE_SALVAGE_SCRIPT: Script = preload("res://scripts/world/roadside_salvage.gd")
+const STARTER_GARAGE_SCRIPT: Script = preload("res://scripts/world/starter_garage.gd")
+const CAR_SCENE: PackedScene = preload("res://scenes/vehicle/car.tscn")
 
 const GAS_CANOPY_MODEL: PackedScene = preload("res://assets/models/gas_canopy.glb")
 const FUEL_PUMP_MODEL: PackedScene = preload("res://assets/models/fuel_pump.glb")
@@ -82,6 +84,7 @@ const TRAFFIC_COUNT: int = 4
 var peninsula: GrandTourRules = null # Named 'peninsula' for CarController/AtmosphereController compatibility
 
 var _chunks_root: Node3D = null
+var _starter_garage: StarterGarage = null
 var _traffic_root: Node3D = null
 var _ocean_mesh: MeshInstance3D = null
 var _sky_clouds_root: Node3D = null
@@ -233,6 +236,8 @@ func _ready() -> void:
 	_last_center_idx = 0
 	_rebuild_traffic_corridor()
 
+	_setup_starter_trio()
+
 	if not GameState._is_audit_mode():
 		GameState.apply_loaded_world_snapshot()
 
@@ -324,8 +329,72 @@ func _process(delta: float) -> void:
 				_rebuild_traffic_corridor()
 
 
+func _setup_starter_trio() -> void:
+	var wagon: CarController = get_node_or_null("Car") as CarController
+	var sedan: CarController = get_node_or_null("CarSedan") as CarController
+	if sedan == null:
+		sedan = CAR_SCENE.instantiate() as CarController
+		sedan.name = "CarSedan"
+		sedan.car_spec_id = "touring_sedan"
+		add_child(sedan)
+	var c4x4: CarController = get_node_or_null("CarCompact4x4") as CarController
+	if c4x4 == null:
+		c4x4 = CAR_SCENE.instantiate() as CarController
+		c4x4.name = "CarCompact4x4"
+		c4x4.car_spec_id = "compact_4x4"
+		add_child(c4x4)
+
+	if _starter_garage == null:
+		return
+
+	if GameState._is_audit_mode():
+		if wagon != null:
+			GameState.set_active_vehicle(wagon)
+		_starter_garage.assign_car_to_bay(1, sedan)
+		_starter_garage.assign_car_to_bay(2, c4x4)
+		return
+
+	var has_saved_car: bool = (not GameState._loaded_world_snapshot.is_empty()) and GameState._loaded_world_snapshot.has("car_pos")
+	var trio: Array[CarController] = []
+	if wagon != null:
+		trio.append(wagon)
+	trio.append(sedan)
+	trio.append(c4x4)
+
+	if not has_saved_car:
+		# Fresh run: randomly shuffle all 3 cars behind the 3 closed shutters!
+		var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+		rng.seed = int(Time.get_ticks_usec()) ^ int(GameState.world_seed)
+		for i: int in range(trio.size() - 1, 0, -1):
+			var j: int = rng.randi_range(0, i)
+			var tmp: CarController = trio[i]
+			trio[i] = trio[j]
+			trio[j] = tmp
+		for bi: int in range(trio.size()):
+			_starter_garage.assign_car_to_bay(bi, trio[bi])
+		var player: Node3D = get_node_or_null("Player") as Node3D
+		if player != null:
+			# Place player on the flat paved forecourt facing the 3 closed garage shutters (+X)
+			var g_front: Vector3 = _starter_garage.global_transform * Vector3(0.0, 0.25, -9.5)
+			player.global_position = g_front
+			player.rotation.y = -PI * 0.5
+			player.reset_physics_interpolation()
+		if wagon != null:
+			GameState.set_active_vehicle(wagon)
+	else:
+		# Continuing a saved trip: park the two other cars in Bays 2 & 3 so none overlap
+		var others: Array[CarController] = [sedan, c4x4]
+		for bi2: int in range(others.size()):
+			_starter_garage.assign_car_to_bay(bi2 + 1, others[bi2])
+
+
 func _get_stream_anchor() -> Vector3:
-	var car: Node3D = get_tree().get_first_node_in_group("player_vehicle") as Node3D
+	var car: CarController = GameState.get_active_vehicle()
+	if car != null and car.is_occupied:
+		return car.global_position
+	var player: Node3D = get_tree().get_first_node_in_group("player") as Node3D
+	if player != null:
+		return player.global_position
 	if car != null:
 		return car.global_position
 	var cam: Camera3D = get_viewport().get_camera_3d()
@@ -3589,6 +3658,14 @@ func _build_stop_in_chunk(parent: Node3D, stop_info: Dictionary) -> void:
 		_build_parts_workbench(st_root, Vector3(15.5, 0.0, -2.0), -PI * 0.5)
 		_build_gear_table(st_root, Vector3(12.2, 0.0, 8.2))
 		_build_job_board(st_root, Vector3(-7.0, 0.0, -4.0), PI * 0.5, stop_id + "_board", next_id, next_name)
+
+		# Extend flat asphalt lot north and place 3-bay randomized shutter starter garage facing the ongoing highway (-X)
+		_build_flat_lot(st_root, Vector3(16.0, -0.02, -23.5), Vector2(23.0, 16.0), _mat_parking_lot)
+		_starter_garage = STARTER_GARAGE_SCRIPT.new() as StarterGarage
+		_starter_garage.name = "StarterGarage"
+		_starter_garage.position = Vector3(17.0, 0.0, -23.5)
+		_starter_garage.rotation.y = PI * 0.5
+		st_root.add_child(_starter_garage)
 	elif kind == "gas_mart":
 		var mart2: Node3D = COVE_MINI_MART_SCRIPT.new() as Node3D
 		mart2.position = Vector3(19.6, 0.0, 6.5)

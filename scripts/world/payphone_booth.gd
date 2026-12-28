@@ -52,7 +52,7 @@ func _get_listener_position() -> Vector3:
 	if is_instance_valid(cam):
 		return cam.global_position
 	if GameState.is_driving:
-		var car: Node3D = get_tree().get_first_node_in_group("player_vehicle") as Node3D
+		var car: Node3D = GameState.get_active_vehicle(global_position) as Node3D
 		if is_instance_valid(car):
 			return car.global_position
 	var player: Node3D = get_tree().get_first_node_in_group("player") as Node3D
