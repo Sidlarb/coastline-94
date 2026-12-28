@@ -151,6 +151,12 @@ func _physics_process(delta: float) -> void:
 			_tick_wrecked(delta)
 
 	_apply_four_wheel_suspension_and_tires(delta, drive_enabled, target_speed)
+	var fwd_spd_now: float = linear_velocity.dot(-global_basis.z)
+	if crash_state == "cruising":
+		if target_speed < fwd_spd_now - 0.8 or fwd_spd_now < 0.8:
+			_is_braking = true
+	elif crash_state == "fender_recover":
+		_is_braking = true
 	_anti_submerge_guard()
 	_update_lights(delta)
 	_prev_linear_velocity = linear_velocity
@@ -526,10 +532,16 @@ func _update_lights(delta: float) -> void:
 	for hm: StandardMaterial3D in _head_mats:
 		hm.emission_energy_multiplier = head_e
 
-	var brake_e: float = 2.8 if _is_braking else 0.45
+	var tod: float = fposmod(GameState.time_of_day, 24.0)
+	var is_dark: bool = tod >= 18.8 or tod <= 5.8
+	var tail_e: float = 0.95 if is_dark else 0.35
+	var brake_e: float = 6.0 if _is_braking else tail_e
+	var brake_col: Color = Color(1.0, 0.08, 0.05) if _is_braking else Color(1.0, 0.18, 0.12)
 	if _hazards_on and blink_on:
-		brake_e = 3.8
+		brake_e = 6.5
+		brake_col = Color(1.0, 0.10, 0.06)
 	for bm: StandardMaterial3D in _brake_mats:
+		bm.emission = brake_col
 		bm.emission_energy_multiplier = brake_e
 
 	var haz_e: float = 4.2 if (_hazards_on and blink_on) else 0.05

@@ -42,6 +42,17 @@ const GLYPHS_3X5: Dictionary = {
 	"E": ["111", "100", "110", "100", "111"],
 	"F": ["111", "100", "110", "100", "100"],
 	"C": ["111", "100", "100", "100", "111"],
+	"T": ["111", "010", "010", "010", "010"],
+	"U": ["101", "101", "101", "101", "111"],
+	"L": ["100", "100", "100", "100", "111"],
+	"I": ["111", "010", "010", "010", "111"],
+	"O": ["111", "101", "101", "101", "111"],
+	"D": ["110", "101", "101", "101", "110"],
+	"N": ["101", "111", "111", "111", "101"],
+	"S": ["111", "100", "111", "001", "111"],
+	"A": ["111", "101", "111", "101", "101"],
+	"G": ["111", "100", "101", "101", "111"],
+	"B": ["110", "101", "110", "101", "110"],
 	"/": ["001", "001", "010", "100", "100"],
 	" ": ["000", "000", "000", "000", "000"],
 }
@@ -109,8 +120,12 @@ func update_gauges(
 	var target_speed_deg: float = lerpf(-130.0, 130.0, spd_clamped / SPEED_MAX)
 	var target_rpm_deg: float = lerpf(-130.0, 130.0, rpm_clamped / RPM_MAX) + jitter
 	var target_fuel_deg: float = lerpf(-110.0, 110.0, clampf(fuel_ratio, 0.0, 1.0)) if occupied else -110.0
-	var heat_norm: float = clampf((heat_c - 40.0) / 85.0, 0.0, 1.0)
-	var target_temp_deg: float = lerpf(-110.0, 110.0, heat_norm) if occupied else -110.0
+	var target_temp_deg: float = -110.0
+	if occupied:
+		if heat_c <= 89.0:
+			target_temp_deg = lerpf(-110.0, 0.0, clampf((heat_c - 40.0) / 49.0, 0.0, 1.0))
+		else:
+			target_temp_deg = lerpf(0.0, 110.0, clampf((heat_c - 89.0) / 31.0, 0.0, 1.0))
 
 	var fast_t: float = clampf(delta * 12.0, 0.0, 1.0)
 	var slow_t: float = clampf(delta * 5.0, 0.0, 1.0)
@@ -131,10 +146,10 @@ func update_gauges(
 	var is_dusk_or_night: bool = GameState.time_of_day >= 18.2 or GameState.time_of_day <= 6.2
 	var backlit: bool = headlights_on or (occupied and is_dusk_or_night)
 	if _dial_mat != null:
-		var target_emit: float = 1.25 if backlit else (0.62 if occupied else 0.16)
+		var target_emit: float = 1.65 if backlit else (0.72 if occupied else 0.16)
 		_dial_mat.emission_energy_multiplier = lerpf(_dial_mat.emission_energy_multiplier, target_emit, clampf(delta * 8.0, 0.0, 1.0))
 	if _needle_mat != null:
-		_needle_mat.emission_energy_multiplier = 2.0 if backlit else (1.35 if occupied else 0.40)
+		_needle_mat.emission_energy_multiplier = 2.4 if backlit else (1.45 if occupied else 0.40)
 
 	if _lcd_label != null:
 		var shown_gear: String = gear_label if occupied else "P"
@@ -379,23 +394,57 @@ func _build_dial_texture() -> ImageTexture:
 		_draw_text_centered(img, str(n), nx, ny, 2, red_col if n >= 5 else green_tint)
 	_draw_text_centered(img, "RPM", int(RPM_CX), int(RPM_CY + 32.0), 2, tick_col)
 
-	# Mini Fuel gauge (E..F with red reserve arc)
-	_draw_arc(img, FUEL_CX, FUEL_CY, MINI_R - 3.0, -110.0, -65.0, 3.0, red_col)
+	# Mini Fuel gauge (E..F with red reserve arc, FUEL label & pump icon)
+	_draw_arc(img, FUEL_CX, FUEL_CY, MINI_R - 3.0, -110.0, -60.0, 3.6, red_col)
 	for fi: int in range(0, 5):
 		var df: float = lerpf(-110.0, 110.0, float(fi) / 4.0)
-		_draw_radial_line(img, FUEL_CX, FUEL_CY, df, MINI_R - 8.0, MINI_R - 1.0, 1.5, red_col if fi == 0 else tick_col)
-	_draw_text_centered(img, "E", int(FUEL_CX - 14.0), int(FUEL_CY + 16.0), 1, red_col)
-	_draw_text_centered(img, "F", int(FUEL_CX + 14.0), int(FUEL_CY + 16.0), 1, tick_col)
+		_draw_radial_line(img, FUEL_CX, FUEL_CY, df, MINI_R - 9.0, MINI_R - 1.0, 1.8 if (fi % 2 == 0) else 1.2, red_col if fi == 0 else tick_col)
+	_draw_fuel_pump_icon(img, int(FUEL_CX), int(FUEL_CY - 12.0), green_tint)
+	_draw_text_centered(img, "E", int(FUEL_CX - 14.0), int(FUEL_CY + 14.0), 1, red_col)
+	_draw_text_centered(img, "F", int(FUEL_CX + 14.0), int(FUEL_CY + 14.0), 1, tick_col)
+	_draw_text_centered(img, "FUEL", int(FUEL_CX), int(FUEL_CY + 39.0), 1, tick_col)
 
-	# Mini Temp gauge (C..H with red hot arc)
-	_draw_arc(img, TEMP_CX, TEMP_CY, MINI_R - 3.0, 65.0, 110.0, 3.0, red_col)
+	# Mini Temp gauge (C..H with dead-center normal tick, red hot arc, TEMP label & thermometer icon)
+	_draw_arc(img, TEMP_CX, TEMP_CY, MINI_R - 3.0, 50.0, 110.0, 3.6, red_col)
 	for ti: int in range(0, 5):
 		var dt: float = lerpf(-110.0, 110.0, float(ti) / 4.0)
-		_draw_radial_line(img, TEMP_CX, TEMP_CY, dt, MINI_R - 8.0, MINI_R - 1.0, 1.5, red_col if ti == 4 else tick_col)
-	_draw_text_centered(img, "C", int(TEMP_CX - 14.0), int(TEMP_CY + 16.0), 1, Color(0.56, 0.82, 1.0))
-	_draw_text_centered(img, "H", int(TEMP_CX + 14.0), int(TEMP_CY + 16.0), 1, red_col)
+		var t_col: Color = red_col if ti >= 3 else (green_tint if ti == 2 else (Color(0.56, 0.82, 1.0) if ti == 0 else tick_col))
+		_draw_radial_line(img, TEMP_CX, TEMP_CY, dt, MINI_R - 9.0, MINI_R - 1.0, 2.2 if ti == 2 else 1.6, t_col)
+	_draw_thermometer_icon(img, int(TEMP_CX), int(TEMP_CY - 12.0), tick_col, red_col)
+	_draw_text_centered(img, "C", int(TEMP_CX - 14.0), int(TEMP_CY + 14.0), 1, Color(0.56, 0.82, 1.0))
+	_draw_text_centered(img, "H", int(TEMP_CX + 14.0), int(TEMP_CY + 14.0), 1, red_col)
+	_draw_text_centered(img, "TEMP", int(TEMP_CX), int(TEMP_CY + 39.0), 1, tick_col)
 
 	return ImageTexture.create_from_image(img)
+
+
+func _draw_fuel_pump_icon(img: Image, cx: int, cy: int, col: Color) -> void:
+	for y: int in range(cy - 4, cy + 5):
+		for x: int in range(cx - 3, cx + 3):
+			_set_px(img, x, y, col)
+	# Pump window cutout
+	for y_w: int in range(cy - 3, cy):
+		for x_w: int in range(cx - 2, cx + 2):
+			_set_px(img, x_w, y_w, Color(0.068, 0.078, 0.080, 1.0))
+	# Hose & nozzle on right
+	for y_h: int in range(cy - 2, cy + 4):
+		_set_px(img, cx + 4, y_h, col)
+	_set_px(img, cx + 3, cy - 2, col)
+	_set_px(img, cx + 3, cy + 3, col)
+
+
+func _draw_thermometer_icon(img: Image, cx: int, cy: int, col: Color, hot_col: Color) -> void:
+	for y: int in range(cy - 5, cy + 2):
+		_set_px(img, cx, y, col)
+		_set_px(img, cx - 1, y, col)
+	# Bulb filled red
+	for oy: int in range(1, 5):
+		for ox: int in range(-2, 2):
+			if ox * ox + (oy - 2) * (oy - 2) <= 3:
+				_set_px(img, cx + ox, cy + oy, hot_col)
+	# Water wave ticks
+	for ox_w: int in [-4, -3, 2, 3]:
+		_set_px(img, cx + ox_w, cy + 2, Color(0.56, 0.82, 1.0))
 
 
 func _set_px(img: Image, x: int, y: int, col: Color) -> void:

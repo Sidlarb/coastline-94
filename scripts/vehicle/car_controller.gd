@@ -202,6 +202,12 @@ var _window_btn_held: int = 0
 var _window_hold_time: float = 0.0
 var _window_press_canceled_auto: bool = false
 var _window_was_moving: bool = false
+var _brake_bounce_light: OmniLight3D = null
+var _is_braking_lights: bool = false
+var _mirror_viewports: Array[SubViewport] = []
+var _mirror_cameras: Array[Camera3D] = []
+var _mirror_anchors: Array[Marker3D] = []
+var _mirror_update_accum: float = 0.0
 var _interact_exhaust_slot: InteractablePart = null
 var _exhaust_slot_shape: CollisionShape3D = null
 var _engine_slot_beacon: MeshInstance3D = null
@@ -300,6 +306,8 @@ func _ready() -> void:
 	_build_hazard_splash_particles()
 	_build_fuel_cap_interactable()
 	_polish_rearview_mirror()
+	_build_working_mirrors()
+	_build_brake_bounce_light()
 	if _cockpit_camera != null:
 		_cockpit_camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_cockpit_highlight_mat = StandardMaterial3D.new()
@@ -458,15 +466,14 @@ func _process(delta: float) -> void:
 	AudioManager.update_cabin_acoustics(cabin_openness)
 	AudioManager.update_radio_acoustics(is_occupied, door_openness)
 
-	# Enable doorway seat entry ONLY when corresponding hinged door is swung open
+	# Enable driver seat entry ONLY when driver door is swung open (passenger seat stays disabled)
 	var l_ready: bool = is_door_l_open and _door_pivot_l != null and absf(_door_pivot_l.rotation.y) > 0.35
-	var r_ready: bool = is_door_r_open and _door_pivot_r != null and absf(_door_pivot_r.rotation.y) > 0.35
 	if _interact_seat_l != null and _seat_l_shape != null:
 		_interact_seat_l.collision_layer = 16 if l_ready else 0
 		_seat_l_shape.disabled = not l_ready
 	if _interact_seat_r != null and _seat_r_shape != null:
-		_interact_seat_r.collision_layer = 16 if r_ready else 0
-		_seat_r_shape.disabled = not r_ready
+		_interact_seat_r.collision_layer = 0
+		_seat_r_shape.disabled = true
 	if _interact_push_door_l != null and _push_door_l_shape != null:
 		var push_l_ready: bool = l_ready and (not is_occupied) and (not _is_being_pushed)
 		_interact_push_door_l.collision_layer = 16 if push_l_ready else 0
@@ -479,6 +486,7 @@ func _process(delta: float) -> void:
 
 	_sync_upgrade_slot_states()
 	_update_engine_bay_animation(delta)
+	_update_mirrors(delta)
 
 	# Steering wheel & cockpit head look (+Z rotates top of wheel left when steer_angle > 0)
 	_steering_wheel.rotation.z = lerpf(_steering_wheel.rotation.z, _steer_angle * 2.4, clampf(delta * 22.0, 0.0, 1.0))
@@ -544,10 +552,26 @@ func _process(delta: float) -> void:
 	var desired_pitch: float = clampf(car_euler.x * 0.55, -0.22, 0.18)
 	_chase_pivot.rotation.x = lerpf(_chase_pivot.rotation.x, desired_pitch, clampf(delta * 4.5, 0.0, 1.0))
 
-	# Brake lights visual feedback
-	var braking: bool = is_occupied and not GameState.is_map_editor_active and (Input.is_action_pressed("move_backward") or handbrake_on)
+	# Distinct rear taillights (dim warm red with headlights) vs brake lights (bright red + rear bounce)
+	var fwd_spd_bl: float = linear_velocity.dot(-global_basis.z)
+	var pedal_brake: bool = is_occupied and not GameState.is_map_editor_active and (
+		(Input.is_action_pressed("move_backward") and fwd_spd_bl > 0.35)
+		or (Input.is_action_pressed("move_forward") and fwd_spd_bl < -0.35)
+		or Input.is_action_pressed("jump_handbrake")
+	)
+	var braking: bool = pedal_brake or _is_braking_lights
 	if _taillight_mat != null:
-		_taillight_mat.emission_energy_multiplier = 2.6 if (braking or headlights_on) else 0.35
+		if braking:
+			_taillight_mat.emission = Color(1.0, 0.10, 0.06)
+			_taillight_mat.emission_energy_multiplier = 6.2
+		elif headlights_on:
+			_taillight_mat.emission = Color(1.0, 0.18, 0.12)
+			_taillight_mat.emission_energy_multiplier = 0.85
+		else:
+			_taillight_mat.emission = Color(1.0, 0.18, 0.12)
+			_taillight_mat.emission_energy_multiplier = 0.12
+	if _brake_bounce_light != null:
+		_brake_bounce_light.light_energy = 1.45 if braking else (0.22 if headlights_on else 0.0)
 
 	# Flashing hazard blinkers (keep blinking even outside car while repairing under hood!)
 	if _amber_mat != null:
@@ -1465,8 +1489,12 @@ func get_part_prompt(action: String) -> String:
 		"enter_car":
 			return "[E] Enter Car"
 		"toggle_door_l":
+			if is_occupied:
+				return "[Left Click] Close Driver Door" if is_door_l_open else "[Left Click] Open Driver Door"
 			return "[E] Close Driver Door" if is_door_l_open else "[E] Open Driver Door"
 		"toggle_door_r":
+			if is_occupied:
+				return "[Left Click] Close Passenger Door" if is_door_r_open else "[Left Click] Open Passenger Door"
 			return "[E] Close Passenger Door" if is_door_r_open else "[E] Open Passenger Door"
 		"push_car_door_l":
 			return "[E] Push & Steer Car"
@@ -1805,12 +1833,16 @@ func _sync_persistent_upgrades() -> void:
 					rear_mu_long = 1.20
 					dirt_mu_bonus = 0.26
 				"headlights":
-					_headlight_left.spot_range = 72.0
-					_headlight_right.spot_range = 72.0
-					_headlight_left.spot_angle = 48.0
-					_headlight_right.spot_angle = 48.0
-					_headlight_left.light_energy = 5.8
-					_headlight_right.light_energy = 5.8
+					_headlight_left.spot_range = 92.0
+					_headlight_right.spot_range = 92.0
+					_headlight_left.spot_angle = 54.0
+					_headlight_right.spot_angle = 54.0
+					_headlight_left.light_energy = 11.5
+					_headlight_right.light_energy = 11.5
+					_headlight_left.spot_attenuation = 1.20
+					_headlight_right.spot_attenuation = 1.20
+					_headlight_left.light_color = Color(1.0, 0.90, 0.72)
+					_headlight_right.light_color = Color(1.0, 0.90, 0.72)
 					_apply_rally_bar_visibility()
 				"roof_rack":
 					if _roof_rack_visuals != null:
@@ -1854,6 +1886,10 @@ func try_exit_car() -> void:
 		return
 	if linear_velocity.length() > 4.5:
 		GameState.show_toast("Slow down to exit!")
+		return
+	if not is_door_l_open:
+		AudioManager.play_sfx("radio_click", -8.0, 0.78)
+		GameState.show_toast("Open driver door to exit")
 		return
 
 	_enter_exit_cooldown = 0.30
@@ -2676,7 +2712,7 @@ func _update_cockpit_interaction() -> void:
 		var col: Object = hit.get("collider")
 		if col is InteractablePart:
 			var part: InteractablePart = col as InteractablePart
-			if part.part_action in ["toggle_handbrake", "toggle_glovebox", "cycle_radio", "driver_window_switch"]:
+			if part.part_action in ["toggle_handbrake", "toggle_glovebox", "cycle_radio", "driver_window_switch", "toggle_door_l", "toggle_door_r"]:
 				if _cockpit_target != part:
 					_clear_cockpit_highlight()
 					_cockpit_target = part
@@ -2839,7 +2875,7 @@ func _polish_rearview_mirror() -> void:
 	var gbm: BoxMesh = BoxMesh.new()
 	gbm.size = Vector3(0.175, 0.052, 0.006)
 	glass.mesh = gbm
-	glass.position = Vector3(0.0, -0.005, 0.018)
+	glass.position = Vector3(0.0, -0.030, 0.026)
 	var gmat: StandardMaterial3D = StandardMaterial3D.new()
 	gmat.albedo_color = Color(0.55, 0.62, 0.68)
 	gmat.metallic = 0.85
@@ -2847,6 +2883,146 @@ func _polish_rearview_mirror() -> void:
 	glass.material_override = gmat
 	glass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mir_root.add_child(glass)
+
+
+func _build_brake_bounce_light() -> void:
+	_brake_bounce_light = OmniLight3D.new()
+	_brake_bounce_light.name = "BrakeBounceLight"
+	_brake_bounce_light.position = Vector3(0.0, 0.42, 2.48)
+	_brake_bounce_light.light_color = Color(1.0, 0.10, 0.06)
+	_brake_bounce_light.light_energy = 0.0
+	_brake_bounce_light.omni_range = 4.4
+	_brake_bounce_light.omni_attenuation = 1.6
+	_brake_bounce_light.shadow_enabled = false
+	add_child(_brake_bounce_light)
+
+
+func _build_working_mirrors() -> void:
+	_mirror_viewports.clear()
+	_mirror_cameras.clear()
+	_mirror_anchors.clear()
+	var chassis: Node3D = get_node_or_null("ChassisVisuals") as Node3D
+	var rear_mount: Node3D = chassis.get_node_or_null("RearviewMirrorMount") as Node3D if chassis != null else null
+	if rear_mount != null and chassis != null:
+		_add_mirror_unit(
+			"RearviewMirror",
+			rear_mount,
+			Vector3(0.0, -0.030, 0.032),
+			Vector3.ZERO,
+			Vector2(0.156, 0.044),
+			chassis,
+			Vector3(0.0, 0.92, 2.28),
+			Vector3(-3.0, 180.0, 0.0),
+			Vector2i(320, 128),
+			52.0,
+			140.0
+		)
+	if _door_pivot_l != null:
+		_add_mirror_unit(
+			"SideMirrorL",
+			_door_pivot_l,
+			Vector3(-0.108, 0.335, 0.198),
+			Vector3(0.0, 2.0, 0.0),
+			Vector2(0.096, 0.068),
+			_door_pivot_l,
+			Vector3(-0.12, 0.335, 0.22),
+			Vector3(-2.0, 174.0, 0.0),
+			Vector2i(256, 160),
+			56.0,
+			130.0
+		)
+	if _door_pivot_r != null:
+		_add_mirror_unit(
+			"SideMirrorR",
+			_door_pivot_r,
+			Vector3(0.108, 0.335, 0.198),
+			Vector3(0.0, -2.0, 0.0),
+			Vector2(0.096, 0.068),
+			_door_pivot_r,
+			Vector3(0.12, 0.335, 0.22),
+			Vector3(-2.0, -174.0, 0.0),
+			Vector2i(256, 160),
+			56.0,
+			130.0
+		)
+
+
+func _add_mirror_unit(
+	unit_name: String,
+	glass_parent: Node3D,
+	glass_pos: Vector3,
+	glass_rot_deg: Vector3,
+	glass_size: Vector2,
+	cam_anchor_parent: Node3D,
+	cam_local_pos: Vector3,
+	cam_rot_deg: Vector3,
+	vp_size: Vector2i,
+	fov_deg: float,
+	far_dist: float
+) -> void:
+	var vp: SubViewport = SubViewport.new()
+	vp.name = unit_name + "Viewport"
+	vp.size = vp_size
+	vp.transparent_bg = false
+	vp.handle_input_locally = false
+	vp.use_hdr_2d = false
+	vp.msaa_3d = Viewport.MSAA_DISABLED
+	vp.positional_shadow_atlas_size = 0
+	vp.scaling_3d_scale = 0.85
+	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(vp)
+
+	var cam: Camera3D = Camera3D.new()
+	cam.name = unit_name + "Camera"
+	cam.fov = fov_deg
+	cam.near = 0.22
+	cam.far = far_dist
+	cam.current = true
+	vp.add_child(cam)
+
+	var anchor: Marker3D = Marker3D.new()
+	anchor.name = unit_name + "CamAnchor"
+	anchor.position = cam_local_pos
+	anchor.rotation_degrees = cam_rot_deg
+	cam_anchor_parent.add_child(anchor)
+
+	var quad: MeshInstance3D = MeshInstance3D.new()
+	quad.name = unit_name + "Glass"
+	var qm: QuadMesh = QuadMesh.new()
+	qm.size = glass_size
+	quad.mesh = qm
+	quad.position = glass_pos
+	quad.rotation_degrees = glass_rot_deg
+	quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_texture = vp.get_texture()
+	# Horizontal mirror reflection flip
+	mat.uv1_scale = Vector3(-1.0, 1.0, 1.0)
+	mat.uv1_offset = Vector3(1.0, 0.0, 0.0)
+	quad.material_override = mat
+	glass_parent.add_child(quad)
+
+	_mirror_viewports.append(vp)
+	_mirror_cameras.append(cam)
+	_mirror_anchors.append(anchor)
+
+
+func _update_mirrors(delta: float) -> void:
+	if _mirror_viewports.is_empty():
+		return
+	if not is_occupied or use_third_person:
+		for vp: SubViewport in _mirror_viewports:
+			if vp.render_target_update_mode != SubViewport.UPDATE_DISABLED:
+				vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		return
+	_mirror_update_accum += delta
+	if _mirror_update_accum < 0.04:
+		return
+	_mirror_update_accum = 0.0
+	for i: int in range(_mirror_viewports.size()):
+		_mirror_cameras[i].global_transform = _mirror_anchors[i].global_transform
+		_mirror_viewports[i].render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func _build_dome_light() -> void:
@@ -3236,7 +3412,7 @@ func _build_performance_upgrade_nodes() -> void:
 
 	_turbo_manifold_node = MODEL_PART_TURBO.instantiate() as Node3D
 	_turbo_manifold_node.name = "InstalledTurboManifold"
-	_turbo_manifold_node.position = Vector3(0.0, 0.455, -1.62)
+	_turbo_manifold_node.position = Vector3(0.0, 0.415, -1.62)
 	_turbo_manifold_node.visible = false
 	chassis.add_child(_turbo_manifold_node)
 

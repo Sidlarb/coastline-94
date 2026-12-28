@@ -187,7 +187,7 @@ size = Vector3(0.11, 0.024, 0.022)
 size = Vector3(1.38, 0.74, 1.48)
 
 [sub_resource type="BoxShape3D" id="Interact_Door"]
-size = Vector3(0.54, 0.48, 0.74)
+size = Vector3(0.46, 0.56, 0.52)
 
 [sub_resource type="BoxShape3D" id="Interact_PushDoorFrame"]
 size = Vector3(0.36, 0.30, 0.88)
@@ -406,17 +406,19 @@ shape = SubResource("Interact_DoorPanel")
 
 [node name="HeadlightLeft" type="SpotLight3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 0.996195, 0.0871557, 0, -0.0871557, 0.996195, -0.55, 0.38, -2.36)
-light_color = Color(1, 0.7, 0.34, 1)
-light_energy = 4.2
-spot_range = 38.0
-spot_angle = 36.0
+light_color = Color(1, 0.84, 0.58, 1)
+light_energy = 7.5
+spot_range = 58.0
+spot_attenuation = 1.35
+spot_angle = 44.0
 
 [node name="HeadlightRight" type="SpotLight3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 0.996195, 0.0871557, 0, -0.0871557, 0.996195, 0.55, 0.38, -2.36)
-light_color = Color(1, 0.7, 0.34, 1)
-light_energy = 4.2
-spot_range = 38.0
-spot_angle = 36.0
+light_color = Color(1, 0.84, 0.58, 1)
+light_energy = 7.5
+spot_range = 58.0
+spot_attenuation = 1.35
+spot_angle = 44.0
 
 [node name="WheelFL" type="RayCast3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.79, 0.35, -1.34)
@@ -500,13 +502,13 @@ fov = 68.0
 near = 0.1
 
 [node name="ExitPointLeft" type="Marker3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.68, 0.25, -0.08)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.82, 0.25, 0.16)
 
 [node name="ExitPointRight" type="Marker3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.68, 0.25, -0.08)
 
 [node name="InteractDoorLeft" type="Area3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.54, 0.44, -0.26)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.36, 0.44, 0.10)
 collision_layer = 0
 collision_mask = 0
 script = ExtResource("2_part")

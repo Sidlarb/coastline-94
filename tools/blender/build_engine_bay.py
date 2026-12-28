@@ -663,11 +663,11 @@ def build_upgraded_silicone_hoses(mats: dict[str, bpy.types.Material]) -> bpy.ty
 
 
 def build_upgraded_turbo_piping(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
-    """Red silicone turbo charge piping routed cleanly over front-top of engine into twin-carb plenum."""
+    """Red silicone turbo charge piping routed low across front of engine to clear closed hood & X-bracing."""
     mb = MeshBuilder("Upgraded_TurboPiping", [mats["silicone_red"], mats["chrome"]], origin=Vector((0.0, 0.0, 0.0)))
     mb.add_tube(
-        [(0.22, 1.86, 0.515), (0.23, 1.93, 0.488), (0.08, 1.94, 0.482), (-0.10, 1.93, 0.482), (-0.23, 1.86, 0.488), (-0.24, 1.72, 0.512)],
-        0.020,
+        [(0.22, 1.85, 0.448), (0.23, 1.92, 0.438), (0.08, 1.93, 0.435), (-0.10, 1.92, 0.435), (-0.22, 1.85, 0.442), (-0.23, 1.72, 0.452)],
+        0.018,
         8,
         "Mat_BaySiliconeRed",
         smooth=True,
@@ -711,7 +711,7 @@ def render_audit_sheet(
                 continue
             bpy.context.collection.objects.link(obj)
             if obj.name == "PartTurboManifold":
-                obj.location = Vector((0.0, 1.62, 0.455))
+                obj.location = Vector((0.0, 1.62, 0.415))
             elif obj.name == "PartAluRadiator":
                 obj.location = Vector((0.0, 2.09, 0.345))
             obj.hide_render = True

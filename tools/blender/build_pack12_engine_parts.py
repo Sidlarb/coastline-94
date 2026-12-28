@@ -17,10 +17,13 @@ import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
-PROJECT_ROOT = r"c:\Users\mehme\OneDrive\Documents\GodotYeniDeneme\coastline-94"
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 BLEND_PATH = os.path.join(PROJECT_ROOT, "assets", "blender", "coastline94_pack12_engine_parts.blend")
 MODELS_DIR = os.path.join(PROJECT_ROOT, "assets", "models")
-AUDIT_DIR = r"C:\Users\mehme\.gemini\antigravity\brain\57001c5e-58aa-4289-bbbf-5ad0682b4b35\scratch"
+AUDIT_DIR = os.environ.get(
+    "AUDIT_DIR",
+    r"C:\Users\SUHABAYAR\.gemini\antigravity\brain\b0b62916-2293-4f6c-85fb-2b601e175161\scratch",
+)
 AUDIT_PNG = os.path.join(AUDIT_DIR, "blender_pack12_engine_parts_audit.png")
 
 
@@ -166,38 +169,38 @@ def build_materials() -> dict[str, bpy.types.Material]:
 
 
 def build_turbo_manifold(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
-    """Twin-carb / turbo kit sitting atop the Volvo Redblock (origin = bottom mount center)."""
+    """Low-profile twin-carb / turbo kit sitting flush atop Redblock (max local z <= 0.078 to clear closed hood)."""
     used = [mats["red_cast"], mats["alloy"], mats["chrome"], mats["dark"], mats["brass"]]
     mb = MeshBuilder("PartTurboManifold", used)
 
     # Low-profile red valve-cover / manifold adapter plenum
-    mb.add_box((0.0, 0.0, 0.042), (0.28, 0.56, 0.068), "Mat_TurboRed", bevel_width=0.008)
-    # Top twin ribs + brass oil filler cap
-    mb.add_box((-0.05, 0.0, 0.080), (0.032, 0.48, 0.014), "Mat_Chrome")
-    mb.add_box((0.05, 0.0, 0.080), (0.032, 0.48, 0.014), "Mat_Chrome")
-    mb.add_cylinder((0.0, -0.21, 0.090), 0.034, 0.034, 0.026, 10, "Mat_Brass")
+    mb.add_box((0.0, 0.0, 0.024), (0.26, 0.52, 0.044), "Mat_TurboRed", bevel_width=0.006)
+    # Top twin ribs + low brass oil filler cap
+    mb.add_box((-0.05, 0.0, 0.049), (0.028, 0.44, 0.010), "Mat_Chrome")
+    mb.add_box((0.05, 0.0, 0.049), (0.028, 0.44, 0.010), "Mat_Chrome")
+    mb.add_cylinder((0.0, -0.19, 0.056), 0.030, 0.030, 0.018, 10, "Mat_Brass")
 
-    # 4 cast-alloy intake runners exiting to +X into a chrome plenum rail
-    for ry in (-0.19, -0.065, 0.065, 0.19):
-        mb.add_strut((0.10, ry, 0.048), (0.24, ry, 0.068), 0.048, 0.048, "Mat_CastAlloy")
-    mb.add_cylinder((0.24, 0.0, 0.068), 0.044, 0.044, 0.50, 10, "Mat_Chrome", rot_euler=(math.pi * 0.5, 0.0, 0.0))
+    # 4 cast-alloy intake runners exiting horizontally to +X into a tucked chrome plenum rail
+    for ry in (-0.18, -0.06, 0.06, 0.18):
+        mb.add_strut((0.10, ry, 0.028), (0.22, ry, 0.036), 0.040, 0.036, "Mat_CastAlloy")
+    mb.add_cylinder((0.22, 0.0, 0.036), 0.032, 0.032, 0.46, 10, "Mat_Chrome", rot_euler=(math.pi * 0.5, 0.0, 0.0))
 
-    # Twin-carb air horns / red-capped mushroom pods on left side
+    # Tucked twin-carb air horns / red-capped mushroom pods on left side (horizontal, max z = 0.078)
     for cy in (-0.11, 0.11):
-        mb.add_strut((-0.10, cy, 0.052), (-0.21, cy, 0.078), 0.052, 0.048, "Mat_CastAlloy")
-        mb.add_cylinder((-0.23, cy, 0.082), 0.056, 0.046, 0.058, 12, "Mat_Chrome", rot_euler=(0.0, math.pi * 0.5, 0.0))
-        mb.add_cylinder((-0.262, cy, 0.082), 0.058, 0.058, 0.016, 12, "Mat_TurboRed", rot_euler=(0.0, math.pi * 0.5, 0.0))
+        mb.add_strut((-0.10, cy, 0.028), (-0.20, cy, 0.036), 0.042, 0.036, "Mat_CastAlloy")
+        mb.add_cylinder((-0.225, cy, 0.036), 0.042, 0.036, 0.052, 12, "Mat_Chrome", rot_euler=(0.0, math.pi * 0.5, 0.0))
+        mb.add_cylinder((-0.252, cy, 0.036), 0.042, 0.042, 0.014, 12, "Mat_TurboRed", rot_euler=(0.0, math.pi * 0.5, 0.0))
 
-    # Turbocharger compressor snail (front-right) + turbine + wastegate
-    mb.add_cylinder((0.20, 0.25, 0.078), 0.072, 0.068, 0.056, 12, "Mat_Chrome", rot_euler=(0.0, math.pi * 0.5, 0.0))
-    mb.add_cylinder((0.13, 0.25, 0.078), 0.064, 0.060, 0.058, 10, "Mat_DarkSteel", rot_euler=(0.0, math.pi * 0.5, 0.0))
-    mb.add_cylinder((0.238, 0.25, 0.078), 0.036, 0.036, 0.032, 10, "Mat_Brass", rot_euler=(0.0, math.pi * 0.5, 0.0))
-    # Wastegate rod & actuator
-    mb.add_cylinder((0.19, 0.16, 0.108), 0.022, 0.022, 0.044, 8, "Mat_Brass", rot_euler=(math.pi * 0.5, 0.0, 0.0))
-    mb.add_strut((0.19, 0.18, 0.108), (0.13, 0.25, 0.105), 0.012, 0.012, "Mat_Chrome")
+    # Lowered front-right turbocharger compressor snail (max z = 0.074) + turbine + wastegate
+    mb.add_cylinder((0.20, 0.23, 0.024), 0.050, 0.048, 0.048, 12, "Mat_Chrome", rot_euler=(0.0, math.pi * 0.5, 0.0))
+    mb.add_cylinder((0.14, 0.23, 0.024), 0.046, 0.044, 0.048, 10, "Mat_DarkSteel", rot_euler=(0.0, math.pi * 0.5, 0.0))
+    mb.add_cylinder((0.232, 0.23, 0.024), 0.028, 0.028, 0.026, 10, "Mat_Brass", rot_euler=(0.0, math.pi * 0.5, 0.0))
+    # Compact wastegate rod & actuator tucked below hood X-brace
+    mb.add_cylinder((0.19, 0.145, 0.054), 0.018, 0.018, 0.036, 8, "Mat_Brass", rot_euler=(math.pi * 0.5, 0.0, 0.0))
+    mb.add_strut((0.19, 0.165, 0.054), (0.14, 0.23, 0.052), 0.010, 0.010, "Mat_Chrome")
 
-    # Small red badge bar on front edge
-    mb.add_box((0.0, 0.275, 0.052), (0.16, 0.016, 0.036), "Mat_Brass")
+    # Small brass badge bar on front edge
+    mb.add_box((0.0, 0.255, 0.028), (0.14, 0.014, 0.028), "Mat_Brass")
     return mb.build_object()
 
 

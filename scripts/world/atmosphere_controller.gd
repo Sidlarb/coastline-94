@@ -209,6 +209,7 @@ func _apply_atmosphere() -> void:
 	var sun_up: float = smoothstep(-0.10, 0.24, elev)
 	var golden: float = clampf(1.0 - absf(elev - 0.20) / 0.38, 0.0, 1.0)
 	var night_factor: float = clampf(1.0 - smoothstep(-0.12, 0.16, elev), 0.0, 1.0)
+	var deep_night: float = smoothstep(-0.22, -0.58, elev)
 
 	var weather_dim: float = 1.0
 	if GameState.weather_mode == "storm":
@@ -238,10 +239,10 @@ func _apply_atmosphere() -> void:
 	if _sun_light != null:
 		var is_night_moon: bool = elev < -0.10
 		if is_night_moon:
-			# Soft cool Twin Peaks indigo-silver moonlight so nights stay readable & cinematic
+			# Preserve twilight blue, then drop sharply to near pitch-black after late dusk
 			_sun_light.rotation_degrees = Vector3(-42.0, -34.0, 0.0)
-			_sun_light.light_color = Color(0.46, 0.62, 0.92).lerp(Color(0.86, 0.93, 1.0), _lightning_flash * 0.85)
-			_sun_light.light_energy = 0.52 * weather_dim + _lightning_flash * 2.2
+			_sun_light.light_color = Color(0.36, 0.50, 0.80).lerp(Color(0.86, 0.93, 1.0), _lightning_flash * 0.85)
+			_sun_light.light_energy = lerpf(0.28, 0.035, deep_night) * weather_dim + _lightning_flash * 2.2
 		else:
 			var pitch_deg: float = lerpf(-14.0, -60.0, sun_up)
 			# Sunrise east inland (+78) -> Sunset west-northwest over Aegean cove (-108)
@@ -324,8 +325,8 @@ func _apply_atmosphere() -> void:
 	var coast_hor: Color = Color(0.76, 0.81, 0.86)
 	var pine_hor: Color = Color(0.62, 0.69, 0.70)
 	var gold_hor: Color = Color(0.95, 0.62, 0.36)
-	var night_top: Color = Color(0.07, 0.11, 0.23)
-	var night_hor: Color = Color(0.16, 0.22, 0.36)
+	var night_top: Color = Color(0.055, 0.088, 0.18).lerp(Color(0.006, 0.009, 0.020), deep_night)
+	var night_hor: Color = Color(0.11, 0.16, 0.28).lerp(Color(0.012, 0.018, 0.032), deep_night)
 
 	var day_top: Color = coast_top.lerp(pine_top, highland_t * 0.78)
 	var day_hor: Color = coast_hor.lerp(pine_hor, highland_t * 0.72).lerp(gold_hor, golden * lerpf(0.46, 0.36, highland_t))
@@ -383,15 +384,15 @@ func _apply_atmosphere() -> void:
 		sky_mat.ground_bottom_color = night_top.lerp(Color(0.14, 0.26, 0.38), sun_up)
 		sky_mat.ground_horizon_color = hor_col.darkened(0.06)
 
-	# Lifted sky-bounce ambient: soft cool indigo/blue shadows without washing out daylight!
+	# Lifted sky-bounce ambient in day/twilight; near pitch-black at deep night so headlights shine!
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = lerpf(0.30, 0.36, sun_up)
-	env.ambient_light_color = Color(0.24, 0.34, 0.52).lerp(Color(0.68, 0.76, 0.90), sun_up)
-	env.ambient_light_energy = lerpf(0.46, 0.54, sun_up) * lerpf(0.80, 1.0, weather_dim) + _lightning_flash * 0.90
+	env.ambient_light_sky_contribution = lerpf(lerpf(0.30, 0.36, sun_up), 0.08, deep_night)
+	env.ambient_light_color = Color(0.20, 0.30, 0.48).lerp(Color(0.015, 0.022, 0.042), deep_night).lerp(Color(0.68, 0.76, 0.90), sun_up)
+	env.ambient_light_energy = lerpf(lerpf(0.42, 0.54, sun_up), 0.035, deep_night) * lerpf(0.80, 1.0, weather_dim) + _lightning_flash * 0.90
 
-	# Balanced 1990s Kodachrome film tone (rich colors, gentle lifted shadows, no blown highlights)
+	# Balanced 1990s Kodachrome film tone (rich colors, deep blacks at night, no blown highlights)
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = lerpf(1.02, 0.90, sun_up)
+	env.tonemap_exposure = lerpf(lerpf(0.96, 0.90, sun_up), 0.88, deep_night)
 	env.adjustment_enabled = true
 	env.adjustment_saturation = lerpf(1.18, 1.06, highland_t * 0.75) * (0.86 if GameState.weather_mode == "storm" else (0.90 if GameState.weather_mode == "rain" else 1.0))
 	env.adjustment_contrast = lerpf(1.05, 1.08, highland_t)
@@ -421,6 +422,7 @@ func _apply_atmosphere() -> void:
 	var fog_tint: Color = hor_col.lerp(Color(0.50, 0.62, 0.68), highland_t * 0.28 * (1.0 - clim_canyon * 0.8))
 	if clim_canyon > 0.02:
 		fog_tint = fog_tint.lerp(Color(0.84, 0.58, 0.42), clim_canyon * 0.40)
+	fog_tint = fog_tint.lerp(Color(0.008, 0.012, 0.022), deep_night)
 	env.fog_light_color = fog_tint
 	env.fog_density = base_fog
 	env.fog_sun_scatter = lerpf(0.34, 0.18, highland_t) * (1.0 - night_factor * 0.85)
