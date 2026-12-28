@@ -13,9 +13,11 @@ exports/
 data_*/
 mono_crash.*.json
 
-# Blender backups
+# Blender backups & Python cache
 *.blend1
 *.blend2
+__pycache__/
+*.pyc
 
 # Logs, temp & backup files
 *.tmp

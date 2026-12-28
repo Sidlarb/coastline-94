@@ -1,17 +1,18 @@
 # Coastline '94 — Devir Özeti (Handoff)
 
-> Son güncelleme: 2026-12-27. Bu dosyayı yeni sohbetin başında okut; tüm bağlam burada.
+> Son güncelleme: 2026-12-28. Bu dosyayı yeni sohbetin başında okut; tüm bağlam burada.
 
 ## 1. Proje Kimliği
 - **Oyun:** *Coastline '94*: retro low-poly, 1990'lar havasında, rahat (cozy) ve sonsuz bir yolculuk/araba sürüşü oyunu. Ege sahil yolları ile Twin Peaks tarzı küçük kasaba atmosferinin karışımı. İlham kaynakları: *My Summer Car* (rahatlık, fiziksel etkileşim, biraz sıkıntılı karakter), *Grand Tour* (inişli çıkışlı, komik, rezil olunabilen yolculuk).
-- **Motor:** Godot **4.7.2** (`Forward Plus`, `Jolt Physics`) + Blender **5.3.1** (Steam).
+- **Motor:** Godot **4.8-stable** (`Forward Plus`, `Jolt Physics`) + Blender **5.3.1** (Steam).
 - **Proje klasörü:** `c:\Users\mehme\OneDrive\Documents\GodotYeniDeneme\coastline-94`
 - ⚠️ **ASLA dokunma:** `c:\Users\mehme\OneDrive\Documents\GodotYeniDeneme\yeni-oyun-projesi` (ayrı bir proje, Carcosa Duel). Oradaki `AGENTS.md` kuralları Coastline '94 için geçerli değil.
 - **Oyun içi dil:** %100 **İngilizce**. **Sohbet dili:** kısa ve öz **Türkçe**.
 - **Kod stili:** GDScript **statik tipli** ve **tab girintili**.
 
 ## 2. Araç Yolları ve Çalıştırma Kuralları
-- **Godot:** `C:\Users\mehme\OneDrive\Masaüstü\Godot_v4.7.2-stable_win64.exe\Godot_v4.7.2-stable_win64_console.exe`
+- **Godot:** `C:\Users\mehme\Downloads\Godot_v4.8-stable_win64.exe\Godot_v4.8-stable_win64_console.exe`
+- **GitHub:** `https://github.com/Sidlarb/coastline-94.git` (`main` branch). *"Seans bitti"* / *"repoya gönder"* denildiğinde `docs/HANDOFF_SUMMARY.md` güncellenir → `commit` → `git pull --rebase origin main` → `git push origin main` uygulanır (çakışma olursa durup kullanıcıya bildirilir).
 - **Blender:** `C:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe`
 - PowerShell'de tırnaklı exe yollarının başına `&` koy. Godot ve Blender komutları **sandbox dışında** çalışmalı (`BypassSandbox: true`); sandbox `coastline-94` klasörüne erişemiyor.
 - Blender'dan yeni `.glb` dışa aktardıktan sonra, preload etmeden önce **mutlaka** şunu çalıştır:
