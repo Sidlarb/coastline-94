@@ -284,6 +284,30 @@ def build_godot_road(
     return pts_json, game_km, min_ele, max_ele, max_slope_deg
 
 
+def check_route_spurs(pts_json: list[list[float]]) -> tuple[int, int]:
+    """Detect razor-sharp 180-degree dead-end U-turns and close non-adjacent self-overlaps."""
+    n = len(pts_json)
+    spurs = 0
+    for i in range(5, n - 5):
+        v1x = pts_json[i][0] - pts_json[i - 3][0]
+        v1z = pts_json[i][2] - pts_json[i - 3][2]
+        v2x = pts_json[i + 3][0] - pts_json[i][0]
+        v2z = pts_json[i + 3][2] - pts_json[i][2]
+        l1 = math.hypot(v1x, v1z)
+        l2 = math.hypot(v2x, v2z)
+        if l1 > 1.0 and l2 > 1.0:
+            dot = (v1x * v2x + v1z * v2z) / (l1 * l2)
+            if dot < -0.90:
+                spurs += 1
+    overlaps = 0
+    for i in range(0, n, 5):
+        for j in range(i + 25, n, 5):
+            if math.hypot(pts_json[i][0] - pts_json[j][0], pts_json[i][2] - pts_json[j][2]) < 15.0:
+                overlaps += 1
+                break
+    return spurs, overlaps
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Import real-world road shape & elevation for Coastline '94.")
     parser.add_argument("--name", required=True, help="Display name of the route")
@@ -311,6 +335,7 @@ def main() -> int:
     pts_json, game_km, min_ele, max_ele, max_slope_deg = build_godot_road(
         xz_pts, eles, args.scale, args.elev_scale
     )
+    spurs, overlaps = check_route_spurs(pts_json)
     chunk_count = (len(pts_json) - 1) // CHUNK_STEPS
 
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
@@ -330,12 +355,15 @@ def main() -> int:
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(payload, f, separators=(",", ":"))
 
+    if spurs > 0 or overlaps > 0:
+        print(f"[IMPORT] WARNING: Detected dead-end spurs={spurs}, close self-overlaps={overlaps}! Check waypoints.")
     print(
         f"[IMPORT] OK -> {args.out}\n"
         f"  real_km={payload['real_km']} game_km={payload['game_km']} "
         f"chunks={chunk_count} pts={len(pts_json)} "
         f"ele=[{payload['min_ele_m']}..{payload['max_ele_m']}]m "
         f"max_slope={payload['max_slope_deg']}deg "
+        f"spurs={spurs} overlaps={overlaps} "
         f"start={pts_json[0]} end={pts_json[-1]}"
     )
     return 0

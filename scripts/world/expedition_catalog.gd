@@ -17,7 +17,7 @@ static func get_expedition(exp_id: String) -> Dictionary:
 				{
 					"index": 0,
 					"start_chunk": 0,
-					"end_chunk": 15,
+					"end_chunk": 11,
 					"name": "Safranbolu Foothills & Climb",
 					"primary_biome": "autumn_orchard",
 					"accent_biome": "twin_peaks_woods",
@@ -27,14 +27,14 @@ static func get_expedition(exp_id: String) -> Dictionary:
 					"weather_pool": ["sunny", "sunny", "mist"] as Array[String],
 					"difficulty": 2,
 					"sub_zones": [
-						{"id": "safranbolu_foothills", "name": "Safranbolu Stone Foothills", "start_chunk": 0, "end_chunk": 7},
-						{"id": "safranbolu_pine_climb", "name": "Karabuk Pine Climb", "start_chunk": 8, "end_chunk": 15}
+						{"id": "safranbolu_foothills", "name": "Safranbolu Stone Foothills", "start_chunk": 0, "end_chunk": 5},
+						{"id": "safranbolu_pine_climb", "name": "Karabuk Pine Climb", "start_chunk": 6, "end_chunk": 11}
 					] as Array[Dictionary]
 				},
 				{
 					"index": 1,
-					"start_chunk": 16,
-					"end_chunk": 35,
+					"start_chunk": 12,
+					"end_chunk": 26,
 					"name": "Ahmetusta Pass (1,030 m)",
 					"primary_biome": "alpine_pass",
 					"accent_biome": "twin_peaks_woods",
@@ -44,14 +44,14 @@ static func get_expedition(exp_id: String) -> Dictionary:
 					"weather_pool": ["sunny", "mist", "rain"] as Array[String],
 					"difficulty": 3,
 					"sub_zones": [
-						{"id": "ahmetusta_switchbacks", "name": "Ahmetusta Mountain Switchbacks", "start_chunk": 16, "end_chunk": 25},
-						{"id": "ahmetusta_summit", "name": "Ahmetusta Ridge Summit", "start_chunk": 26, "end_chunk": 35}
+						{"id": "ahmetusta_switchbacks", "name": "Ahmetusta Mountain Switchbacks", "start_chunk": 12, "end_chunk": 19},
+						{"id": "ahmetusta_summit", "name": "Ahmetusta Ridge Summit", "start_chunk": 20, "end_chunk": 26}
 					] as Array[Dictionary]
 				},
 				{
 					"index": 2,
-					"start_chunk": 36,
-					"end_chunk": 61,
+					"start_chunk": 27,
+					"end_chunk": 47,
 					"name": "Ovacuma & Natural Tree Tunnel (D755)",
 					"primary_biome": "twin_peaks_woods",
 					"accent_biome": "autumn_orchard",
@@ -61,14 +61,14 @@ static func get_expedition(exp_id: String) -> Dictionary:
 					"weather_pool": ["sunny", "mist", "sunny"] as Array[String],
 					"difficulty": 3,
 					"sub_zones": [
-						{"id": "ovacuma_valley", "name": "Ovacuma Forest Valley", "start_chunk": 36, "end_chunk": 47},
-						{"id": "safranbolu_tree_tunnel", "name": "D755 Natural Tree Tunnel", "start_chunk": 48, "end_chunk": 61}
+						{"id": "ovacuma_valley", "name": "Ovacuma Forest Valley", "start_chunk": 27, "end_chunk": 36},
+						{"id": "safranbolu_tree_tunnel", "name": "D755 Natural Tree Tunnel", "start_chunk": 37, "end_chunk": 47}
 					] as Array[Dictionary]
 				},
 				{
 					"index": 3,
-					"start_chunk": 62,
-					"end_chunk": 78,
+					"start_chunk": 48,
+					"end_chunk": 61,
 					"name": "Abdipasa - Bartin River Valley",
 					"primary_biome": "autumn_orchard",
 					"accent_biome": "twin_peaks_woods",
@@ -78,23 +78,23 @@ static func get_expedition(exp_id: String) -> Dictionary:
 					"weather_pool": ["sunny", "mist"] as Array[String],
 					"difficulty": 2,
 					"sub_zones": [
-						{"id": "abdipasa_river_road", "name": "Abdipasa Winding Valley", "start_chunk": 62, "end_chunk": 72},
-						{"id": "bartin_valley_finish", "name": "Bartin River Approach", "start_chunk": 73, "end_chunk": 78}
+						{"id": "abdipasa_river_road", "name": "Abdipasa Winding Valley", "start_chunk": 48, "end_chunk": 55},
+						{"id": "bartin_valley_finish", "name": "Bartin River Approach", "start_chunk": 56, "end_chunk": 61}
 					] as Array[Dictionary]
 				}
 			]
 			return {
 				"id": "safranbolu_bartin",
 				"name": "Safranbolu - Bartin (Real D755)",
-				"subtitle": "Real Route • 98.7 km Scale",
+				"subtitle": "Real Route • 75.8 km Scale",
 				"is_endless": false,
 				"real_road_path": "res://data/routes/safranbolu_bartin_d755.json",
-				"total_chunks": 79,
-				"finish_chunk_idx": 78,
-				"display_scale": 3.47,
+				"total_chunks": 62,
+				"finish_chunk_idx": 61,
+				"display_scale": 3.40,
 				"finish_name": "Bartin Valley Bridge",
 				"legs": d755_legs,
-				"set_pieces": {78: "finish_cape_lighthouse"}
+				"set_pieces": {61: "finish_cape_lighthouse"}
 			}
 		"endless_highway":
 			return {

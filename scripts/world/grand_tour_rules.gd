@@ -100,6 +100,7 @@ var _aegean_vista_toggle: int = 0
 # Continuous 2D (X, Z) spatial hash grid for tear-free 360-degree real-world & procedural heightfield
 const GRID_BUCKET_SIZE: float = 48.0
 var _cl_pts: PackedVector3Array = PackedVector3Array()
+var _cl_chunk_idx: PackedInt32Array = PackedInt32Array()
 var _cl_right: PackedVector3Array = PackedVector3Array()
 var _cl_sea: PackedFloat32Array = PackedFloat32Array()
 var _cl_autumn: PackedFloat32Array = PackedFloat32Array()
@@ -174,6 +175,7 @@ func reset_with_seed(seed_val: int, exp_id: String = "") -> void:
 	_aegean_vista_toggle = 0
 
 	_cl_pts.clear()
+	_cl_chunk_idx.clear()
 	_cl_right.clear()
 	_cl_sea.clear()
 	_cl_autumn.clear()
@@ -1461,7 +1463,8 @@ func _generate_next_chunk() -> void:
 		not town_kind.is_empty(), town_dist_m, town_side,
 		biome, phrase_kind,
 		fork_curve,
-		set_piece_kind == "alpine_dam_wall"
+		set_piece_kind == "alpine_dam_wall",
+		idx
 	)
 	_prev_sea_open = target_sea
 	_prev_autumn = target_autumn
@@ -1595,7 +1598,8 @@ func _register_chunk_centerline(
 	biome_id: String,
 	phrase_kind: String,
 	fork_curve: Curve3D,
-	is_dam: bool = false
+	is_dam: bool = false,
+	chunk_idx: int = 0
 ) -> void:
 	var step: float = 10.0
 	var count: int = int(ceil(c_len / step))
@@ -1624,6 +1628,7 @@ func _register_chunk_centerline(
 			flags |= 32
 		var si: int = _cl_pts.size()
 		_cl_pts.append(pt)
+		_cl_chunk_idx.append(chunk_idx)
 		_cl_right.append(rvec)
 		_cl_sea.append(lerpf(sea_start, sea_end, blend_in))
 		_cl_autumn.append(lerpf(aut_start, aut_end, blend_in))
@@ -1704,8 +1709,9 @@ func _find_nearest_cl_idx(wx: float, wz: float) -> int:
 	var bz: int = int(floor(wz / GRID_BUCKET_SIZE))
 	var best_i: int = -1
 	var best_d2: float = INF
-	for dz: int in range(-4, 5):
-		for dx: int in range(-4, 5):
+	# Pass 1: 3x3 ring (exact if best_d2 <= GRID_BUCKET_SIZE^2)
+	for dz: int in range(-1, 2):
+		for dx: int in range(-1, 2):
 			var key: Vector2i = Vector2i(bx + dx, bz + dz)
 			if not _xz_buckets.has(key):
 				continue
@@ -1718,23 +1724,64 @@ func _find_nearest_cl_idx(wx: float, wz: float) -> int:
 				if d2 < best_d2:
 					best_d2 = d2
 					best_i = si
-	if best_i < 0:
-		for dz2: int in range(-6, 7):
-			for dx2: int in range(-6, 7):
-				if abs(dx2) <= 4 and abs(dz2) <= 4:
-					continue
-				var key2: Vector2i = Vector2i(bx + dx2, bz + dz2)
-				if not _xz_buckets.has(key2):
-					continue
-				for idx_var2: Variant in (_xz_buckets[key2] as Array):
-					var si2: int = int(idx_var2)
-					var cp2: Vector3 = _cl_pts[si2]
-					var ddx2: float = wx - cp2.x
-					var ddz2: float = wz - cp2.z
-					var d2_2: float = ddx2 * ddx2 + ddz2 * ddz2
-					if d2_2 < best_d2:
-						best_d2 = d2_2
-						best_i = si2
+	if best_i >= 0 and best_d2 <= GRID_BUCKET_SIZE * GRID_BUCKET_SIZE:
+		return best_i
+	# Pass 2: 5x5 outer shell (exact if best_d2 <= (2 * GRID_BUCKET_SIZE)^2)
+	for dz: int in range(-2, 3):
+		for dx: int in range(-2, 3):
+			if absi(dx) <= 1 and absi(dz) <= 1:
+				continue
+			var key: Vector2i = Vector2i(bx + dx, bz + dz)
+			if not _xz_buckets.has(key):
+				continue
+			for idx_var: Variant in (_xz_buckets[key] as Array):
+				var si: int = int(idx_var)
+				var cp: Vector3 = _cl_pts[si]
+				var ddx: float = wx - cp.x
+				var ddz: float = wz - cp.z
+				var d2: float = ddx * ddx + ddz * ddz
+				if d2 < best_d2:
+					best_d2 = d2
+					best_i = si
+	var r2_max: float = 2.0 * GRID_BUCKET_SIZE
+	if best_i >= 0 and best_d2 <= r2_max * r2_max:
+		return best_i
+	# Pass 3: 9x9 outer shell
+	for dz: int in range(-4, 5):
+		for dx: int in range(-4, 5):
+			if absi(dx) <= 2 and absi(dz) <= 2:
+				continue
+			var key: Vector2i = Vector2i(bx + dx, bz + dz)
+			if not _xz_buckets.has(key):
+				continue
+			for idx_var: Variant in (_xz_buckets[key] as Array):
+				var si: int = int(idx_var)
+				var cp: Vector3 = _cl_pts[si]
+				var ddx: float = wx - cp.x
+				var ddz: float = wz - cp.z
+				var d2: float = ddx * ddx + ddz * ddz
+				if d2 < best_d2:
+					best_d2 = d2
+					best_i = si
+	if best_i >= 0:
+		return best_i
+	# Pass 4: 13x13 fallback for distant outer corners of 80m tiles
+	for dz2: int in range(-6, 7):
+		for dx2: int in range(-6, 7):
+			if absi(dx2) <= 4 and absi(dz2) <= 4:
+				continue
+			var key2: Vector2i = Vector2i(bx + dx2, bz + dz2)
+			if not _xz_buckets.has(key2):
+				continue
+			for idx_var2: Variant in (_xz_buckets[key2] as Array):
+				var si2: int = int(idx_var2)
+				var cp2: Vector3 = _cl_pts[si2]
+				var ddx2: float = wx - cp2.x
+				var ddz2: float = wz - cp2.z
+				var d2_2: float = ddx2 * ddx2 + ddz2 * ddz2
+				if d2_2 < best_d2:
+					best_d2 = d2_2
+					best_i = si2
 	return best_i
 
 
@@ -1781,7 +1828,8 @@ func sample_world_terrain(wx: float, wz: float) -> Dictionary:
 			"color": Color(0.28, 0.40, 0.19),
 			"coastal_mask": 0.5,
 			"aridity": 0.45,
-			"elevation": 0.25
+			"elevation": 0.25,
+			"d_road": 9999.0
 		}
 
 	var ref_p: Vector3 = _cl_pts[best_i]
@@ -1970,7 +2018,8 @@ func sample_world_terrain(wx: float, wz: float) -> Dictionary:
 		"color": final_col,
 		"coastal_mask": clampf(coastal_mask, 0.0, 1.0),
 		"aridity": clampf(arid_f, 0.0, 1.0),
-		"elevation": clampf(elev_f, 0.0, 1.0)
+		"elevation": clampf(elev_f, 0.0, 1.0),
+		"d_road": d_road
 	}
 
 
@@ -1994,15 +2043,13 @@ func sample_terrain_y(wx: float, wz: float) -> float:
 func sample_terrain_slope_and_rim(wx: float, wz: float, probe_r: float = 2.8) -> Dictionary:
 	var yc: float = sample_terrain_y(wx, wz)
 	var y_px: float = sample_terrain_y(wx + probe_r, wz)
-	var y_nx: float = sample_terrain_y(wx - probe_r, wz)
 	var y_pz: float = sample_terrain_y(wx, wz + probe_r)
-	var y_nz: float = sample_terrain_y(wx, wz - probe_r)
-	var gx: float = (y_px - y_nx) / (2.0 * probe_r)
-	var gz: float = (y_pz - y_nz) / (2.0 * probe_r)
+	var gx: float = (y_px - yc) / probe_r
+	var gz: float = (y_pz - yc) / probe_r
 	var normal: Vector3 = Vector3(-gx, 1.0, -gz).normalized()
 	var slope_deg: float = rad_to_deg(acos(clampf(normal.y, 0.0, 1.0)))
-	var max_drop: float = maxf(maxf(yc - y_px, yc - y_nx), maxf(yc - y_pz, yc - y_nz))
-	var max_rise: float = maxf(maxf(y_px - yc, y_nx - yc), maxf(y_pz - yc, y_nz - yc))
+	var max_drop: float = maxf(yc - y_px, yc - y_pz)
+	var max_rise: float = maxf(y_px - yc, y_pz - yc)
 	var relief: float = maxf(max_drop, max_rise)
 	return {
 		"y": yc,
@@ -2037,9 +2084,38 @@ func dist_to_nearest_road_xz(wx: float, wz: float) -> float:
 	return best_clear
 
 
-func get_chunk_index_near(world_pos: Vector3) -> int:
+func get_chunk_index_near(world_pos: Vector3, hint_ci: int = -1) -> int:
 	if _chunks.is_empty():
 		return 0
+	if not _cl_pts.is_empty():
+		var bx: int = int(floor(world_pos.x / GRID_BUCKET_SIZE))
+		var bz: int = int(floor(world_pos.z / GRID_BUCKET_SIZE))
+		var best_ci: int = -1
+		var best_d2: float = INF
+		var best_near_ci: int = -1
+		var best_near_d2: float = INF
+		for dz: int in range(-3, 4):
+			for dx: int in range(-3, 4):
+				var key: Vector2i = Vector2i(bx + dx, bz + dz)
+				if not _xz_buckets.has(key):
+					continue
+				for idx_var: Variant in (_xz_buckets[key] as Array):
+					var si: int = int(idx_var)
+					var cp: Vector3 = _cl_pts[si]
+					var ddx: float = world_pos.x - cp.x
+					var ddz: float = world_pos.z - cp.z
+					var d2: float = ddx * ddx + ddz * ddz
+					var ci: int = _cl_chunk_idx[si]
+					if d2 < best_d2:
+						best_d2 = d2
+						best_ci = ci
+					if hint_ci >= 0 and absi(ci - hint_ci) <= 2 and d2 < best_near_d2:
+						best_near_d2 = d2
+						best_near_ci = ci
+		if best_near_ci >= 0 and (best_near_d2 <= 1600.0 or best_near_d2 <= best_d2 * 2.25):
+			return best_near_ci
+		if best_ci >= 0:
+			return best_ci
 	var best_idx: int = 0
 	var best_d_sq: float = INF
 	for i: int in range(_chunks.size()):

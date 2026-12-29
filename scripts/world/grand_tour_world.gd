@@ -100,6 +100,9 @@ var _sky_clouds_root: Node3D = null
 var _horizon_root: Node3D = null
 var _loaded_chunks: Dictionary = {} # chunk_idx -> Node3D
 var _pending_chunk_queue: Array[int] = []
+var _pending_terrain_tiles: Array[Vector2i] = []
+var _pending_foliage_chunks: Array[int] = []
+var _pending_stamps_chunks: Array[int] = []
 var _last_center_idx: int = -1
 var _traffic_cars: Array[RigidBody3D] = []
 var _traffic_spline_start_idx: int = -1
@@ -246,7 +249,8 @@ func _ready() -> void:
 	# Synchronously build initial highway vista (chunks 0..4 ~ 1.8 km)
 	peninsula.ensure_generated_through(LOOKAHEAD_CHUNKS)
 	for ci: int in range(5):
-		_spawn_chunk(ci)
+		_spawn_chunk(ci, true)
+	_flush_pending_streaming()
 	_last_center_idx = 0
 	_rebuild_traffic_corridor()
 
@@ -299,8 +303,9 @@ func _process(delta: float) -> void:
 	if _horizon_root != null:
 		_horizon_root.global_position = Vector3(anchor.x, 0.0, anchor.z)
 
-	var center_idx: int = peninsula.get_chunk_index_near(anchor)
-	if center_idx != _last_center_idx:
+	var center_idx: int = peninsula.get_chunk_index_near(anchor, _last_center_idx)
+	var chunk_changed: bool = (center_idx != _last_center_idx)
+	if chunk_changed:
 		_last_center_idx = center_idx
 		_update_stream_window(center_idx)
 
@@ -308,16 +313,17 @@ func _process(delta: float) -> void:
 		GameState.expedition_elapsed_sec += delta
 		var leg_info: Dictionary = peninsula.get_leg_info_at_chunk(center_idx)
 		var l_idx: int = int(leg_info.get("leg_index", 0))
-		if l_idx != _last_leg_idx:
-			_last_leg_idx = l_idx
-			GameState.expedition_leg_index = l_idx
-			var fin_lbl: String = str(peninsula.get_expedition_def().get("finish_name", "North Cape Lighthouse"))
+		if chunk_changed or l_idx != _last_leg_idx:
 			GameState.expedition_leg_changed.emit(
 				l_idx,
 				str(leg_info.get("leg_name", "")),
 				int(leg_info.get("leg_count", 5)),
 				float(leg_info.get("display_km_to_finish", 0.0))
 			)
+		if l_idx != _last_leg_idx:
+			_last_leg_idx = l_idx
+			GameState.expedition_leg_index = l_idx
+			var fin_lbl: String = str(peninsula.get_expedition_def().get("finish_name", "North Cape Lighthouse"))
 			if l_idx > 0:
 				GameState.show_toast("LEG %d/%d — %s  •  ~%.0f km to %s" % [
 					l_idx + 1,
@@ -339,13 +345,48 @@ func _process(delta: float) -> void:
 			GameState.complete_expedition(fin_name, total_disp_km)
 			AudioManager.play_sfx("horn_long", -3.0, 1.05)
 
-	# Stream at most 1 chunk per frame while driving so FPS stays rock-solid
+	# Mutually exclusive per-frame budget streaming: at most ONE heavy task per frame
 	if not _pending_chunk_queue.is_empty():
 		var next_ci: int = _pending_chunk_queue.pop_front()
 		if not _loaded_chunks.has(next_ci) and next_ci >= maxi(0, center_idx - KEEP_BEHIND_CHUNKS):
-			_spawn_chunk(next_ci)
+			_spawn_chunk(next_ci, false)
 			if _pending_chunk_queue.is_empty():
 				_rebuild_traffic_corridor()
+	elif not _pending_terrain_tiles.is_empty():
+		# Time-sliced terrain tile builder (<= 1.5 ms per frame, nearest-to-anchor first!)
+		var t_start_us: int = Time.get_ticks_usec()
+		var built_any: bool = false
+		while not _pending_terrain_tiles.is_empty():
+			if built_any and (Time.get_ticks_usec() - t_start_us) >= 1500:
+				break
+			var best_qi: int = 0
+			var best_qd2: float = INF
+			var tile_m: float = float(REAL_TERRAIN_TILE_CELLS) * GRID_STEP
+			for qi: int in range(_pending_terrain_tiles.size()):
+				var qk: Vector2i = _pending_terrain_tiles[qi]
+				var tcx: float = (float(qk.x) + 0.5) * tile_m
+				var tcz: float = (float(qk.y) + 0.5) * tile_m
+				var d2: float = (tcx - anchor.x) * (tcx - anchor.x) + (tcz - anchor.z) * (tcz - anchor.z)
+				if d2 < best_qd2:
+					best_qd2 = d2
+					best_qi = qi
+			var tkey: Vector2i = _pending_terrain_tiles[best_qi]
+			_pending_terrain_tiles.remove_at(best_qi)
+			if _terrain_tiles.has(tkey):
+				var entry: Dictionary = _terrain_tiles[tkey] as Dictionary
+				if entry["node"] == null:
+					var tn: Node3D = _build_real_terrain_tile(tkey.x, tkey.y)
+					_terrain_tiles_root.add_child(tn)
+					entry["node"] = tn
+					built_any = true
+	elif not _pending_foliage_chunks.is_empty():
+		var fol_ci: int = _pending_foliage_chunks.pop_front()
+		if _loaded_chunks.has(fol_ci):
+			_dress_chunk_foliage(fol_ci)
+	elif not _pending_stamps_chunks.is_empty():
+		var st_ci: int = _pending_stamps_chunks.pop_front()
+		if _loaded_chunks.has(st_ci):
+			_dress_chunk_stamps_and_micro(st_ci)
 
 
 func _setup_starter_trio() -> void:
@@ -470,9 +511,29 @@ func force_stream_around(world_pos: Vector3) -> void:
 		_unload_chunk(ci)
 	for ci: int in range(min_keep, max_want + 1):
 		if not _loaded_chunks.has(ci):
-			_spawn_chunk(ci)
+			_spawn_chunk(ci, true)
 	_pending_chunk_queue.clear()
+	_flush_pending_streaming()
 	_rebuild_traffic_corridor()
+
+
+func _flush_pending_streaming() -> void:
+	while not _pending_terrain_tiles.is_empty():
+		var tkey: Vector2i = _pending_terrain_tiles.pop_front()
+		if _terrain_tiles.has(tkey):
+			var entry: Dictionary = _terrain_tiles[tkey] as Dictionary
+			if entry["node"] == null and _terrain_tiles_root != null:
+				var tn: Node3D = _build_real_terrain_tile(tkey.x, tkey.y)
+				_terrain_tiles_root.add_child(tn)
+				entry["node"] = tn
+	while not _pending_foliage_chunks.is_empty():
+		var fol_ci: int = _pending_foliage_chunks.pop_front()
+		if _loaded_chunks.has(fol_ci):
+			_dress_chunk_foliage(fol_ci)
+	while not _pending_stamps_chunks.is_empty():
+		var st_ci: int = _pending_stamps_chunks.pop_front()
+		if _loaded_chunks.has(st_ci):
+			_dress_chunk_stamps_and_micro(st_ci)
 
 
 func get_loaded_chunk_indices() -> Array[int]:
@@ -490,6 +551,8 @@ func get_region_name_at(world_pos: Vector3) -> String:
 
 
 func _unload_chunk(idx: int) -> void:
+	_pending_foliage_chunks.erase(idx)
+	_pending_stamps_chunks.erase(idx)
 	if _chunk_tile_keys.has(idx):
 		var keys: Array = _chunk_tile_keys[idx] as Array
 		for key_var: Variant in keys:
@@ -498,8 +561,9 @@ func _unload_chunk(idx: int) -> void:
 				var entry: Dictionary = _terrain_tiles[tkey] as Dictionary
 				var new_refs: int = int(entry["refs"]) - 1
 				if new_refs <= 0:
+					_pending_terrain_tiles.erase(tkey)
 					var tn: Node3D = entry["node"] as Node3D
-					if is_instance_valid(tn):
+					if tn != null and is_instance_valid(tn):
 						tn.queue_free()
 					_terrain_tiles.erase(tkey)
 				else:
@@ -513,15 +577,18 @@ func _unload_chunk(idx: int) -> void:
 	peninsula.roads.erase("gt_chunk_%d" % idx)
 
 
-func _spawn_chunk(idx: int) -> void:
+func _spawn_chunk(idx: int, synchronous: bool = false) -> void:
 	if _loaded_chunks.has(idx):
 		return
 	var chunk: Dictionary = peninsula.get_chunk(idx)
 	if chunk.is_empty():
 		return
-	var root: Node3D = _build_chunk_node(chunk)
+	var root: Node3D = _build_chunk_node(chunk, synchronous)
 	_chunks_root.add_child(root)
 	_loaded_chunks[idx] = root
+	if not synchronous:
+		_pending_foliage_chunks.append(idx)
+		_pending_stamps_chunks.append(idx)
 	peninsula.roads["gt_chunk_%d" % idx] = {
 		"curve": chunk["curve"],
 		"surface": chunk["surface"],
@@ -1010,7 +1077,7 @@ func _biome_ground_color(biome: String, y: float, lat_signed: float, is_bridge: 
 	)
 
 
-func _build_chunk_node(chunk: Dictionary) -> Node3D:
+func _build_chunk_node(chunk: Dictionary, synchronous: bool = true) -> Node3D:
 	var idx: int = int(chunk["idx"])
 	var biome: String = str(chunk["biome"])
 	var surface: String = str(chunk["surface"])
@@ -1133,7 +1200,7 @@ func _build_chunk_node(chunk: Dictionary) -> Node3D:
 
 	# Continuous seam-free world-space lattice terrain (ZERO tears across chunk borders!)
 	if peninsula.has_real_road():
-		_acquire_real_road_terrain_tiles(idx, min_road_x, max_road_x, min_road_z, max_road_z)
+		_acquire_real_road_terrain_tiles(idx, curve, c_len, min_road_x, max_road_x, min_road_z, max_road_z, synchronous)
 	else:
 		_build_chunk_terrain_grid(root, chunk, min_road_x, max_road_x)
 
@@ -1217,23 +1284,52 @@ func _build_chunk_node(chunk: Dictionary) -> Node3D:
 	elif _vignettes != null:
 		_vignettes.call("build_vignette", root, chunk, peninsula, _vignette_models)
 
-	# 7. Dense Layered MultiMesh Foliage Groves
-	_populate_chunk_foliage(root, chunk)
-
-	# 7b. Pack 14C Handcrafted Slope-Verified Roadside Nature Stamps
-	if _stamps != null and not has_sp_c:
-		_stamps.call("populate_stamps", root, chunk, peninsula, _stamp_models, _stamp_mats)
-
-	# 8. Living Coastal & Forest Micro-Landmarks (skip when bespoke vignette, town hub, or set-piece owns the verge)
-	var skip_micro: bool = has_sp_c or (not town_kind.is_empty()) or (vig_kind in ["aegean_village_pass", "aegean_cliff_overlook", "canyon_abandoned_gas", "orchard_red_barn", "orchard_cider_stand", "woods_logging_camp", "woods_covered_bridge", "woods_sawmill_yard", "alpine_stone_chalet_pass", "alpine_snow_shed", "lagoon_boat_dock", "cape_weather_station"])
-	if not skip_micro:
-		_populate_chunk_micro_landmarks(root, chunk)
+	# 7. Dense Layered MultiMesh Foliage Groves (deferred to next frame when background-streaming)
+	if synchronous:
+		_populate_chunk_foliage(root, chunk)
+		if _stamps != null and not has_sp_c:
+			_stamps.call("populate_stamps", root, chunk, peninsula, _stamp_models, _stamp_mats)
+		var skip_micro_s: bool = has_sp_c or (not town_kind.is_empty()) or (vig_kind in ["aegean_village_pass", "aegean_cliff_overlook", "canyon_abandoned_gas", "orchard_red_barn", "orchard_cider_stand", "woods_logging_camp", "woods_covered_bridge", "woods_sawmill_yard", "alpine_stone_chalet_pass", "alpine_snow_shed", "lagoon_boat_dock", "cape_weather_station"])
+		if not skip_micro_s:
+			_populate_chunk_micro_landmarks(root, chunk)
 
 	# 9. Service Stop (Start Station / Gas & Mini-Mart / Motel & Diner / Harbor Outpost)
 	if has_stop:
 		_build_stop_in_chunk(root, stop_info)
 
 	return root
+
+
+func _dress_chunk_foliage(chunk_idx: int) -> void:
+	if not _loaded_chunks.has(chunk_idx):
+		return
+	var root: Node3D = _loaded_chunks[chunk_idx] as Node3D
+	if not is_instance_valid(root):
+		return
+	var chunk: Dictionary = peninsula.get_chunk(chunk_idx)
+	if chunk.is_empty():
+		return
+	_populate_chunk_foliage(root, chunk)
+
+
+func _dress_chunk_stamps_and_micro(chunk_idx: int) -> void:
+	if not _loaded_chunks.has(chunk_idx):
+		return
+	var root: Node3D = _loaded_chunks[chunk_idx] as Node3D
+	if not is_instance_valid(root):
+		return
+	var chunk: Dictionary = peninsula.get_chunk(chunk_idx)
+	if chunk.is_empty():
+		return
+	var sp_kind_c: String = str(chunk.get("set_piece_kind", ""))
+	var has_sp_c: bool = (not sp_kind_c.is_empty()) and (sp_kind_c != "finish_cape_lighthouse")
+	var town_kind: String = str(chunk.get("town_kind", ""))
+	var vig_kind: String = str(chunk.get("vignette_kind", ""))
+	if _stamps != null and not has_sp_c:
+		_stamps.call("populate_stamps", root, chunk, peninsula, _stamp_models, _stamp_mats)
+	var skip_micro: bool = has_sp_c or (not town_kind.is_empty()) or (vig_kind in ["aegean_village_pass", "aegean_cliff_overlook", "canyon_abandoned_gas", "orchard_red_barn", "orchard_cider_stand", "woods_logging_camp", "woods_covered_bridge", "woods_sawmill_yard", "alpine_stone_chalet_pass", "alpine_snow_shed", "lagoon_boat_dock", "cape_weather_station"])
+	if not skip_micro:
+		_populate_chunk_micro_landmarks(root, chunk)
 
 
 func _build_chunk_terrain_grid(parent: Node3D, chunk: Dictionary, min_road_x: float, max_road_x: float) -> void:
@@ -1310,7 +1406,7 @@ func _build_chunk_terrain_grid(parent: Node3D, chunk: Dictionary, min_road_x: fl
 		sb.add_child(cs)
 
 
-func _acquire_real_road_terrain_tiles(chunk_idx: int, min_rx: float, max_rx: float, min_rz: float, max_rz: float) -> void:
+func _acquire_real_road_terrain_tiles(chunk_idx: int, curve: Curve3D, c_len: float, min_rx: float, max_rx: float, min_rz: float, max_rz: float, synchronous: bool = false) -> void:
 	if _terrain_tiles_root == null:
 		return
 	var gx_min: int = int(floor((min_rx - TERRAIN_VIS_HALF_X) / GRID_STEP))
@@ -1318,22 +1414,44 @@ func _acquire_real_road_terrain_tiles(chunk_idx: int, min_rx: float, max_rx: flo
 	var gz_min: int = int(floor((min_rz - TERRAIN_VIS_HALF_X) / GRID_STEP))
 	var gz_max: int = int(ceil((max_rz + TERRAIN_VIS_HALF_X) / GRID_STEP))
 	var t_cells: float = float(REAL_TERRAIN_TILE_CELLS)
+	var tile_m: float = t_cells * GRID_STEP
 	var tx_min: int = int(floor(float(gx_min) / t_cells))
 	var tx_max: int = int(floor(float(gx_max - 1) / t_cells))
 	var tz_min: int = int(floor(float(gz_min) / t_cells))
 	var tz_max: int = int(floor(float(gz_max - 1) / t_cells))
 
+	# Prune empty bounding-box corners using 9 curve samples (~55% fewer tiles!)
+	var sample_pts: PackedVector2Array = PackedVector2Array()
+	for si: int in range(9):
+		var sp: Vector3 = curve.sample_baked(c_len * float(si) / 8.0)
+		sample_pts.append(Vector2(sp.x, sp.z))
+	var keep_r2: float = (TERRAIN_VIS_HALF_X + 68.0) * (TERRAIN_VIS_HALF_X + 68.0)
+
 	var used_keys: Array[Vector2i] = []
 	for tz: int in range(tz_min, tz_max + 1):
 		for tx: int in range(tx_min, tx_max + 1):
+			var tcx: float = (float(tx) + 0.5) * tile_m
+			var tcz: float = (float(tz) + 0.5) * tile_m
+			var near_curve: bool = false
+			for sp2: Vector2 in sample_pts:
+				var dx: float = tcx - sp2.x
+				var dz: float = tcz - sp2.y
+				if (dx * dx + dz * dz) <= keep_r2:
+					near_curve = true
+					break
+			if not near_curve:
+				continue
 			var tkey: Vector2i = Vector2i(tx, tz)
 			if _terrain_tiles.has(tkey):
 				var entry: Dictionary = _terrain_tiles[tkey] as Dictionary
 				entry["refs"] = int(entry["refs"]) + 1
-			else:
+			elif synchronous:
 				var tile_node: Node3D = _build_real_terrain_tile(tx, tz)
 				_terrain_tiles_root.add_child(tile_node)
 				_terrain_tiles[tkey] = {"node": tile_node, "refs": 1}
+			else:
+				_terrain_tiles[tkey] = {"node": null, "refs": 1}
+				_pending_terrain_tiles.append(tkey)
 			used_keys.append(tkey)
 	_chunk_tile_keys[chunk_idx] = used_keys
 
@@ -1351,11 +1469,13 @@ func _build_real_terrain_tile(tx: int, tz: int) -> Node3D:
 	var grid_v: Array = []
 	var grid_c: Array = []
 	var grid_uv: Array = []
+	var grid_d: Array = []
 	for rz: int in range(REAL_TERRAIN_TILE_CELLS + 1):
 		var wz: float = float(gz0 + rz) * GRID_STEP
 		var rv: Array[Vector3] = []
 		var rc: Array[Color] = []
 		var ruv: Array[Vector2] = []
+		var rd: Array[float] = []
 		for rx: int in range(REAL_TERRAIN_TILE_CELLS + 1):
 			var wx: float = float(gx0 + rx) * GRID_STEP
 			var sample: Dictionary = peninsula.sample_world_terrain(wx, wz)
@@ -1367,9 +1487,11 @@ func _build_real_terrain_tile(tx: int, tz: int) -> Node3D:
 			rv.append(Vector3(wx, wy, wz))
 			rc.append(Color(bcol.r, bcol.g, bcol.b, cmask))
 			ruv.append(Vector2(arid, elev_n))
+			rd.append(float(sample.get("d_road", 9999.0)))
 		grid_v.append(rv)
 		grid_c.append(rc)
 		grid_uv.append(ruv)
+		grid_d.append(rd)
 
 	var col_r_limit: float = TERRAIN_COL_HALF_X + 14.0
 	for rz: int in range(REAL_TERRAIN_TILE_CELLS):
@@ -1379,13 +1501,15 @@ func _build_real_terrain_tile(tx: int, tz: int) -> Node3D:
 		var c1: Array[Color] = grid_c[rz + 1] as Array[Color]
 		var u0: Array[Vector2] = grid_uv[rz] as Array[Vector2]
 		var u1: Array[Vector2] = grid_uv[rz + 1] as Array[Vector2]
+		var d0: Array[float] = grid_d[rz] as Array[float]
+		var d1: Array[float] = grid_d[rz + 1] as Array[float]
 		for rx: int in range(REAL_TERRAIN_TILE_CELLS):
 			var a: Vector3 = r0[rx]
 			var b: Vector3 = r0[rx + 1]
 			var c: Vector3 = r1[rx + 1]
 			var d: Vector3 = r1[rx]
 			_add_quad_col_uv(vis_st, d, c, b, a, c1[rx], c1[rx + 1], c0[rx + 1], c0[rx], u1[rx], u1[rx + 1], u0[rx + 1], u0[rx])
-			if peninsula.dist_to_nearest_road_xz((a.x + c.x) * 0.5, (a.z + c.z) * 0.5) <= col_r_limit:
+			if minf(minf(d0[rx], d0[rx + 1]), minf(d1[rx], d1[rx + 1])) <= col_r_limit:
 				_add_quad(col_st, d, c, b, a)
 
 	vis_st.generate_normals()
