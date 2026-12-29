@@ -1,5 +1,9 @@
 shader_type spatial;
 
+// Paket B (Çevre & Arazi V2): Firewatch / Art of Rally stylized terrain shader.
+// Features triplanar rock/strata projection, natural slope outcrops, painterly mottling,
+// forest moss/autumn litter, alpine scree, distance-faded close micro-grain, and synced cloud shadows.
+
 uniform float cloud_shadow_strength : hint_range(0.0, 0.50) = 0.0;
 uniform float cloud_coverage : hint_range(0.0, 1.0) = 0.44;
 uniform vec3 cloud_shadow_tint : source_color = vec3(0.76, 0.84, 0.96);
@@ -34,8 +38,20 @@ float fbm3(vec2 p) {
 	return v;
 }
 
+// Triplanar procedural rock strata & fractures (zero UV stretching on vertical cliff cuts)
+float sample_triplanar_rock(vec3 p, vec3 wn, float aridity) {
+	vec3 tw = pow(abs(wn), vec3(4.0));
+	tw /= max(tw.x + tw.y + tw.z, 0.001);
+	float y_scale = mix(0.24, 0.34, aridity);
+	float rx = fbm3(vec2(p.y * y_scale, p.z * 0.065));
+	float ry = fbm3(p.xz * 0.095);
+	float rz = fbm3(vec2(p.y * y_scale, p.x * 0.065));
+	float warp = vnoise(p.xz * 0.045 + vec2(p.y * 0.04, 0.0)) * 0.35 - 0.175;
+	return clamp(rx * tw.x + ry * tw.y + rz * tw.z + warp * 0.55, 0.0, 1.0);
+}
+
 float terrain_micro_h(vec2 xz) {
-	return vnoise(xz * 0.10) * 0.65 + vnoise(xz * 0.36) * 0.35;
+	return vnoise(xz * 0.10) * 0.60 + vnoise(xz * 0.38) * 0.40;
 }
 
 float sample_cloud_shadow(vec2 xz) {
@@ -54,15 +70,14 @@ void vertex() {
 }
 
 void fragment() {
-	// Blend smooth interpolated vertex normal (30% softened!) with procedural micro-relief bump
-	// Eliminates ugly 10m cardboard flat-triangle origami walls while keeping crisp painterly low-poly character!
+	// Blend smooth interpolated vertex normal with procedural micro-relief bump
 	vec3 smooth_wn = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
-	float eps = 0.95;
+	float eps = 0.90;
 	float h_c = terrain_micro_h(v_world_pos.xz);
 	float h_r = terrain_micro_h(v_world_pos.xz + vec2(eps, 0.0));
 	float h_u = terrain_micro_h(v_world_pos.xz + vec2(0.0, eps));
 	float slope_raw = clamp(1.0 - smooth_wn.y, 0.0, 1.0);
-	float bump_amp = mix(0.32, 0.72, smoothstep(0.16, 0.45, slope_raw));
+	float bump_amp = mix(0.38, 0.85, smoothstep(0.12, 0.40, slope_raw));
 	vec3 detail_wn = normalize(smooth_wn + vec3((h_c - h_r) * bump_amp, 0.0, (h_c - h_u) * bump_amp));
 	NORMAL = normalize((VIEW_MATRIX * vec4(detail_wn, 0.0)).xyz);
 
@@ -71,36 +86,42 @@ void fragment() {
 	float coastal = clamp(COLOR.a, 0.0, 1.0);
 	float aridity = clamp(v_climate.x, 0.0, 1.0);
 	float elev_n = clamp(v_climate.y, 0.0, 1.0);
+	float cam_dist = length(v_world_pos - CAMERA_POSITION_WORLD);
 
-	// Organic multi-scale painterly mottling (no blocky floor grid!)
+	// Rich painterly multi-scale mottling + distance-faded close grass/soil micro-grain
 	float macro_m = fbm3(v_world_pos.xz * 0.022);
 	float mid_m = fbm3(v_world_pos.xz * 0.11 + vec2(12.4, -7.1));
 	float fine_m = vnoise(v_world_pos.xz * 0.72);
-	float mottle = (macro_m - 0.5) * 0.11 + (mid_m - 0.5) * 0.075 + (fine_m - 0.5) * 0.045;
+	float close_fade = 1.0 - smoothstep(28.0, 92.0, cam_dist);
+	float micro_grain = ((vnoise(v_world_pos.xz * 2.4) - 0.5) * 0.055 + (vnoise(v_world_pos.xz * 6.2) - 0.5) * 0.035) * close_fade;
+	float mottle = (macro_m - 0.5) * 0.16 + (mid_m - 0.5) * 0.11 + (fine_m - 0.5) * 0.055 + micro_grain;
 
-	// Biome ground albedo enriched with dry grass / moss patches
-	vec3 dry_tuft = vec3(0.56, 0.49, 0.31);
-	vec3 moss_patch = vec3(0.18, 0.30, 0.16);
+	// Biome ground albedo enriched with dark forest moss/humus, dry grass, autumn leaf litter & alpine scree
+	vec3 dry_tuft = vec3(0.56, 0.48, 0.29);
+	vec3 moss_humus = vec3(0.14, 0.24, 0.13);
+	vec3 autumn_litter = vec3(0.52, 0.29, 0.14);
+	vec3 alpine_scree = vec3(0.42, 0.45, 0.47);
 	vec3 base_ground = COLOR.rgb;
-	base_ground = mix(base_ground, dry_tuft, smoothstep(0.56, 0.84, mid_m) * clamp(aridity, 0.0, 0.85) * 0.32);
-	base_ground = mix(base_ground, moss_patch, smoothstep(0.54, 0.84, macro_m) * (1.0 - aridity) * 0.35);
+	base_ground = mix(base_ground, dry_tuft, smoothstep(0.54, 0.84, mid_m) * clamp(aridity, 0.0, 0.88) * 0.36);
+	base_ground = mix(base_ground, moss_humus, smoothstep(0.50, 0.82, macro_m) * (1.0 - aridity) * 0.44);
+	float litter_mask = smoothstep(0.48, 0.78, fbm3(v_world_pos.xz * 0.055 + vec2(-6.3, 9.1))) * (1.0 - coastal) * smoothstep(0.05, 0.22, 1.0 - slope);
+	base_ground = mix(base_ground, autumn_litter, litter_mask * 0.24 * (1.0 - smoothstep(0.62, 0.82, elev_n)));
+	base_ground = mix(base_ground, alpine_scree, smoothstep(0.56, 0.80, elev_n) * smoothstep(0.42, 0.76, mid_m) * 0.42);
 	vec3 col = clamp(base_ground + vec3(mottle), vec3(0.05), vec3(0.92));
 
-	// Organic domain-warped FBM geological strata (replaces artificial regular sin() zebra stripes!)
-	float warp_a = fbm3(v_world_pos.xz * 0.028) * 6.5;
-	float warp_b = vnoise(v_world_pos.xz * 0.095 + vec2(wy * 0.06, 0.0)) * 2.4;
-	float strata_coord = wy * mix(0.24, 0.34, aridity) + warp_a + warp_b;
-	float strata_n = fbm3(vec2(strata_coord * 0.52, v_world_pos.x * 0.012 + v_world_pos.z * 0.010));
-	float strata_t = smoothstep(0.26, 0.74, strata_n);
+	// Triplanar stratified cliff & rock outcrop layer
+	float tri_n = sample_triplanar_rock(v_world_pos, detail_wn, aridity);
+	float strata_t = smoothstep(0.22, 0.78, tri_n);
+	float ledge_edge = smoothstep(0.58, 0.74, tri_n) - smoothstep(0.74, 0.88, tri_n);
 
-	vec3 aegean_hi = vec3(0.60, 0.50, 0.39);
-	vec3 aegean_lo = vec3(0.39, 0.31, 0.25);
-	vec3 mesa_hi = vec3(0.66, 0.34, 0.21);
-	vec3 mesa_lo = vec3(0.41, 0.19, 0.13);
-	vec3 basalt_hi = vec3(0.31, 0.32, 0.29);
-	vec3 basalt_lo = vec3(0.18, 0.20, 0.19);
-	vec3 alpine_hi = vec3(0.50, 0.52, 0.56);
-	vec3 alpine_lo = vec3(0.31, 0.33, 0.38);
+	vec3 aegean_hi = vec3(0.62, 0.52, 0.40);
+	vec3 aegean_lo = vec3(0.36, 0.29, 0.23);
+	vec3 mesa_hi = vec3(0.68, 0.35, 0.21);
+	vec3 mesa_lo = vec3(0.38, 0.17, 0.12);
+	vec3 basalt_hi = vec3(0.33, 0.34, 0.30);
+	vec3 basalt_lo = vec3(0.16, 0.18, 0.17);
+	vec3 alpine_hi = vec3(0.52, 0.54, 0.58);
+	vec3 alpine_lo = vec3(0.28, 0.31, 0.36);
 
 	vec3 inland_rock = mix(
 		mix(basalt_lo, basalt_hi, strata_t),
@@ -111,11 +132,11 @@ void fragment() {
 	vec3 rock_col = mix(inland_rock, coastal_rock, smoothstep(0.25, 0.72, coastal));
 	vec3 mesa_rock = mix(mesa_lo, mesa_hi, strata_t);
 	rock_col = mix(rock_col, mesa_rock, smoothstep(0.58, 0.82, aridity));
-	rock_col += vec3((mid_m - 0.5) * 0.075 + (fine_m - 0.5) * 0.045);
+	rock_col += vec3(ledge_edge * 0.08 + (mid_m - 0.5) * 0.09 + (fine_m - 0.5) * 0.05 + micro_grain * 0.8);
 
-	float rock_lo_thr = mix(0.20, 0.13, smoothstep(0.58, 0.84, aridity));
-	float rock_hi_thr = mix(0.44, 0.32, smoothstep(0.58, 0.84, aridity));
-	float rock_mask = smoothstep(rock_lo_thr, rock_hi_thr, slope + (mid_m - 0.5) * 0.08);
+	float rock_lo_thr = mix(0.14, 0.10, smoothstep(0.58, 0.84, aridity));
+	float rock_hi_thr = mix(0.34, 0.24, smoothstep(0.58, 0.84, aridity));
+	float rock_mask = smoothstep(rock_lo_thr, rock_hi_thr, slope + (mid_m - 0.5) * 0.14);
 	col = mix(col, rock_col, rock_mask);
 
 	// Golden crescent sandy beach hugging gentle coastal & lagoon shorelines near sea level (-4.5m)
@@ -134,8 +155,8 @@ void fragment() {
 	vec3 seabed_col = mix(vec3(0.24, 0.28, 0.26), vec3(0.56, 0.50, 0.36), depth_dim);
 	col = mix(col, seabed_col, seabed_mask);
 
-	// Subtle macro shadow-side crevice variation (fake gentle AO on steep cuts)
-	float crevice_ao = mix(1.0, 0.84 + 0.16 * strata_t, rock_mask * 0.72);
+	// Deeper shaded crevice AO on steep stratified rock faces
+	float crevice_ao = mix(1.0, 0.76 + 0.24 * strata_t, rock_mask * 0.80);
 	col *= crevice_ao;
 
 	// Synchronized drifting world-space cloud shadows for Firewatch / postcard depth
@@ -145,6 +166,6 @@ void fragment() {
 	}
 
 	ALBEDO = clamp(col, vec3(0.05), vec3(0.90));
-	ROUGHNESS = mix(mix(0.93, 0.82, rock_mask), 0.44, wet_band * beach_mask);
+	ROUGHNESS = mix(mix(0.94, 0.76, rock_mask), 0.44, wet_band * beach_mask);
 	METALLIC = 0.0;
 }

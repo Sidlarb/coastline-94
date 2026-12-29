@@ -53,6 +53,13 @@ Araştırma temelli 5 teknik tek pakette:
 - **Eski düz `ValleyMistSheet` levhası kaldırıldı** (`grand_tour_world.gd`): ağaç gövdelerini kesen yatay çizgi ve gece parlayan gri şerit tamamen giderildi.
 - Doğrulama (`Godot 4.8-stable D3D12`): `verify_safranbolu_road.gd` (`05`, `07`, `08` görsel onaylı, `tree_tunnel steady_fps=111.4`, `avg_frame_ms=12.24`, `p95=24.59`, `max=40.40`), `--audit=grand_tour` **`passed=23 failed=0`** (**`steady_fps=144.8 / 144.9`**, `draw_calls=1030 / 1470`, `aerial=0.78`, `0` hata).
 
+### Çevre & Arazi V2 (Paket B) — Kel Tepe Çözümü, Triplanar Kaya & Rüzgar *(Tamamlandı)*
+- **Stilize Arazi Shader V2 ([grand_tour_terrain.gdshader](../resources/shaders/grand_tour_terrain.gdshader)):** Triplanar prosedürel kaya/tabaka projeksiyonu (`pow(abs(wn), 4.0)`), doğal yamaç kaya çıkıntıları, güçlü makro/orta beneklenme, mesafe sönümlü yakın çim/toprak mikro-dokusu (`28..92 m`), koyu yosun/humus, sonbahar yaprak döküntüsü, yüksek irtifa dağ taşı ve derin kaya çatlak AO'su (`crevice_ao`).
+- **Rüzgarlı Yaprak/Taç Shader'ı ([coastline_foliage.gdshader](../resources/shaders/coastline_foliage.gdshader)):** Gövde tabanından sabitli (`smoothstep(0.55, 4.2, VERTEX.y)`) çift frekanslı vertex rüzgar salınımı (`wind_strength = 0.085`).
+- **Uzak Yamaç Orman Öbekleri ("Kel Tepe Çözümü" — [grand_tour_world.gd](../scripts/world/grand_tour_world.gd)):** Tek seferde üretilen 2 gölgesiz prosedürel 3-taçlı grove mesh (`_far_canopy_conifer_mesh`, `_far_canopy_broadleaf_mesh`, dik yamaçlar için `-2.0 m` etekli); `28..148 m` yan yamaçlarda biyoma uyumlu `12–74` öbek/chunk (`MM_HillsideConifers` / `MM_HillsideBroadleaf`, chunk başına **yalnızca +2 gölgesiz draw call**).
+- **Zengin Yol Kenarı Mikro-Ekolojisi:** `tuft_attempts` `%30` artırıldı (`is_verge = 0.72`) ve mevcut `MultiMesh` havuzlarına `0` ek draw call'la `18` çalı/yosunlu taş geçişi eklendi (`total_mm: 5295 → 6227`).
+- Doğrulama (`Godot 4.8-stable D3D12`): `verify_safranbolu_road.gd` (`01`/`02`/`03`/`05`/`06`/`07` PNG onaylı, **`tree_tunnel steady_fps=121.6`**, `avg_frame_ms=11.41`, `p95=15.92`, **`max=39.26 ms`**), `--audit=grand_tour` **`passed=23 failed=0`** (**`steady_fps=144.8 / 145.5`**, `draw_calls=1038 / 1477`, `0` hata).
+
 ### Pack 16C — Yaşayan Doğa & Zengin Çevre Detayı
 - Ağaç, ot ve kıyı sazlığı için hafif vertex rüzgar salınımı.
 - Gökyüzünde kuş/martı sürüleri (özellikle Ege kıyısı & lagün).

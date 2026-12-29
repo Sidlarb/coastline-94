@@ -123,6 +123,8 @@ var _mat_valley_mist_woods: ShaderMaterial
 var _mat_valley_mist_coast: ShaderMaterial
 var _ground_cover_mesh: ArrayMesh = null
 var _reed_cover_mesh: ArrayMesh = null
+var _far_canopy_conifer_mesh: ArrayMesh = null
+var _far_canopy_broadleaf_mesh: ArrayMesh = null
 var _mat_wood: StandardMaterial3D
 var _mat_cone: StandardMaterial3D
 var _mat_dark_patch: StandardMaterial3D
@@ -654,6 +656,7 @@ func _init_materials() -> void:
 
 	_build_ground_cover_mesh()
 	_build_reed_cover_mesh()
+	_build_far_canopy_meshes()
 
 	_mat_wood = StandardMaterial3D.new()
 	_mat_wood.albedo_color = Color(0.38, 0.26, 0.16)
@@ -841,6 +844,103 @@ func _build_reed_cover_mesh() -> void:
 	mat.backlight = Color(0.42, 0.40, 0.24)
 	mesh.surface_set_material(0, mat)
 	_reed_cover_mesh = mesh
+
+
+func _add_lowpoly_pyramid_tier(st: SurfaceTool, center: Vector3, radius: float, height: float, sides: int, yaw: float) -> void:
+	var apex: Vector3 = center + Vector3(0.0, height, 0.0)
+	for si: int in range(sides):
+		var a0: float = yaw + float(si) * (TAU / float(sides))
+		var a1: float = yaw + float(si + 1) * (TAU / float(sides))
+		var p0: Vector3 = center + Vector3(cos(a0) * radius, 0.0, sin(a0) * radius)
+		var p1: Vector3 = center + Vector3(cos(a1) * radius, 0.0, sin(a1) * radius)
+		st.add_vertex(p0)
+		st.add_vertex(apex)
+		st.add_vertex(p1)
+
+
+func _add_lowpoly_dome(st: SurfaceTool, center: Vector3, rx: float, ry: float, sides: int, yaw: float) -> void:
+	var top: Vector3 = center + Vector3(0.0, ry * 0.96, 0.0)
+	var mid_y: float = ry * 0.34
+	var bot_y: float = -ry * 0.42
+	var mid_r: float = rx * 0.96
+	var bot_r: float = rx * 0.66
+	for si: int in range(sides):
+		var a0: float = yaw + float(si) * (TAU / float(sides))
+		var a1: float = yaw + float(si + 1) * (TAU / float(sides))
+		var m0: Vector3 = center + Vector3(cos(a0) * mid_r, mid_y, sin(a0) * mid_r)
+		var m1: Vector3 = center + Vector3(cos(a1) * mid_r, mid_y, sin(a1) * mid_r)
+		var b0: Vector3 = center + Vector3(cos(a0) * bot_r, bot_y, sin(a0) * bot_r)
+		var b1: Vector3 = center + Vector3(cos(a1) * bot_r, bot_y, sin(a1) * bot_r)
+		st.add_vertex(m0)
+		st.add_vertex(top)
+		st.add_vertex(m1)
+		st.add_vertex(b0)
+		st.add_vertex(m0)
+		st.add_vertex(m1)
+		st.add_vertex(b0)
+		st.add_vertex(m1)
+		st.add_vertex(b1)
+
+
+func _build_far_canopy_meshes() -> void:
+	# Paket B: Ultra-lightweight 3-crown distant hillside grove silhouettes (base skirt extends to -2.0m for steep slopes!)
+	var con_st: SurfaceTool = SurfaceTool.new()
+	con_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var con_specs: Array[Array] = [
+		[Vector3(0.0, 0.0, 0.0), 3.6, 13.5, 0.1],
+		[Vector3(-2.6, -0.4, 2.1), 2.9, 10.6, 0.7],
+		[Vector3(2.8, -0.3, -1.6), 3.1, 11.4, 1.3]
+	]
+	for spec: Array in con_specs:
+		var cpos: Vector3 = spec[0] as Vector3
+		var rad: float = float(spec[1])
+		var h: float = float(spec[2])
+		var yw: float = float(spec[3])
+		_add_lowpoly_pyramid_tier(con_st, cpos + Vector3(0.0, -2.0, 0.0), rad * 0.92, h * 0.56 + 2.0, 5, yw)
+		_add_lowpoly_pyramid_tier(con_st, cpos + Vector3(0.0, h * 0.30, 0.0), rad * 0.76, h * 0.46, 5, yw + 0.5)
+		_add_lowpoly_pyramid_tier(con_st, cpos + Vector3(0.0, h * 0.58, 0.0), rad * 0.54, h * 0.42, 5, yw + 1.0)
+	con_st.generate_normals()
+	var con_mesh: ArrayMesh = con_st.commit()
+	var con_mat: ShaderMaterial = ShaderMaterial.new()
+	con_mat.shader = FOLIAGE_SHADER
+	con_mat.set_shader_parameter("crown_color", Color(0.96, 0.98, 0.95))
+	con_mat.set_shader_parameter("crown_center_y", 5.2)
+	con_mat.set_shader_parameter("normal_soften", 0.56)
+	con_mat.set_shader_parameter("backlight_strength", 0.34)
+	con_mat.set_shader_parameter("rim_strength", 0.16)
+	con_mat.set_shader_parameter("wind_strength", 0.045)
+	con_mesh.surface_set_material(0, con_mat)
+	_foliage_shader_mats.append(con_mat)
+	_far_canopy_conifer_mesh = con_mesh
+
+	var brd_st: SurfaceTool = SurfaceTool.new()
+	brd_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var brd_specs: Array[Array] = [
+		[Vector3(0.0, 4.6, 0.0), 4.2, 4.8, 0.2],
+		[Vector3(-2.8, 3.5, 2.0), 3.3, 3.9, 0.8],
+		[Vector3(2.9, 3.8, -1.9), 3.6, 4.2, 1.4]
+	]
+	for spec_b: Array in brd_specs:
+		var bpos: Vector3 = spec_b[0] as Vector3
+		var brx: float = float(spec_b[1])
+		var bry: float = float(spec_b[2])
+		var byw: float = float(spec_b[3])
+		_add_lowpoly_dome(brd_st, bpos, brx, bry, 6, byw)
+		# Wide low skirt sinking to -2.0m so hillside crowns never float on steep mountain walls
+		_add_lowpoly_pyramid_tier(brd_st, Vector3(bpos.x, -2.0, bpos.z), brx * 0.62, bpos.y + 1.8, 5, byw + 0.3)
+	brd_st.generate_normals()
+	var brd_mesh: ArrayMesh = brd_st.commit()
+	var brd_mat: ShaderMaterial = ShaderMaterial.new()
+	brd_mat.shader = FOLIAGE_SHADER
+	brd_mat.set_shader_parameter("crown_color", Color(0.96, 0.96, 0.94))
+	brd_mat.set_shader_parameter("crown_center_y", 4.4)
+	brd_mat.set_shader_parameter("normal_soften", 0.62)
+	brd_mat.set_shader_parameter("backlight_strength", 0.38)
+	brd_mat.set_shader_parameter("rim_strength", 0.18)
+	brd_mat.set_shader_parameter("wind_strength", 0.055)
+	brd_mesh.surface_set_material(0, brd_mat)
+	_foliage_shader_mats.append(brd_mat)
+	_far_canopy_broadleaf_mesh = brd_mesh
 
 
 func _make_simple_mat(col: Color, rough: float) -> StandardMaterial3D:
@@ -1292,6 +1392,7 @@ func _build_chunk_node(chunk: Dictionary, synchronous: bool = true) -> Node3D:
 		var skip_micro_s: bool = has_sp_c or (not town_kind.is_empty()) or (vig_kind in ["aegean_village_pass", "aegean_cliff_overlook", "canyon_abandoned_gas", "orchard_red_barn", "orchard_cider_stand", "woods_logging_camp", "woods_covered_bridge", "woods_sawmill_yard", "alpine_stone_chalet_pass", "alpine_snow_shed", "lagoon_boat_dock", "cape_weather_station"])
 		if not skip_micro_s:
 			_populate_chunk_micro_landmarks(root, chunk)
+		_populate_hillside_forest_canopy(root, chunk)
 
 	# 9. Service Stop (Start Station / Gas & Mini-Mart / Motel & Diner / Harbor Outpost)
 	if has_stop:
@@ -1330,6 +1431,7 @@ func _dress_chunk_stamps_and_micro(chunk_idx: int) -> void:
 	var skip_micro: bool = has_sp_c or (not town_kind.is_empty()) or (vig_kind in ["aegean_village_pass", "aegean_cliff_overlook", "canyon_abandoned_gas", "orchard_red_barn", "orchard_cider_stand", "woods_logging_camp", "woods_covered_bridge", "woods_sawmill_yard", "alpine_stone_chalet_pass", "alpine_snow_shed", "lagoon_boat_dock", "cape_weather_station"])
 	if not skip_micro:
 		_populate_chunk_micro_landmarks(root, chunk)
+	_populate_hillside_forest_canopy(root, chunk)
 
 
 func _build_chunk_terrain_grid(parent: Node3D, chunk: Dictionary, min_road_x: float, max_road_x: float) -> void:
@@ -3543,14 +3645,16 @@ func _populate_chunk_foliage(parent: Node3D, chunk: Dictionary) -> void:
 					(color_buckets["bush_med"] as Array[Color]).append(Color(0.94, 0.96, 0.88))
 
 	# 3. Lush roadside verge & density-guided meadow ground-cover pass (single MultiMesh draw call!)
+	# Paket B: ~30% denser roadside verge grass/fern ecology
+	tuft_attempts = int(round(float(tuft_attempts) * 1.30))
 	if _ground_cover_mesh != null and not is_bridge:
 		for _ti: int in range(tuft_attempts):
 			var td: float = rng.randf_range(4.0, c_len - 4.0)
 			if has_stop and absf(td - stop_dist) < 34.0:
 				continue
 			var tside: float = 1.0 if rng.randf() >= 0.5 else -1.0
-			var is_verge: bool = rng.randf() < 0.65
-			var tlat: float = rng.randf_range(half_w + 2.8, half_w + 13.5) if is_verge else rng.randf_range(half_w + 14.0, 64.0)
+			var is_verge: bool = rng.randf() < 0.72
+			var tlat: float = rng.randf_range(half_w + 2.6, half_w + 12.0) if is_verge else rng.randf_range(half_w + 12.5, 64.0)
 			if has_town_f and absf(td - town_dist_f) < 26.0 and (tside * town_side_f > 0.0) and tlat < 30.0:
 				continue
 			var tp: Vector3 = curve.sample_baked(td)
@@ -3580,6 +3684,39 @@ func _populate_chunk_foliage(parent: Node3D, chunk: Dictionary) -> void:
 				clampf(tuft_base_col.b + j * 0.6, 0.08, 0.85)
 			))
 
+	# 3b. Paket B: Roadside low-shrub & mossy-stone verge dressing (0 extra draw calls!)
+	if not is_bridge:
+		var verge_bush_sp: String = "bush_autumn" if biome in ["autumn_orchard", "twin_peaks_woods"] else "bush_med"
+		for _vi: int in range(18):
+			var vd: float = rng.randf_range(8.0, c_len - 8.0)
+			if has_stop and absf(vd - stop_dist) < 34.0:
+				continue
+			if has_town_f and absf(vd - town_dist_f) < 26.0:
+				continue
+			var vside: float = 1.0 if rng.randf() >= 0.5 else -1.0
+			var vlat: float = half_w + rng.randf_range(3.2, 9.5)
+			var vp0: Vector3 = curve.sample_baked(vd)
+			var vp1: Vector3 = curve.sample_baked(minf(c_len, vd + 2.0))
+			var vfwd: Vector3 = Vector3(vp1.x - vp0.x, 0.0, vp1.z - vp0.z).normalized()
+			var vright: Vector3 = vfwd.cross(Vector3.UP).normalized()
+			var vwp: Vector3 = vp0 + vright * (vside * vlat)
+			var vsamp: Dictionary = peninsula.sample_world_terrain(vwp.x, vwp.z)
+			if float(vsamp.get("d_road", 9999.0)) < half_w + 2.6:
+				continue
+			var vy: float = float(vsamp["y"])
+			if vy < GrandTourRules.OCEAN_Y + 0.5 or absf(vy - vp0.y) > 9.0:
+				continue
+			if rng.randf() < 0.66 and buckets.has(verge_bush_sp):
+				var bsc: float = rng.randf_range(0.55, 0.98)
+				var bbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.08, 0.08), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))).scaled(Vector3(bsc, bsc * rng.randf_range(0.75, 1.05), bsc))
+				(buckets[verge_bush_sp] as Array[Transform3D]).append(Transform3D(bbas, Vector3(vwp.x, vy - 0.34, vwp.z)))
+				var bj: float = rng.randf_range(0.86, 1.12)
+				(color_buckets[verge_bush_sp] as Array[Color]).append(Color(bj, clampf(bj * 0.98, 0.78, 1.12), clampf(bj * 0.90, 0.72, 1.08)))
+			elif buckets.has("boulder"):
+				var rsc: float = rng.randf_range(0.28, 0.62)
+				var rbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.22, 0.22), rng.randf() * TAU, rng.randf_range(-0.22, 0.22))).scaled(Vector3(rsc * rng.randf_range(0.85, 1.25), rsc * rng.randf_range(0.65, 0.95), rsc))
+				(buckets["boulder"] as Array[Transform3D]).append(Transform3D(rbas, Vector3(vwp.x, vy - 0.28, vwp.z)))
+
 	for sp_name: String in buckets.keys():
 		var list: Array[Transform3D] = buckets[sp_name] as Array[Transform3D]
 		if list.is_empty() or not _prop_mesh_cache.has(sp_name):
@@ -3594,6 +3731,116 @@ func _populate_chunk_foliage(parent: Node3D, chunk: Dictionary) -> void:
 		_spawn_multimesh(parent, "MM_CoastalReeds", _reed_cover_mesh, reed_tfs, reed_cols)
 
 	# Sis V2 (Paket A): legacy flat ValleyMistSheet quad removed — superseded by 3D-noise ValleyMistVolume + Aerial Perspective V2 wisps.
+
+
+func _populate_hillside_forest_canopy(parent: Node3D, chunk: Dictionary) -> void:
+	# Paket B ("Kel Tepe Çözümü"): Distant hillside low-poly 3-crown forest groves (2 shadowless draw calls/chunk!)
+	if _far_canopy_conifer_mesh == null or _far_canopy_broadleaf_mesh == null:
+		return
+	var idx: int = int(chunk["idx"])
+	var biome: String = str(chunk["biome"])
+	var sz_id: String = str(chunk.get("sub_zone_id", ""))
+	var is_bridge: bool = bool(chunk.get("is_bridge", false))
+	if is_bridge:
+		return
+	var curve: Curve3D = chunk["curve"] as Curve3D
+	var c_len: float = float(chunk["length_m"])
+	var half_w: float = float(chunk["width"]) * 0.5
+	var water_side: float = float(chunk.get("water_side", -1.0))
+	var has_stop: bool = not (chunk.get("stop", {}) as Dictionary).is_empty()
+	var stop_dist: float = float((chunk.get("stop", {}) as Dictionary).get("dist_m", -999.0))
+	var has_town: bool = not str(chunk.get("town_kind", "")).is_empty()
+	var town_dist: float = float(chunk.get("town_dist_m", -999.0))
+	var is_coast: bool = (biome == "aegean_coast" or biome == "coastal_lagoon")
+
+	var target_count: int = 58
+	var broad_ratio: float = 0.45
+	var palette_con: Array[Color] = [Color(0.18, 0.30, 0.18), Color(0.14, 0.25, 0.16), Color(0.22, 0.34, 0.19)]
+	var palette_brd: Array[Color] = [Color(0.68, 0.42, 0.16), Color(0.76, 0.54, 0.18), Color(0.56, 0.28, 0.14), Color(0.28, 0.38, 0.19)]
+
+	match biome:
+		"autumn_orchard":
+			target_count = 64
+			broad_ratio = 0.62
+		"twin_peaks_woods":
+			target_count = 72
+			broad_ratio = 0.26
+			palette_con = [Color(0.12, 0.26, 0.17), Color(0.16, 0.30, 0.18), Color(0.10, 0.21, 0.14)]
+			palette_brd = [Color(0.56, 0.36, 0.16), Color(0.28, 0.38, 0.20), Color(0.68, 0.46, 0.17)]
+		"alpine_pass":
+			target_count = 36
+			broad_ratio = 0.10
+			palette_con = [Color(0.16, 0.27, 0.22), Color(0.13, 0.23, 0.19), Color(0.20, 0.30, 0.23)]
+		"aegean_coast":
+			target_count = 32
+			broad_ratio = 0.55
+			palette_con = [Color(0.22, 0.32, 0.18), Color(0.18, 0.28, 0.16)]
+			palette_brd = [Color(0.32, 0.40, 0.22), Color(0.38, 0.44, 0.24), Color(0.28, 0.36, 0.19)]
+		"coastal_lagoon":
+			target_count = 14
+			broad_ratio = 0.45
+			palette_con = [Color(0.24, 0.34, 0.20)]
+			palette_brd = [Color(0.34, 0.42, 0.22)]
+		"terracotta_canyon":
+			target_count = 12
+			broad_ratio = 0.20
+			palette_con = [Color(0.28, 0.34, 0.20), Color(0.34, 0.36, 0.22)]
+			palette_brd = [Color(0.46, 0.40, 0.22)]
+	if sz_id.begins_with("safranbolu_") or sz_id == "ovacuma_valley" or sz_id == "abdipasa_river_road" or sz_id == "bartin_valley_finish":
+		target_count = 74
+		broad_ratio = 0.56 if sz_id != "safranbolu_pine_climb" else 0.32
+	elif sz_id.begins_with("ahmetusta_"):
+		target_count = 44
+		broad_ratio = 0.16
+
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = int((peninsula.world_seed * 92837111) ^ (idx * 27182818) ^ 514229)
+
+	var con_tfs: Array[Transform3D] = []
+	var con_cols: Array[Color] = []
+	var brd_tfs: Array[Transform3D] = []
+	var brd_cols: Array[Color] = []
+
+	var attempts: int = target_count * 2
+	for _ai: int in range(attempts):
+		if con_tfs.size() + brd_tfs.size() >= target_count:
+			break
+		var d: float = rng.randf_range(6.0, c_len - 6.0)
+		var side: float = -water_side if is_coast else (1.0 if rng.randf() >= 0.5 else -1.0)
+		var lat: float = rng.randf_range(28.0, 148.0)
+		if has_stop and absf(d - stop_dist) < 42.0 and lat < 56.0:
+			continue
+		if has_town and absf(d - town_dist) < 34.0 and lat < 48.0:
+			continue
+		var p: Vector3 = curve.sample_baked(d)
+		var p1: Vector3 = curve.sample_baked(minf(c_len, d + 2.0))
+		var fwd: Vector3 = Vector3(p1.x - p.x, 0.0, p1.z - p.z).normalized()
+		var right: Vector3 = fwd.cross(Vector3.UP).normalized()
+		var wp: Vector3 = p + right * (side * lat)
+		var samp: Dictionary = peninsula.sample_world_terrain(wp.x, wp.z)
+		if float(samp.get("d_road", 9999.0)) < half_w + 18.0:
+			continue
+		var wy: float = float(samp["y"])
+		if wy < GrandTourRules.OCEAN_Y + 2.8:
+			continue
+		var sc: float = rng.randf_range(1.05, 1.95)
+		var sc_y: float = sc * rng.randf_range(0.88, 1.24)
+		var bas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.04, 0.04), rng.randf() * TAU, rng.randf_range(-0.04, 0.04))).scaled(Vector3(sc, sc_y, sc))
+		var tf: Transform3D = Transform3D(bas, Vector3(wp.x, wy - 1.4, wp.z))
+		var j: float = rng.randf_range(0.84, 1.16)
+		if rng.randf() < broad_ratio:
+			var bc: Color = palette_brd[rng.randi_range(0, palette_brd.size() - 1)]
+			brd_tfs.append(tf)
+			brd_cols.append(Color(clampf(bc.r * j, 0.06, 0.90), clampf(bc.g * j, 0.06, 0.90), clampf(bc.b * j, 0.06, 0.85)))
+		else:
+			var cc: Color = palette_con[rng.randi_range(0, palette_con.size() - 1)]
+			con_tfs.append(tf)
+			con_cols.append(Color(clampf(cc.r * j, 0.06, 0.88), clampf(cc.g * j, 0.06, 0.88), clampf(cc.b * j, 0.06, 0.82)))
+
+	if not con_tfs.is_empty():
+		_spawn_multimesh(parent, "MM_HillsideConifers", _far_canopy_conifer_mesh, con_tfs, con_cols, false)
+	if not brd_tfs.is_empty():
+		_spawn_multimesh(parent, "MM_HillsideBroadleaf", _far_canopy_broadleaf_mesh, brd_tfs, brd_cols, false)
 
 
 func _populate_chunk_micro_landmarks(parent: Node3D, chunk: Dictionary) -> void:

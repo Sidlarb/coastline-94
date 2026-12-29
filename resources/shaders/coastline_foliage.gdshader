@@ -12,6 +12,7 @@ uniform float normal_soften : hint_range(0.0, 0.85) = 0.48;
 uniform float backlight_strength : hint_range(0.0, 1.0) = 0.46;
 uniform float rim_strength : hint_range(0.0, 0.6) = 0.24;
 uniform float sun_backlight_scale : hint_range(0.0, 1.0) = 1.0;
+uniform float wind_strength : hint_range(0.0, 0.35) = 0.085;
 uniform float cloud_shadow_strength : hint_range(0.0, 0.50) = 0.0;
 uniform float cloud_coverage : hint_range(0.0, 1.0) = 0.44;
 uniform vec3 cloud_shadow_tint : source_color = vec3(0.76, 0.84, 0.96);
@@ -47,6 +48,13 @@ float sample_cloud_shadow(vec2 xz) {
 }
 
 void vertex() {
+	// Organic trunk-anchored dual-frequency wind sway (0.0 strictly at base)
+	vec3 w_base = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+	float sway_mask = smoothstep(0.55, 4.2, VERTEX.y);
+	float ph = TIME * 1.45 + w_base.x * 0.085 + w_base.z * 0.070;
+	float gust = sin(ph) * 0.72 + sin(ph * 2.13 + VERTEX.x * 1.6) * 0.28;
+	VERTEX.x += gust * wind_strength * sway_mask;
+	VERTEX.z += cos(ph * 0.87) * wind_strength * 0.55 * sway_mask;
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_local_y = VERTEX.y;
 	v_inst_col = COLOR;
