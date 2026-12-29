@@ -76,6 +76,27 @@ const STAMPS_SCRIPT: Script = preload("res://scripts/world/grand_tour_stamps.gd"
 const ROAD_FURNITURE_SCRIPT: Script = preload("res://scripts/world/grand_tour_road_furniture.gd")
 const LIVING_NATURE_SCRIPT: Script = preload("res://scripts/world/grand_tour_living_nature.gd")
 
+const BIOME_ENV_GLB_PATHS: Dictionary = {
+	"rock_aegean_limestone": "res://assets/models/rock_aegean_limestone_slab.glb",
+	"rock_aegean_stack": "res://assets/models/rock_aegean_sea_stack.glb",
+	"rock_canyon_butte": "res://assets/models/rock_canyon_butte_block.glb",
+	"rock_canyon_spire": "res://assets/models/rock_canyon_spire.glb",
+	"rock_alpine_crag": "res://assets/models/rock_alpine_granite_crag.glb",
+	"rock_forest_mossy": "res://assets/models/rock_forest_mossy_boulder.glb",
+	"fence_rural": "res://assets/models/env_fence_rural_postrail.glb",
+	"wall_canyon": "res://assets/models/env_wall_canyon_adobe.glb",
+	"barrier_alpine": "res://assets/models/env_barrier_alpine_stone.glb"
+}
+
+const WORLD_POOLED_BATCH_KEYS: Array[String] = [
+	"MM_UtilityPoles",
+	"MM_StoneWall", "MM_Guardrail", "MM_FenceRural", "MM_WallCanyon", "MM_BarrierAlpine",
+	"MM_boulder", "MM_rock_aegean_limestone", "MM_rock_aegean_stack",
+	"MM_rock_canyon_butte", "MM_rock_canyon_spire", "MM_rock_alpine_crag", "MM_rock_forest_mossy",
+	"MM_HillsideConifers", "MM_HillsideBroadleaf",
+	"MM_bush_med", "MM_bush_autumn"
+]
+
 const ROAD_SEGS: int = 54
 const GRID_STEP: float = 10.0
 const TERRAIN_VIS_HALF_X: float = 192.0
@@ -152,6 +173,10 @@ var _living_nature: Node3D = null
 var _utility_pole_mesh: ArrayMesh = null
 var _tree_shadows_enabled: bool = true
 var _decor_vis_scale: float = 1.0
+var _world_batches_root: Node3D = null
+var _world_batch_chunks: Dictionary = {} # chunk_idx -> Dictionary(batch_key -> {"mesh", "tfs", "cols"})
+var _world_batch_nodes: Dictionary = {} # batch_key -> MultiMeshInstance3D
+var _world_batches_dirty: bool = false
 var _vignette_models: Dictionary = {}
 var _town_models: Dictionary = {}
 var _set_piece_models: Dictionary = {}
@@ -257,6 +282,12 @@ func _ready() -> void:
 	add_child(_living_nature)
 	_living_nature.call("setup", self)
 
+	_world_batches_root = Node3D.new()
+	_world_batches_root.name = "WorldBatchedProps"
+	add_child(_world_batches_root)
+	if _road_furniture != null and _road_furniture.has_method("register_world_root"):
+		_road_furniture.call("register_world_root", self)
+
 	_build_endless_ocean()
 	_build_sky_clouds()
 	_build_horizon_backdrop()
@@ -267,6 +298,10 @@ func _ready() -> void:
 		_spawn_chunk(ci, true)
 	_flush_pending_streaming()
 	_last_center_idx = 0
+	_flush_world_batches()
+	if _road_furniture != null and _road_furniture.has_method("flush_batches"):
+		_road_furniture.call("flush_batches")
+	_update_tree_shadow_gating()
 	_rebuild_traffic_corridor()
 
 	_setup_starter_trio()
@@ -328,6 +363,7 @@ func _process(delta: float) -> void:
 	if chunk_changed:
 		_last_center_idx = center_idx
 		_update_stream_window(center_idx)
+		_update_tree_shadow_gating()
 
 	if peninsula.is_expedition_mode() and not GameState.expedition_completed_flag and not GameState.is_map_editor_active:
 		GameState.expedition_elapsed_sec += delta
@@ -407,6 +443,10 @@ func _process(delta: float) -> void:
 		var st_ci: int = _pending_stamps_chunks.pop_front()
 		if _loaded_chunks.has(st_ci):
 			_dress_chunk_stamps_and_micro(st_ci)
+	if _world_batches_dirty:
+		_flush_world_batches()
+	if _road_furniture != null and _road_furniture.has_method("flush_batches"):
+		_road_furniture.call("flush_batches")
 
 
 func _setup_starter_trio() -> void:
@@ -534,6 +574,10 @@ func force_stream_around(world_pos: Vector3) -> void:
 			_spawn_chunk(ci, true)
 	_pending_chunk_queue.clear()
 	_flush_pending_streaming()
+	_flush_world_batches()
+	if _road_furniture != null and _road_furniture.has_method("flush_batches"):
+		_road_furniture.call("flush_batches")
+	_update_tree_shadow_gating()
 	_rebuild_traffic_corridor()
 
 
@@ -594,6 +638,11 @@ func _unload_chunk(idx: int) -> void:
 		if is_instance_valid(n):
 			n.queue_free()
 		_loaded_chunks.erase(idx)
+	if _world_batch_chunks.has(idx):
+		_world_batch_chunks.erase(idx)
+		_world_batches_dirty = true
+	if _road_furniture != null and _road_furniture.has_method("remove_chunk"):
+		_road_furniture.call("remove_chunk", idx)
 	peninsula.roads.erase("gt_chunk_%d" % idx)
 
 
@@ -1031,6 +1080,37 @@ func _cache_foliage_meshes() -> void:
 			else:
 				_prop_mesh_cache[k] = mi.mesh
 		inst.queue_free()
+
+	# Pack 17B: Single-material vertex-colored biome rocks/cliffs & roadside walls/fences
+	for bk_var: Variant in BIOME_ENV_GLB_PATHS.keys():
+		var bk: String = str(bk_var)
+		var bpath: String = str(BIOME_ENV_GLB_PATHS[bk])
+		if not ResourceLoader.exists(bpath):
+			continue
+		var bps: PackedScene = load(bpath) as PackedScene
+		if bps == null:
+			continue
+		var binst: Node = bps.instantiate()
+		if binst == null:
+			continue
+		var bmi: MeshInstance3D = binst.find_child("*", true, false) as MeshInstance3D
+		if bmi == null and binst is MeshInstance3D:
+			bmi = binst as MeshInstance3D
+		if bmi == null:
+			for bc: Node in binst.find_children("*", "MeshInstance3D", true, false):
+				bmi = bc as MeshInstance3D
+				if bmi != null:
+					break
+		if bmi != null and bmi.mesh != null:
+			var bdup: Mesh = bmi.mesh.duplicate(true) as Mesh
+			for bsi: int in range(bdup.get_surface_count()):
+				var bmat: Material = bdup.surface_get_material(bsi)
+				if bmat is BaseMaterial3D:
+					var bstd: BaseMaterial3D = bmat as BaseMaterial3D
+					bstd.vertex_color_use_as_albedo = true
+					bstd.roughness = maxf(bstd.roughness, 0.86)
+			_prop_mesh_cache[bk] = bdup
+		binst.free()
 
 
 func _build_endless_ocean() -> void:
@@ -2803,7 +2883,7 @@ func _build_roadside_infrastructure(parent: Node3D, chunk: Dictionary) -> void:
 		if not pole_tfs.is_empty():
 			if _utility_pole_mesh == null:
 				_utility_pole_mesh = _build_utility_pole_mesh()
-			_spawn_multimesh(poles_root, "MM_UtilityPoles", _utility_pole_mesh, pole_tfs)
+			_register_world_batch(int(chunk["idx"]), "MM_UtilityPoles", _utility_pole_mesh, pole_tfs)
 		if has_wires:
 			wire_st.generate_normals()
 			var wire_mi: MeshInstance3D = MeshInstance3D.new()
@@ -2817,9 +2897,15 @@ func _build_roadside_infrastructure(parent: Node3D, chunk: Dictionary) -> void:
 	if not is_bridge:
 		var wall_tfs: Array[Transform3D] = []
 		var rail_tfs: Array[Transform3D] = []
+		var fence_rural_tfs: Array[Transform3D] = []
+		var wall_canyon_tfs: Array[Transform3D] = []
+		var barrier_alpine_tfs: Array[Transform3D] = []
+		var sz_id_b: String = str(chunk.get("sub_zone_id", ""))
 		var is_coast: bool = biome == "aegean_coast"
 		var is_lagoon: bool = biome == "coastal_lagoon"
 		var is_canyon: bool = biome == "terracotta_canyon"
+		var is_alpine_b: bool = (biome == "alpine_pass" or sz_id_b.begins_with("ahmetusta_"))
+		var is_rural_fence_b: bool = (biome == "autumn_orchard" or sz_id_b == "safranbolu_foothills" or sz_id_b == "abdipasa_river_road" or sz_id_b == "bartin_valley_finish")
 		var step_m: float = 5.4 if is_coast else (6.6 if is_canyon else 6.2)
 		var wd: float = 10.0
 		while wd < max_rail_d:
@@ -2861,14 +2947,28 @@ func _build_roadside_infrastructure(parent: Node3D, chunk: Dictionary) -> void:
 				rail_tfs.append(Transform3D(Basis.from_euler(Vector3(0.0, wyaw, 0.0)), r_in_p))
 			elif is_canyon:
 				if int(wd / step_m) % 3 == 0:
-					wall_tfs.append(tf_out)
+					if _prop_mesh_cache.has("wall_canyon"):
+						wall_canyon_tfs.append(tf_out)
+					else:
+						wall_tfs.append(tf_out)
+			elif is_alpine_b and _prop_mesh_cache.has("barrier_alpine"):
+				barrier_alpine_tfs.append(tf_out)
+			elif is_rural_fence_b and _prop_mesh_cache.has("fence_rural"):
+				fence_rural_tfs.append(tf_out)
 			else:
 				rail_tfs.append(tf_out)
 			wd += step_m
+		var b_ci: int = int(chunk["idx"])
 		if not wall_tfs.is_empty() and _prop_mesh_cache.has("stone_wall"):
-			_spawn_multimesh(parent, "MM_StoneWall", _prop_mesh_cache["stone_wall"] as Mesh, wall_tfs)
+			_register_world_batch(b_ci, "MM_StoneWall", _prop_mesh_cache["stone_wall"] as Mesh, wall_tfs)
 		if not rail_tfs.is_empty() and _prop_mesh_cache.has("guardrail"):
-			_spawn_multimesh(parent, "MM_Guardrail", _prop_mesh_cache["guardrail"] as Mesh, rail_tfs)
+			_register_world_batch(b_ci, "MM_Guardrail", _prop_mesh_cache["guardrail"] as Mesh, rail_tfs)
+		if not fence_rural_tfs.is_empty() and _prop_mesh_cache.has("fence_rural"):
+			_register_world_batch(b_ci, "MM_FenceRural", _prop_mesh_cache["fence_rural"] as Mesh, fence_rural_tfs)
+		if not wall_canyon_tfs.is_empty() and _prop_mesh_cache.has("wall_canyon"):
+			_register_world_batch(b_ci, "MM_WallCanyon", _prop_mesh_cache["wall_canyon"] as Mesh, wall_canyon_tfs)
+		if not barrier_alpine_tfs.is_empty() and _prop_mesh_cache.has("barrier_alpine"):
+			_register_world_batch(b_ci, "MM_BarrierAlpine", _prop_mesh_cache["barrier_alpine"] as Mesh, barrier_alpine_tfs)
 
 	# C. Retro Highway Advisory Sign at biome transition / bridge / gallery / hairpin entry
 	var sign_text: String = ""
@@ -2966,7 +3066,7 @@ func _get_decor_base_vis_range(node_name: String) -> float:
 	return 650.0
 
 
-func _spawn_multimesh(parent: Node3D, node_name: String, mesh: Mesh, tfs: Array[Transform3D], colors: Array[Color] = [], cast_shadows: bool = false) -> void:
+func _spawn_multimesh(parent: Node3D, node_name: String, mesh: Mesh, tfs: Array[Transform3D], colors: Array[Color] = [], cast_shadows: bool = false, chunk_idx: int = -1) -> void:
 	var mm: MultiMesh = MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	var use_col: bool = (not colors.is_empty() and colors.size() == tfs.size())
@@ -2981,8 +3081,10 @@ func _spawn_multimesh(parent: Node3D, node_name: String, mesh: Mesh, tfs: Array[
 	var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
 	mmi.name = node_name
 	mmi.multimesh = mm
-	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if (cast_shadows and _tree_shadows_enabled) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var in_shadow_range: bool = (_last_center_idx < 0 or chunk_idx < 0 or absi(chunk_idx - _last_center_idx) <= 1)
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if (cast_shadows and _tree_shadows_enabled and in_shadow_range) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if cast_shadows:
+		mmi.set_meta("chunk_idx", chunk_idx)
 		mmi.add_to_group("gt_tree_shadows")
 	var base_vis: float = _get_decor_base_vis_range(node_name)
 	mmi.set_meta("base_vis_range", base_vis)
@@ -2993,6 +3095,92 @@ func _spawn_multimesh(parent: Node3D, node_name: String, mesh: Mesh, tfs: Array[
 	parent.add_child(mmi)
 
 
+func _register_world_batch(chunk_idx: int, batch_key: String, mesh: Mesh, tfs: Array[Transform3D], cols: Array[Color] = []) -> void:
+	if mesh == null or tfs.is_empty():
+		return
+	if _world_batches_root == null or not is_instance_valid(_world_batches_root):
+		return
+	if not _world_batch_chunks.has(chunk_idx):
+		_world_batch_chunks[chunk_idx] = {}
+	var per_chunk: Dictionary = _world_batch_chunks[chunk_idx] as Dictionary
+	per_chunk[batch_key] = {
+		"mesh": mesh,
+		"tfs": tfs.duplicate(),
+		"cols": cols.duplicate()
+	}
+	_world_batches_dirty = true
+
+
+func _flush_world_batches() -> void:
+	if not _world_batches_dirty or _world_batches_root == null or not is_instance_valid(_world_batches_root):
+		return
+	for batch_key: String in WORLD_POOLED_BATCH_KEYS:
+		var merged_tfs: Array[Transform3D] = []
+		var merged_cols: Array[Color] = []
+		var mesh_ref: Mesh = null
+		var any_cols: bool = false
+		var all_have_cols: bool = true
+		for c_dict_var: Variant in _world_batch_chunks.values():
+			var c_dict: Dictionary = c_dict_var as Dictionary
+			if not c_dict.has(batch_key):
+				continue
+			var entry: Dictionary = c_dict[batch_key] as Dictionary
+			if mesh_ref == null:
+				mesh_ref = entry["mesh"] as Mesh
+			var tfs: Array[Transform3D] = entry["tfs"] as Array[Transform3D]
+			var cols: Array[Color] = entry["cols"] as Array[Color]
+			var has_cols: bool = (not cols.is_empty() and cols.size() == tfs.size())
+			if has_cols:
+				any_cols = true
+			else:
+				all_have_cols = false
+			for i: int in range(tfs.size()):
+				merged_tfs.append(tfs[i])
+				if has_cols:
+					merged_cols.append(cols[i])
+		var mmi: MultiMeshInstance3D = _world_batch_nodes.get(batch_key, null) as MultiMeshInstance3D
+		if merged_tfs.is_empty() or mesh_ref == null:
+			if mmi != null and is_instance_valid(mmi):
+				mmi.visible = false
+			continue
+		var use_cols: bool = (any_cols and all_have_cols)
+		if mmi == null or not is_instance_valid(mmi):
+			mmi = MultiMeshInstance3D.new()
+			mmi.name = batch_key
+			mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mmi.visibility_range_end = 0.0 # Cross-chunk world pool spans ~1.8km
+			mmi.extra_cull_margin = 200.0
+			_world_batches_root.add_child(mmi)
+			_world_batch_nodes[batch_key] = mmi
+		# Allocate a fresh MultiMesh populated before assignment (avoids D3D12 buffer_update errors on resize)
+		var mm_fresh: MultiMesh = MultiMesh.new()
+		mm_fresh.transform_format = MultiMesh.TRANSFORM_3D
+		mm_fresh.use_colors = use_cols
+		mm_fresh.mesh = mesh_ref
+		mm_fresh.instance_count = merged_tfs.size()
+		for i: int in range(merged_tfs.size()):
+			mm_fresh.set_instance_transform(i, merged_tfs[i])
+			if use_cols:
+				mm_fresh.set_instance_color(i, merged_cols[i])
+		mmi.multimesh = mm_fresh
+		mmi.visible = true
+	_world_batches_dirty = false
+
+
+func _update_tree_shadow_gating() -> void:
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return
+	for node: Node in tree.get_nodes_in_group("gt_tree_shadows"):
+		var mmi: MultiMeshInstance3D = node as MultiMeshInstance3D
+		if mmi == null or not is_instance_valid(mmi):
+			continue
+		var ci: int = int(mmi.get_meta("chunk_idx", -999))
+		var in_range: bool = (_last_center_idx < 0) or (ci < 0) or (absi(ci - _last_center_idx) <= 1)
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if (_tree_shadows_enabled and in_range) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
 func apply_graphics_preset(cfg: Dictionary) -> void:
 	_tree_shadows_enabled = bool(cfg.get("tree_shadows", true))
 	_decor_vis_scale = clampf(float(cfg.get("vis_scale", 1.0)), 0.35, 1.25)
@@ -3000,6 +3188,7 @@ func apply_graphics_preset(cfg: Dictionary) -> void:
 		_road_furniture.call("set_vis_scale", _decor_vis_scale)
 	if _living_nature != null and _living_nature.has_method("apply_graphics_preset"):
 		_living_nature.call("apply_graphics_preset", cfg)
+	call_deferred("_update_tree_shadow_gating")
 
 
 func set_cloud_shadow_params(strength: float, coverage: float, tint: Color, sun_backlight_scale: float = 1.0) -> void:
@@ -3793,11 +3982,76 @@ func _populate_chunk_foliage(parent: Node3D, chunk: Dictionary) -> void:
 
 	for sp_name: String in buckets.keys():
 		var list: Array[Transform3D] = buckets[sp_name] as Array[Transform3D]
-		if list.is_empty() or not _prop_mesh_cache.has(sp_name):
+		if list.is_empty():
+			continue
+		if sp_name == "boulder":
+			var small_boulders: Array[Transform3D] = []
+			var rock_pools: Dictionary = {}
+			var is_alpine_r: bool = (biome == "alpine_pass" or sz_id_f.begins_with("ahmetusta_"))
+			var is_forest_r: bool = (biome in ["twin_peaks_woods", "autumn_orchard"] or sz_id_f.begins_with("safranbolu_") or sz_id_f == "ovacuma_valley")
+			for bi_r: int in range(list.size()):
+				var btf: Transform3D = list[bi_r]
+				var bsc_x: float = btf.basis.get_scale().x
+				var rkey: String = ""
+				if bsc_x >= 0.68:
+					if is_coast or is_lagoon:
+						if _prop_mesh_cache.has("rock_aegean_limestone") and (bi_r % 4 != 0):
+							rkey = "rock_aegean_limestone"
+					elif biome == "terracotta_canyon":
+						if _prop_mesh_cache.has("rock_canyon_spire") and (bi_r % 3 == 0) and bsc_x >= 0.85:
+							rkey = "rock_canyon_spire"
+						elif _prop_mesh_cache.has("rock_canyon_butte"):
+							rkey = "rock_canyon_butte"
+					elif is_alpine_r:
+						if _prop_mesh_cache.has("rock_alpine_crag"):
+							rkey = "rock_alpine_crag"
+					elif is_forest_r:
+						if _prop_mesh_cache.has("rock_forest_mossy"):
+							rkey = "rock_forest_mossy"
+				if rkey.is_empty():
+					small_boulders.append(btf)
+				else:
+					if not rock_pools.has(rkey):
+						rock_pools[rkey] = [] as Array[Transform3D]
+					var r_sc: float = 0.72 if (rkey in ["rock_canyon_butte", "rock_canyon_spire", "rock_alpine_crag"]) else 0.84
+					var scaled_b: Basis = btf.basis.scaled(Vector3.ONE * r_sc)
+					(rock_pools[rkey] as Array[Transform3D]).append(Transform3D(scaled_b, btf.origin))
+			if not small_boulders.is_empty() and _prop_mesh_cache.has("boulder"):
+				_register_world_batch(idx, "MM_boulder", _prop_mesh_cache["boulder"] as Mesh, small_boulders)
+			for rkey_var: Variant in rock_pools.keys():
+				var rk: String = str(rkey_var)
+				_register_world_batch(idx, "MM_" + rk, _prop_mesh_cache[rk] as Mesh, rock_pools[rk] as Array[Transform3D])
+			continue
+		if not _prop_mesh_cache.has(sp_name):
 			continue
 		var cols: Array[Color] = color_buckets[sp_name] as Array[Color]
-		var cast_sh: bool = sp_name in SHADOW_CASTER_SPECIES
-		_spawn_multimesh(parent, "MM_" + sp_name, _prop_mesh_cache[sp_name] as Mesh, list, cols, cast_sh)
+		if sp_name in ["bush_med", "bush_autumn"]:
+			_register_world_batch(idx, "MM_" + sp_name, _prop_mesh_cache[sp_name] as Mesh, list, cols)
+		else:
+			var cast_sh: bool = sp_name in SHADOW_CASTER_SPECIES
+			_spawn_multimesh(parent, "MM_" + sp_name, _prop_mesh_cache[sp_name] as Mesh, list, cols, cast_sh, idx)
+
+	# Pack 17B: Sparse dramatic coastal sea stacks along Aegean / Lagoon water edge
+	if (is_coast or is_lagoon) and _prop_mesh_cache.has("rock_aegean_stack"):
+		var stack_tfs: Array[Transform3D] = []
+		var stack_count: int = 3 if is_coast else 2
+		for _sti: int in range(stack_count):
+			var sd_st: float = rng.randf_range(28.0, maxf(32.0, c_len - 28.0))
+			if has_stop and absf(sd_st - stop_dist) < 42.0:
+				continue
+			var sp_st: Vector3 = curve.sample_baked(sd_st)
+			var sp_st1: Vector3 = curve.sample_baked(minf(c_len, sd_st + 2.0))
+			var sfwd_st: Vector3 = Vector3(sp_st1.x - sp_st.x, 0.0, sp_st1.z - sp_st.z).normalized()
+			var sright_st: Vector3 = sfwd_st.cross(Vector3.UP).normalized()
+			var slat_st: float = rng.randf_range(26.0, 62.0) * water_side
+			var swp_st: Vector3 = sp_st + sright_st * slat_st
+			var sy_st: float = peninsula.sample_terrain_y(swp_st.x, swp_st.z)
+			if sy_st <= GrandTourRules.OCEAN_Y + 2.4:
+				var s_sc: float = rng.randf_range(0.85, 1.55)
+				var s_bas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.04, 0.04), rng.randf() * TAU, rng.randf_range(-0.04, 0.04))).scaled(Vector3(s_sc, s_sc * rng.randf_range(0.82, 1.32), s_sc))
+				stack_tfs.append(Transform3D(s_bas, Vector3(swp_st.x, GrandTourRules.OCEAN_Y - rng.randf_range(0.15, 0.55), swp_st.z)))
+		if not stack_tfs.is_empty():
+			_register_world_batch(idx, "MM_rock_aegean_stack", _prop_mesh_cache["rock_aegean_stack"] as Mesh, stack_tfs)
 
 	if _ground_cover_mesh != null and not tuft_tfs.is_empty():
 		_spawn_multimesh(parent, "MM_GroundCover", _ground_cover_mesh, tuft_tfs, tuft_cols)
@@ -3912,9 +4166,9 @@ func _populate_hillside_forest_canopy(parent: Node3D, chunk: Dictionary) -> void
 			con_cols.append(Color(clampf(cc.r * j, 0.06, 0.88), clampf(cc.g * j, 0.06, 0.88), clampf(cc.b * j, 0.06, 0.82)))
 
 	if not con_tfs.is_empty():
-		_spawn_multimesh(parent, "MM_HillsideConifers", _far_canopy_conifer_mesh, con_tfs, con_cols, false)
+		_register_world_batch(idx, "MM_HillsideConifers", _far_canopy_conifer_mesh, con_tfs, con_cols)
 	if not brd_tfs.is_empty():
-		_spawn_multimesh(parent, "MM_HillsideBroadleaf", _far_canopy_broadleaf_mesh, brd_tfs, brd_cols, false)
+		_register_world_batch(idx, "MM_HillsideBroadleaf", _far_canopy_broadleaf_mesh, brd_tfs, brd_cols)
 
 
 func _populate_chunk_micro_landmarks(parent: Node3D, chunk: Dictionary) -> void:

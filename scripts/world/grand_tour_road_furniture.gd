@@ -85,6 +85,10 @@ var _glb_delineator: ArrayMesh = null
 
 var _vis_scale: float = 1.0
 var _cur_buckets: Dictionary = {}
+var _batch_root: Node3D = null
+var _chunk_mm_data: Dictionary = {} # chunk_idx -> Dictionary(pool_name -> Array[Transform3D])
+var _batch_mm_nodes: Dictionary = {} # pool_name -> MultiMeshInstance3D
+var _batches_dirty: bool = false
 
 
 func init_materials() -> void:
@@ -418,6 +422,78 @@ func set_vis_scale(v: float) -> void:
 	_vis_scale = clampf(v, 0.35, 1.25)
 
 
+func register_world_root(parent: Node3D) -> void:
+	if parent == null:
+		return
+	if _batch_root != null and is_instance_valid(_batch_root):
+		return
+	_batch_root = Node3D.new()
+	_batch_root.name = "FurnitureBatchedMM"
+	parent.add_child(_batch_root)
+	_batches_dirty = true
+
+
+func remove_chunk(ci: int) -> void:
+	if _chunk_mm_data.has(ci):
+		_chunk_mm_data.erase(ci)
+		_batches_dirty = true
+
+
+func flush_batches() -> void:
+	if not _batches_dirty or _batch_root == null or not is_instance_valid(_batch_root):
+		return
+	var pool_specs: Array[Array] = [
+		["MM_LampA", _glb_lamp_a],
+		["MM_LampB", _glb_lamp_b],
+		["MM_LampC", _glb_lamp_c],
+		["MM_ConeA", _cone_mesh_a],
+		["MM_ConeB", _cone_mesh_b],
+		["MM_ConeC", _cone_mesh_c],
+		["MM_BollardC", _glb_bollard_c],
+		["MM_Delineator", _glb_delineator],
+		["MM_SignChevron", _glb_sign_chevron],
+		["MM_SignDiamond", _glb_sign_diamond],
+		["MM_SignSpeed", _glb_sign_speed],
+		["MM_SignHighway", _glb_sign_highway]
+	]
+	for spec: Array in pool_specs:
+		var p_name: String = str(spec[0])
+		var mesh: Mesh = spec[1] as Mesh
+		if mesh == null:
+			continue
+		var merged: Array[Transform3D] = []
+		for ci_data_var: Variant in _chunk_mm_data.values():
+			var ci_data: Dictionary = ci_data_var as Dictionary
+			if ci_data.has(p_name):
+				var arr: Array[Transform3D] = ci_data[p_name] as Array[Transform3D]
+				for xf: Transform3D in arr:
+					merged.append(xf)
+		var mmi: MultiMeshInstance3D = _batch_mm_nodes.get(p_name, null) as MultiMeshInstance3D
+		if merged.is_empty():
+			if mmi != null and is_instance_valid(mmi):
+				mmi.visible = false
+			continue
+		if mmi == null or not is_instance_valid(mmi):
+			mmi = MultiMeshInstance3D.new()
+			mmi.name = p_name
+			mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mmi.visibility_range_end = 0.0 # Cross-chunk world pool spans ~1.8km
+			mmi.extra_cull_margin = 200.0
+			_batch_root.add_child(mmi)
+			_batch_mm_nodes[p_name] = mmi
+		# Allocate a fresh MultiMesh populated before assignment (avoids D3D12 buffer_update errors on resize)
+		var mm_fresh: MultiMesh = MultiMesh.new()
+		mm_fresh.transform_format = MultiMesh.TRANSFORM_3D
+		mm_fresh.mesh = mesh
+		mm_fresh.instance_count = merged.size()
+		for i: int in range(merged.size()):
+			mm_fresh.set_instance_transform(i, merged[i])
+		mmi.multimesh = mm_fresh
+		mmi.visible = true
+	_batches_dirty = false
+
+
 func _add_mm_tf(pool_name: String, xf: Transform3D) -> void:
 	if not _cur_buckets.has(pool_name):
 		_cur_buckets[pool_name] = [] as Array[Transform3D]
@@ -564,7 +640,14 @@ func populate_road_furniture(parent: Node3D, chunk: Dictionary, pen: Variant) ->
 	_cur_buckets.clear()
 	_populate_lamps_and_bollards(fur_root, chunk, pen, is_bridge)
 	_populate_road_signs(fur_root, chunk, pen, is_bridge)
-	_flush_mm_buckets(fur_root)
+	if _batch_root != null and is_instance_valid(_batch_root):
+		var ci: int = int(chunk.get("idx", -1))
+		if ci >= 0:
+			_chunk_mm_data[ci] = _cur_buckets.duplicate(true)
+			_batches_dirty = true
+		_cur_buckets.clear()
+	else:
+		_flush_mm_buckets(fur_root)
 
 
 func _populate_lamps_and_bollards(parent: Node3D, chunk: Dictionary, pen: Variant, is_bridge: bool) -> void:
