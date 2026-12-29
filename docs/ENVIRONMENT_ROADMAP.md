@@ -66,6 +66,18 @@ Araştırma temelli 5 teknik tek pakette:
 - Ege köy evleri ve çay bahçesi pergolaları, Twin Peaks ahşap kulübeleri.
 - Tekil imza yapılar: şapel, yel değirmeni, terk edilmiş çöl benzinliği, iskele, Roma su kemeri ve dağ barajı cilası.
 
+### Gerçek Yol Şekli İçe Aktarıcı & Safranbolu - Bartın (D755) *(Tamamlandı)*
+- **`tools/import_real_road.py`:** Sadece Python stdlib kullanan yeniden kullanılabilir gerçek yol dönüştürücüsü (`--osrm` + Open-Meteo Copernicus DEM veya `--gpx`). `6.0 m` düzgün aralıklı, eğim sınırlı (`<= 7.1°`) ve `reached_floor` (`2.5 m` kara içi taban) korumalı Godot polyline JSON üretir.
+- **`data/routes/safranbolu_bartin_d755.json`:** Gerçek Safranbolu → Ahmetusta Geçidi (1,030 m) → Ovacuma → Doğal Ağaç Tüneli → Abdipaşa → Bartın (`D755`) hattı (`real_km=98.7`, `game_km=28.44`, `79` chunk, `4741` nokta, `ele=[14.2..1287.1]m`, `y=[0.00..93.55]m`, `max_gap=0.0000m`, `max_slope=6.54°`).
+- **360° Arazi & Gerçek Yol Desteği (`grand_tour_rules.gd` + `grand_tour_world.gd`):**
+  - `2D (X, Z)` uzamsal hash grid (`GRID_BUCKET_SIZE = 48.0`, `_xz_buckets`, `_fork_xz_buckets`, `±4` + dış köşe `±6` yedek tarama).
+  - Gerçek yollar için `80m × 80m` dünya uzayı referans sayımlı arazi karo önbelleği (`RealTerrainTiles`, `REAL_TERRAIN_TILE_CELLS = 8`) — Doğu-Batı / saç tokası kıvrımlarında sıfır boşluk, sıfır Z-fighting.
+  - Kara içi rota koruması (`_prev_sea_open = 0.0`, `target_sea = 0.0`, başlangıç/bitiş biyomları `autumn_orchard`).
+  - `safranbolu_tree_tunnel` alt-bölgesinde karşılıklı eğimli ağaç tüneli kemeri (`7.8 m` aralık, `0` ek draw call) + 8 alt-bölgeye özel Color Script / volumetric god rays.
+  - `PauseMenu`: `Safranbolu - Bartin Tree Tunnel (Real D755)` butonu + dinamik sefer başlık/toast.
+- Doğrulama (`Godot 4.8-stable D3D12`): `verify_safranbolu_road.gd` 6/6 ekran görüntüsü onaylı (**`tree_tunnel steady_fps=120.9`**, `draw_calls=962`), `--audit=grand_tour` **`passed=23 failed=0`** (**`steady_fps=140.9 / 144.7`**, `draw_calls=1032 / 1451`, `0` hata).
+
 ## 5. Gelecek Deneme / Ar-Ge Notları
-- **Eklenti Değerlendirmeleri (Lighting V2 sonrası):** Godot 4 **`Sky3D`** (fiziksel güneş/ay/yıldız ve pozlama mimarisi) ve **`SunshineClouds`** (Compositor/compute tabanlı 30 km hacimsel bulutlar) deneysel branch üzerinde FPS ve görsel uyumluluk açısından test edilecek.
-- **Gerçek Yol Şekli İçe Aktarıcı:** BRouter / GPX Studio / OpenStreetMap çıktılarından yalnızca yol şekli + yükselti verisini (`lat, lon, ele`) çeken `tools/import_gpx_road.py` dönüştürücüsü ve saç tokası/U-dönüşü uyumlu **`2D (X, Z)` grid kovası (`_xz_buckets`)** yükseltmesi (`grand_tour_rules.gd`).
+- **Eklenti Değerlendirmeleri:** `Sky3D` hibrit olarak entegre edildi; `SunshineClouds2` D3D12 compute hatası nedeniyle elendi.
+- **Yol Süsü & Altyapı Cilası (Kullanıcı Notu):** Yollara ekstra **tabelalar ve yol ışıkları** eklenmesi ilerleyen bir adıma bırakıldı.
+- **Diğer Gerçek Rotalar:** `py tools/import_real_road.py --name "..." --gpx route.gpx --out data/routes/yeni_rota.json` veya `--osrm "lon1,lat1;lon2,lat2"` ile yeni etaplar eklenebilir.

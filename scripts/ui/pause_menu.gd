@@ -132,7 +132,11 @@ func _refresh_status_header() -> void:
 		var mode_tag: String = "Endless"
 		var p_var: Variant = cur_s.get("peninsula")
 		if p_var != null and p_var.has_method("is_expedition_mode") and bool(p_var.call("is_expedition_mode")):
-			mode_tag = "Coast to Cape • Leg %d/5" % (GameState.expedition_leg_index + 1)
+			var edef: Dictionary = p_var.call("get_expedition_def") as Dictionary
+			var legs_arr: Array = edef.get("legs", []) as Array
+			var leg_cnt: int = maxi(1, legs_arr.size())
+			var exp_lbl: String = str(edef.get("name", "Grand Tour")).split(":")[0]
+			mode_tag = "%s • Leg %d/%d" % [exp_lbl, GameState.expedition_leg_index + 1, leg_cnt]
 		_subtitle_label.text = "%s • %s • %s • $%d • Seed #%d" % [mode_tag, region_lbl, GameState.format_clock(), GameState.money, GameState.world_seed]
 	else:
 		_subtitle_label.text = "%s • %s • $%d" % [region_lbl, GameState.format_clock(), GameState.money]
@@ -272,6 +276,10 @@ func _build_ui() -> void:
 	var btn_new_exp: Button = _make_menu_button("New Coast to Cape Expedition (220 km)")
 	btn_new_exp.pressed.connect(_on_new_expedition_pressed)
 	_main_panel.add_child(btn_new_exp)
+
+	var btn_new_d755: Button = _make_menu_button("Safranbolu - Bartin Tree Tunnel (Real D755)")
+	btn_new_d755.pressed.connect(_on_new_safranbolu_pressed)
+	_main_panel.add_child(btn_new_d755)
 
 	var btn_new_endless: Button = _make_menu_button("New Endless Highway (Free Roam)")
 	btn_new_endless.pressed.connect(_on_new_endless_pressed)
@@ -425,6 +433,10 @@ func _on_new_expedition_pressed() -> void:
 	rng.randomize()
 	var next_seed: int = rng.randi_range(1000, 9999)
 	GameState.start_expedition("coast_to_cape", next_seed)
+
+
+func _on_new_safranbolu_pressed() -> void:
+	GameState.start_expedition("safranbolu_bartin", 1994)
 
 
 func _on_new_endless_pressed() -> void:

@@ -88,7 +88,11 @@ const SHADOW_CASTER_SPECIES: Array[String] = [
 
 var peninsula: GrandTourRules = null # Named 'peninsula' for CarController/AtmosphereController compatibility
 
+const REAL_TERRAIN_TILE_CELLS: int = 8 # 8 * 10m = 80m world-space tile
 var _chunks_root: Node3D = null
+var _terrain_tiles_root: Node3D = null
+var _terrain_tiles: Dictionary = {} # Vector2i -> {"node": Node3D, "refs": int}
+var _chunk_tile_keys: Dictionary = {} # int -> Array[Vector2i]
 var _starter_garage: StarterGarage = null
 var _traffic_root: Node3D = null
 var _ocean_mesh: MeshInstance3D = null
@@ -227,6 +231,10 @@ func _ready() -> void:
 	_chunks_root.name = "StreamedChunks"
 	add_child(_chunks_root)
 
+	_terrain_tiles_root = Node3D.new()
+	_terrain_tiles_root.name = "RealTerrainTiles"
+	add_child(_terrain_tiles_root)
+
 	_traffic_root = Node3D.new()
 	_traffic_root.name = "TrafficRoot"
 	add_child(_traffic_root)
@@ -257,7 +265,12 @@ func _ready() -> void:
 			int(init_leg.get("leg_count", 5)),
 			float(init_leg.get("display_km_to_finish", 220.0))
 		)
-		GameState.show_toast("Coast to Cape: Grand Tour (220 km • Seed #%d) — Leg 1/%d: %s" % [
+		var exp_def: Dictionary = peninsula.get_expedition_def()
+		var exp_name: String = str(exp_def.get("name", "Coast to Cape: Grand Tour"))
+		var exp_sub: String = str(exp_def.get("subtitle", "220 km"))
+		GameState.show_toast("%s (%s • Seed #%d) — Leg 1/%d: %s" % [
+			exp_name,
+			exp_sub,
 			GameState.world_seed,
 			int(init_leg.get("leg_count", 5)),
 			str(init_leg.get("leg_name", "Southern Aegean Coast"))
@@ -440,7 +453,7 @@ func force_stream_around(world_pos: Vector3) -> void:
 		if peninsula.is_expedition_mode() and last_idx >= peninsula.get_finish_chunk_index():
 			break
 		var last_end: Vector3 = (peninsula.get_chunk(last_idx)["end_pos"] as Vector3)
-		if last_end.z <= world_pos.z - 800.0:
+		if not peninsula.is_expedition_mode() and last_end.z <= world_pos.z - 800.0:
 			break
 		peninsula.ensure_generated_through(last_idx + 2)
 	var center_idx: int = peninsula.get_chunk_index_near(world_pos)
@@ -477,6 +490,21 @@ func get_region_name_at(world_pos: Vector3) -> String:
 
 
 func _unload_chunk(idx: int) -> void:
+	if _chunk_tile_keys.has(idx):
+		var keys: Array = _chunk_tile_keys[idx] as Array
+		for key_var: Variant in keys:
+			var tkey: Vector2i = key_var as Vector2i
+			if _terrain_tiles.has(tkey):
+				var entry: Dictionary = _terrain_tiles[tkey] as Dictionary
+				var new_refs: int = int(entry["refs"]) - 1
+				if new_refs <= 0:
+					var tn: Node3D = entry["node"] as Node3D
+					if is_instance_valid(tn):
+						tn.queue_free()
+					_terrain_tiles.erase(tkey)
+				else:
+					entry["refs"] = new_refs
+		_chunk_tile_keys.erase(idx)
 	if _loaded_chunks.has(idx):
 		var n: Node3D = _loaded_chunks[idx] as Node3D
 		if is_instance_valid(n):
@@ -1020,6 +1048,8 @@ func _build_chunk_node(chunk: Dictionary) -> Node3D:
 	var prev_sr: Vector3 = Vector3.ZERO
 	var min_road_x: float = INF
 	var max_road_x: float = -INF
+	var min_road_z: float = INF
+	var max_road_z: float = -INF
 
 	for i: int in range(ROAD_SEGS + 1):
 		var u: float = float(i) / float(ROAD_SEGS)
@@ -1027,6 +1057,8 @@ func _build_chunk_node(chunk: Dictionary) -> Node3D:
 		var pos: Vector3 = curve.sample_baked(d)
 		min_road_x = minf(min_road_x, pos.x)
 		max_road_x = maxf(max_road_x, pos.x)
+		min_road_z = minf(min_road_z, pos.z)
+		max_road_z = maxf(max_road_z, pos.z)
 		var p0: Vector3 = curve.sample_baked(maxf(0.0, d - 2.0))
 		var p1: Vector3 = curve.sample_baked(minf(c_len, d + 2.0))
 		var fwd: Vector3 = Vector3(p1.x - p0.x, 0.0, p1.z - p0.z)
@@ -1100,7 +1132,10 @@ func _build_chunk_node(chunk: Dictionary) -> Node3D:
 		_add_mesh_body(root, "EdgeLines", edge_st.commit(), _mat_edge_white, false, "")
 
 	# Continuous seam-free world-space lattice terrain (ZERO tears across chunk borders!)
-	_build_chunk_terrain_grid(root, chunk, min_road_x, max_road_x)
+	if peninsula.has_real_road():
+		_acquire_real_road_terrain_tiles(idx, min_road_x, max_road_x, min_road_z, max_road_z)
+	else:
+		_build_chunk_terrain_grid(root, chunk, min_road_x, max_road_x)
 
 	# 2. Bridge Viaduct Parapets & Piers
 	if is_bridge:
@@ -1273,6 +1308,99 @@ func _build_chunk_terrain_grid(parent: Node3D, chunk: Dictionary, min_road_x: fl
 		var cs: CollisionShape3D = CollisionShape3D.new()
 		cs.shape = col_mesh.create_trimesh_shape()
 		sb.add_child(cs)
+
+
+func _acquire_real_road_terrain_tiles(chunk_idx: int, min_rx: float, max_rx: float, min_rz: float, max_rz: float) -> void:
+	if _terrain_tiles_root == null:
+		return
+	var gx_min: int = int(floor((min_rx - TERRAIN_VIS_HALF_X) / GRID_STEP))
+	var gx_max: int = int(ceil((max_rx + TERRAIN_VIS_HALF_X) / GRID_STEP))
+	var gz_min: int = int(floor((min_rz - TERRAIN_VIS_HALF_X) / GRID_STEP))
+	var gz_max: int = int(ceil((max_rz + TERRAIN_VIS_HALF_X) / GRID_STEP))
+	var t_cells: float = float(REAL_TERRAIN_TILE_CELLS)
+	var tx_min: int = int(floor(float(gx_min) / t_cells))
+	var tx_max: int = int(floor(float(gx_max - 1) / t_cells))
+	var tz_min: int = int(floor(float(gz_min) / t_cells))
+	var tz_max: int = int(floor(float(gz_max - 1) / t_cells))
+
+	var used_keys: Array[Vector2i] = []
+	for tz: int in range(tz_min, tz_max + 1):
+		for tx: int in range(tx_min, tx_max + 1):
+			var tkey: Vector2i = Vector2i(tx, tz)
+			if _terrain_tiles.has(tkey):
+				var entry: Dictionary = _terrain_tiles[tkey] as Dictionary
+				entry["refs"] = int(entry["refs"]) + 1
+			else:
+				var tile_node: Node3D = _build_real_terrain_tile(tx, tz)
+				_terrain_tiles_root.add_child(tile_node)
+				_terrain_tiles[tkey] = {"node": tile_node, "refs": 1}
+			used_keys.append(tkey)
+	_chunk_tile_keys[chunk_idx] = used_keys
+
+
+func _build_real_terrain_tile(tx: int, tz: int) -> Node3D:
+	var tile: Node3D = Node3D.new()
+	tile.name = "Tile_%d_%d" % [tx, tz]
+	var gx0: int = tx * REAL_TERRAIN_TILE_CELLS
+	var gz0: int = tz * REAL_TERRAIN_TILE_CELLS
+	var vis_st: SurfaceTool = SurfaceTool.new()
+	vis_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var col_st: SurfaceTool = SurfaceTool.new()
+	col_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var grid_v: Array = []
+	var grid_c: Array = []
+	var grid_uv: Array = []
+	for rz: int in range(REAL_TERRAIN_TILE_CELLS + 1):
+		var wz: float = float(gz0 + rz) * GRID_STEP
+		var rv: Array[Vector3] = []
+		var rc: Array[Color] = []
+		var ruv: Array[Vector2] = []
+		for rx: int in range(REAL_TERRAIN_TILE_CELLS + 1):
+			var wx: float = float(gx0 + rx) * GRID_STEP
+			var sample: Dictionary = peninsula.sample_world_terrain(wx, wz)
+			var wy: float = float(sample["y"])
+			var bcol: Color = sample["color"] as Color
+			var cmask: float = float(sample["coastal_mask"])
+			var arid: float = float(sample.get("aridity", 0.45))
+			var elev_n: float = float(sample.get("elevation", 0.25))
+			rv.append(Vector3(wx, wy, wz))
+			rc.append(Color(bcol.r, bcol.g, bcol.b, cmask))
+			ruv.append(Vector2(arid, elev_n))
+		grid_v.append(rv)
+		grid_c.append(rc)
+		grid_uv.append(ruv)
+
+	var col_r_limit: float = TERRAIN_COL_HALF_X + 14.0
+	for rz: int in range(REAL_TERRAIN_TILE_CELLS):
+		var r0: Array[Vector3] = grid_v[rz] as Array[Vector3]
+		var r1: Array[Vector3] = grid_v[rz + 1] as Array[Vector3]
+		var c0: Array[Color] = grid_c[rz] as Array[Color]
+		var c1: Array[Color] = grid_c[rz + 1] as Array[Color]
+		var u0: Array[Vector2] = grid_uv[rz] as Array[Vector2]
+		var u1: Array[Vector2] = grid_uv[rz + 1] as Array[Vector2]
+		for rx: int in range(REAL_TERRAIN_TILE_CELLS):
+			var a: Vector3 = r0[rx]
+			var b: Vector3 = r0[rx + 1]
+			var c: Vector3 = r1[rx + 1]
+			var d: Vector3 = r1[rx]
+			_add_quad_col_uv(vis_st, d, c, b, a, c1[rx], c1[rx + 1], c0[rx + 1], c0[rx], u1[rx], u1[rx + 1], u0[rx + 1], u0[rx])
+			if peninsula.dist_to_nearest_road_xz((a.x + c.x) * 0.5, (a.z + c.z) * 0.5) <= col_r_limit:
+				_add_quad(col_st, d, c, b, a)
+
+	vis_st.generate_normals()
+	_add_mesh_body(tile, "SideTerrainVisual", vis_st.commit(), _mat_terrain_vcol, false, "")
+	var col_mesh: ArrayMesh = col_st.commit()
+	if col_mesh != null and col_mesh.get_surface_count() > 0:
+		var sb: StaticBody3D = StaticBody3D.new()
+		sb.name = "SideTerrainCollision"
+		sb.collision_layer = 1
+		sb.add_to_group("surface_dirt")
+		tile.add_child(sb)
+		var cs: CollisionShape3D = CollisionShape3D.new()
+		cs.shape = col_mesh.create_trimesh_shape()
+		sb.add_child(cs)
+	return tile
 
 
 func _build_rock_tunnel(parent: Node3D, curve: Curve3D, c_len: float, half_w: float) -> void:
@@ -3142,6 +3270,58 @@ func _populate_chunk_foliage(parent: Node3D, chunk: Dictionary) -> void:
 						(buckets[fb_sp] as Array[Transform3D]).append(Transform3D(fb_b, Vector3(fbx, fby - 0.36, fbz)))
 						(color_buckets[fb_sp] as Array[Color]).append(Color(0.92, 0.95, 0.88))
 			fw_d += fw_step
+
+	# 1c. Safranbolu - Bartin (D755) Natural Tree Tunnel Canopy Pass (zero extra draw calls!)
+	if sz_id_f == "safranbolu_tree_tunnel" and not is_bridge:
+		var tt_species: Array[String] = ["autumn_gold", "birch_autumn", "olive", "autumn_rust", "umbrella_pine"]
+		var tt_back_species: Array[String] = ["redwood", "pine", "birch_autumn", "autumn_gold"]
+		var tt_d: float = 10.0
+		while tt_d <= c_len - 10.0:
+			if has_stop and absf(tt_d - stop_dist) < 42.0:
+				tt_d += 7.8
+				continue
+			if has_town_f and absf(tt_d - town_dist_f) < 30.0:
+				tt_d += 7.8
+				continue
+			var tp_c: Vector3 = curve.sample_baked(tt_d)
+			var tp_1: Vector3 = curve.sample_baked(minf(c_len, tt_d + 2.0))
+			var t_fwd: Vector3 = Vector3(tp_1.x - tp_c.x, 0.0, tp_1.z - tp_c.z).normalized()
+			var t_right: Vector3 = t_fwd.cross(Vector3.UP).normalized()
+			for side_f: float in [-1.0, 1.0]:
+				# Primary overarching plane/maple canopy tilted inward over highway (keeps >= 4.8m headroom!)
+				var lat_in: float = half_w + rng.randf_range(2.9, 4.1)
+				var xp: Vector3 = tp_c + t_right * (side_f * lat_in)
+				var p_in: Dictionary = peninsula.sample_terrain_slope_and_rim(xp.x, xp.z)
+				var ty_in: float = float(p_in["y"])
+				if ty_in >= min_y and float(p_in["slope_deg"]) <= 30.0:
+					var sp_in: String = tt_species[rng.randi_range(0, tt_species.size() - 1)]
+					if not buckets.has(sp_in):
+						buckets[sp_in] = [] as Array[Transform3D]
+						color_buckets[sp_in] = [] as Array[Color]
+					var sc_h: float = rng.randf_range(1.55, 2.00)
+					var sc_w: float = rng.randf_range(1.36, 1.68)
+					var lean_ang: float = -rng.randf_range(0.30, 0.42) * side_f
+					# Spin trunk around local Y first, then lean local +Y inward toward road center (-t_right * side_f)
+					var lean_bas: Basis = (Basis(t_fwd, lean_ang) * Basis(Vector3.UP, rng.randf() * TAU)).scaled(Vector3(sc_w, sc_h, sc_w))
+					(buckets[sp_in] as Array[Transform3D]).append(Transform3D(lean_bas, Vector3(xp.x, ty_in - 0.55, xp.z)))
+					var j_tt: float = rng.randf_range(0.86, 1.12)
+					(color_buckets[sp_in] as Array[Color]).append(Color(j_tt, clampf(j_tt + rng.randf_range(-0.04, 0.08), 0.80, 1.18), clampf(j_tt * 0.88, 0.72, 1.08)))
+				# Secondary dense forest backdrop wall
+				var lat_bk: float = half_w + rng.randf_range(8.5, 14.0)
+				var xbk: Vector3 = tp_c + t_right * (side_f * lat_bk)
+				var p_bk: Dictionary = peninsula.sample_terrain_slope_and_rim(xbk.x, xbk.z)
+				var ty_bk: float = float(p_bk["y"])
+				if ty_bk >= min_y and float(p_bk["slope_deg"]) <= 32.0:
+					var sp_bk: String = tt_back_species[rng.randi_range(0, tt_back_species.size() - 1)]
+					if not buckets.has(sp_bk):
+						buckets[sp_bk] = [] as Array[Transform3D]
+						color_buckets[sp_bk] = [] as Array[Color]
+					var sc_bk: float = rng.randf_range(1.12, 1.62)
+					var b_bk: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.05, 0.05), rng.randf() * TAU, rng.randf_range(-0.05, 0.05))).scaled(Vector3(sc_bk, sc_bk * rng.randf_range(1.18, 1.42), sc_bk))
+					(buckets[sp_bk] as Array[Transform3D]).append(Transform3D(b_bk, Vector3(xbk.x, ty_bk - 0.60, xbk.z)))
+					var j_bk: float = rng.randf_range(0.82, 1.08)
+					(color_buckets[sp_bk] as Array[Color]).append(Color(j_bk, clampf(j_bk + 0.04, 0.80, 1.14), clampf(j_bk * 0.90, 0.74, 1.08)))
+			tt_d += 7.8
 
 	# 2. Dedicated coastal & lagoon shoreline ecology (reeds, dune grass, shoreline rocks & low shrubs)
 	if (is_coast or is_lagoon) and not is_bridge:

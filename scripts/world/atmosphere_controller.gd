@@ -142,6 +142,16 @@ func _get_sub_zone_color_script(cam_pos: Vector3) -> Dictionary:
 			return _make_color_script(Color(0.06, 0.38, 0.80), Color(0.74, 0.86, 0.88), Color(0.24, 0.46, 0.52), Color(1.0, 0.94, 0.82), Color(0.74, 0.88, 0.90), Color(0.38, 0.64, 0.80), Color(0.22, 0.38, 0.62), 0.48, 0.0040, 2.3, 24.0)
 		"lagoon_cape_headland":
 			return _make_color_script(Color(0.05, 0.32, 0.78), Color(0.68, 0.80, 0.88), Color(0.30, 0.40, 0.46), Color(1.0, 0.90, 0.74), Color(0.74, 0.82, 0.88), Color(0.40, 0.60, 0.80), Color(0.24, 0.36, 0.58), 0.52, 0.0046, 2.6, 36.0)
+		"safranbolu_foothills", "safranbolu_pine_climb":
+			return _make_color_script(Color(0.08, 0.30, 0.66), Color(0.76, 0.76, 0.68), Color(0.44, 0.36, 0.22), Color(1.0, 0.88, 0.66), Color(0.78, 0.74, 0.62), Color(0.48, 0.54, 0.62), Color(0.26, 0.32, 0.48), 0.54, 0.0054, 2.9, 44.0)
+		"ahmetusta_switchbacks", "ahmetusta_summit":
+			return _make_color_script(Color(0.06, 0.26, 0.64), Color(0.68, 0.76, 0.86), Color(0.30, 0.36, 0.38), Color(0.96, 0.93, 0.86), Color(0.70, 0.78, 0.86), Color(0.38, 0.52, 0.72), Color(0.22, 0.30, 0.52), 0.52, 0.0050, 2.8, 78.0)
+		"ovacuma_valley":
+			return _make_color_script(Color(0.07, 0.24, 0.48), Color(0.62, 0.68, 0.62), Color(0.24, 0.34, 0.20), Color(0.98, 0.88, 0.66), Color(0.64, 0.68, 0.58), Color(0.36, 0.46, 0.50), Color(0.18, 0.26, 0.38), 0.60, 0.0074, 3.3, 52.0)
+		"safranbolu_tree_tunnel":
+			return _make_color_script(Color(0.06, 0.22, 0.42), Color(0.60, 0.68, 0.56), Color(0.26, 0.34, 0.16), Color(1.0, 0.86, 0.56), Color(0.66, 0.70, 0.50), Color(0.34, 0.46, 0.44), Color(0.18, 0.26, 0.36), 0.62, 0.0088, 3.8, 48.0)
+		"abdipasa_river_road", "bartin_valley_finish":
+			return _make_color_script(Color(0.07, 0.32, 0.68), Color(0.78, 0.78, 0.68), Color(0.42, 0.36, 0.22), Color(1.0, 0.90, 0.68), Color(0.80, 0.76, 0.62), Color(0.48, 0.58, 0.64), Color(0.26, 0.36, 0.52), 0.50, 0.0048, 2.7, 36.0)
 
 	# Fallback per biome for endless_highway mode
 	match biome:

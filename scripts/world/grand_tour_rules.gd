@@ -97,8 +97,8 @@ var _chunks_since_tunnel: int = 2
 var _chunks_since_bridge: int = 3
 var _aegean_vista_toggle: int = 0
 
-# Continuous Z-bucketed centerline lookup for tear-free world-space heightfield
-const Z_BUCKET_SIZE: float = 20.0
+# Continuous 2D (X, Z) spatial hash grid for tear-free 360-degree real-world & procedural heightfield
+const GRID_BUCKET_SIZE: float = 48.0
 var _cl_pts: PackedVector3Array = PackedVector3Array()
 var _cl_right: PackedVector3Array = PackedVector3Array()
 var _cl_sea: PackedFloat32Array = PackedFloat32Array()
@@ -118,9 +118,11 @@ var _cl_town_side: PackedFloat32Array = PackedFloat32Array()
 var _cl_town_y: PackedFloat32Array = PackedFloat32Array()
 var _cl_biome: PackedStringArray = PackedStringArray()
 var _cl_phrase: PackedStringArray = PackedStringArray()
-var _z_buckets: Dictionary = {} # int(z_bucket) -> Array[int]
+var _xz_buckets: Dictionary = {} # Vector2i -> Array[int]
 var _fork_pts: PackedVector3Array = PackedVector3Array()
-var _fork_z_buckets: Dictionary = {} # int(z_bucket) -> Array[int]
+var _fork_xz_buckets: Dictionary = {} # Vector2i -> Array[int]
+var _real_road_pts: PackedVector3Array = PackedVector3Array()
+var _has_real_road: bool = false
 var _coves: Array[Dictionary] = [] # {"cove_pos": Vector3, "headland_pos": Vector3, "radius": float}
 var _hero_bluffs: Array[Dictionary] = [] # {"pos": Vector3, "target_y": float, "inner_r": float, "outer_r": float, "coastal": float}
 
@@ -190,16 +192,20 @@ func reset_with_seed(seed_val: int, exp_id: String = "") -> void:
 	_cl_town_y.clear()
 	_cl_biome.clear()
 	_cl_phrase.clear()
-	_z_buckets.clear()
+	_xz_buckets.clear()
 	_fork_pts.clear()
-	_fork_z_buckets.clear()
+	_fork_xz_buckets.clear()
+	_real_road_pts.clear()
+	_has_real_road = false
+	if _expedition_def.has("real_road_path"):
+		_load_real_road_spline(str(_expedition_def["real_road_path"]))
 	_coves.clear()
 	_hero_bluffs.clear()
 
-	_prev_sea_open = 1.0
-	_prev_autumn = 0.0
-	_prev_elev_f = 0.14
-	_prev_arid_f = 0.48
+	_prev_sea_open = 0.0 if _has_real_road else 1.0
+	_prev_autumn = 1.0 if _has_real_road else 0.0
+	_prev_elev_f = 0.42 if _has_real_road else 0.14
+	_prev_arid_f = 0.34 if _has_real_road else 0.48
 	_prev_canyon_w = 0.0
 	_prev_lagoon_w = 0.0
 	_prev_openness = 0.78
@@ -216,6 +222,33 @@ func reset_with_seed(seed_val: int, exp_id: String = "") -> void:
 	_prev_road_width = ROAD_WIDTH_MAIN
 
 
+func _load_real_road_spline(res_path: String) -> void:
+	if not FileAccess.file_exists(res_path):
+		push_error("GrandTourRules: Real road JSON missing: " + res_path)
+		return
+	var txt: String = FileAccess.get_file_as_string(res_path)
+	var parsed: Variant = JSON.parse_string(txt)
+	if not (parsed is Dictionary):
+		push_error("GrandTourRules: Failed to parse real road JSON: " + res_path)
+		return
+	var d: Dictionary = parsed as Dictionary
+	var pts_var: Variant = d.get("pts", [])
+	if not (pts_var is Array):
+		return
+	var pts_arr: Array = pts_var as Array
+	for p_var: Variant in pts_arr:
+		if p_var is Array:
+			var pa: Array = p_var as Array
+			if pa.size() >= 3:
+				_real_road_pts.append(Vector3(float(pa[0]), float(pa[1]), float(pa[2])))
+	if _real_road_pts.size() >= 61:
+		_has_real_road = true
+		var avail_chunks: int = int(floor(float(_real_road_pts.size() - 1) / 60.0))
+		if int(_expedition_def.get("total_chunks", avail_chunks)) > avail_chunks:
+			_expedition_def["total_chunks"] = avail_chunks
+			_expedition_def["finish_chunk_idx"] = avail_chunks - 1
+
+
 func _chunk_rng(idx: int) -> RandomNumberGenerator:
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = int((world_seed * 73856093) ^ (idx * 19349663) ^ 83492791)
@@ -224,6 +257,10 @@ func _chunk_rng(idx: int) -> RandomNumberGenerator:
 
 func is_expedition_mode() -> bool:
 	return not bool(_expedition_def.get("is_endless", true))
+
+
+func has_real_road() -> bool:
+	return _has_real_road
 
 
 func get_expedition_def() -> Dictionary:
@@ -330,6 +367,15 @@ func _classify_whittaker_raw(elev_f: float, arid_f: float) -> String:
 
 func _pick_biome_and_climate(idx: int, rng: RandomNumberGenerator) -> Dictionary:
 	if idx == 0:
+		if _has_real_road and is_expedition_mode():
+			var leg0: Dictionary = EXPEDITION_CATALOG_SCRIPT.call("get_leg_for_chunk", _expedition_def, 0) as Dictionary
+			var b0: String = str(leg0.get("primary_biome", "autumn_orchard"))
+			var e0: float = float(leg0.get("target_elev", 0.42))
+			var a0: float = float(leg0.get("target_arid", 0.34))
+			_prev_biome = b0
+			_same_biome_streak = 1
+			_seen_biomes[b0] = true
+			return {"biome": b0, "elev_f": e0, "arid_f": a0}
 		_prev_biome = "aegean_coast"
 		_same_biome_streak = 1
 		_seen_biomes["aegean_coast"] = true
@@ -358,9 +404,14 @@ func _pick_biome_and_climate(idx: int, rng: RandomNumberGenerator) -> Dictionary
 		if sz_id_p.is_empty() and idx >= 3 and idx != fin_ci and in_mid_third and rng.randf() < 0.22:
 			chosen_exp = accent_b
 		if idx == fin_ci:
-			chosen_exp = "coastal_lagoon"
-			elev_exp = 0.12
-			arid_exp = 0.26
+			if _has_real_road:
+				chosen_exp = str(leg.get("primary_biome", "autumn_orchard"))
+				elev_exp = float(leg.get("target_elev", 0.24))
+				arid_exp = float(leg.get("target_arid", 0.24))
+			else:
+				chosen_exp = "coastal_lagoon"
+				elev_exp = 0.12
+				arid_exp = 0.26
 		if chosen_exp == _prev_biome:
 			_same_biome_streak += 1
 		else:
@@ -521,7 +572,7 @@ func _generate_next_chunk() -> void:
 
 	var bridge_cd: int = 13 if is_expedition_mode() else 4
 	var tunnel_cd: int = 12 if is_expedition_mode() else 3
-	var can_be_bridge: bool = (not wants_stop) and (not is_finish_chunk) and (not has_set_piece) and (biome == "alpine_pass" or biome == "twin_peaks_woods" or biome == "terracotta_canyon")
+	var can_be_bridge: bool = (not _has_real_road) and (not wants_stop) and (not is_finish_chunk) and (not has_set_piece) and (biome == "alpine_pass" or biome == "twin_peaks_woods" or biome == "terracotta_canyon")
 	if is_expedition_mode() and idx < 10:
 		can_be_bridge = false
 	var is_bridge: bool = can_be_bridge and _chunks_since_bridge >= bridge_cd
@@ -532,7 +583,7 @@ func _generate_next_chunk() -> void:
 	else:
 		_chunks_since_bridge += 1
 
-	var can_be_tunnel: bool = (not wants_stop) and (not is_finish_chunk) and (not has_set_piece) and (not is_bridge) and (biome == "alpine_pass" or biome == "twin_peaks_woods" or biome == "terracotta_canyon")
+	var can_be_tunnel: bool = (not _has_real_road) and (not wants_stop) and (not is_finish_chunk) and (not has_set_piece) and (not is_bridge) and (biome == "alpine_pass" or biome == "twin_peaks_woods" or biome == "terracotta_canyon")
 	if is_expedition_mode() and _chunks_since_bridge < 4:
 		can_be_tunnel = false
 	var is_tunnel: bool = can_be_tunnel and _chunks_since_tunnel >= tunnel_cd
@@ -936,77 +987,97 @@ func _generate_next_chunk() -> void:
 	var base_dy: float = clampf((target_y_end - start_pos.y) / float(total_steps), -max_dy * 0.72, max_dy * 0.72)
 	var last_step_dy: float = 0.0
 
-	for s: int in range(1, total_steps + 1):
-		var u: float = float(s) / float(total_steps)
-		var env_ends: float = smoothstep(0.0, 0.10, u) * smoothstep(1.0, 0.90, u)
-		var step_dy: float = base_dy
+	if _has_real_road:
+		var base_ri: int = idx * total_steps
+		var max_ri: int = _real_road_pts.size() - 1
+		for s: int in range(1, total_steps + 1):
+			var rp_cur: Vector3 = _real_road_pts[mini(base_ri + s, max_ri)]
+			var rp_prev: Vector3 = _real_road_pts[maxi(0, mini(base_ri + s - 1, max_ri))]
+			var rp_next: Vector3 = _real_road_pts[mini(base_ri + s + 1, max_ri)]
+			var tang_xz: Vector3 = Vector3(rp_next.x - rp_prev.x, 0.0, rp_next.z - rp_prev.z)
+			if tang_xz.length_squared() < 0.0001:
+				tang_xz = Vector3(rp_cur.x - rp_prev.x, 0.0, rp_cur.z - rp_prev.z)
+			if tang_xz.length_squared() >= 0.0001:
+				yaw = atan2(-tang_xz.x, -tang_xz.z)
+			last_step_dy = rp_cur.y - rp_prev.y
+			min_yaw = minf(min_yaw, yaw)
+			max_yaw = maxf(max_yaw, yaw)
+			fine_pts.append(rp_cur)
+			fine_yaws.append(yaw)
+		_prev_end_dy = last_step_dy
+		p = fine_pts[fine_pts.size() - 1]
+	else:
+		for s: int in range(1, total_steps + 1):
+			var u: float = float(s) / float(total_steps)
+			var env_ends: float = smoothstep(0.0, 0.10, u) * smoothstep(1.0, 0.90, u)
+			var step_dy: float = base_dy
 
-		if phrase_kind == "departure_straight":
-			yaw = start_yaw
-			step_dy = 0.0
-		elif phrase_kind == "service_approach":
-			yaw = lerpf(start_yaw, 0.0, smoothstep(0.0, 0.42, u) * 0.85)
-			if u >= 0.28 and u <= 0.74:
+			if phrase_kind == "departure_straight":
+				yaw = start_yaw
 				step_dy = 0.0
-		elif phrase_kind == "viaduct_leap":
-			yaw = lerpf(start_yaw, 0.0, smoothstep(0.0, 0.22, u))
-			step_dy = 0.0
-		elif phrase_kind == "tunnel_crest_reveal" or phrase_kind == "alpine_rock_gallery":
-			if u <= 0.44:
-				yaw = lerpf(start_yaw, clampf(start_yaw, -0.35, 0.35), smoothstep(0.0, 0.15, u))
-				step_dy = base_dy * 0.45
-			else:
-				var exit_u: float = (u - 0.44) / 0.56
-				yaw = clampf(start_yaw * 0.55 + sin(exit_u * PI) * 0.52 * turn_sign, -1.05, 1.05)
-				step_dy = base_dy * 0.75 + cos(exit_u * PI) * 0.14
-		elif phrase_kind == "alpine_hairpin_ladder":
-			# True clothoid double hairpin: ~146 deg yaw reversal while strictly progressing -Z (|yaw| <= 1.28 rad)
-			var swing: float = sin(TAU * u) * 1.26 * (0.72 + 0.28 * sin(PI * u)) * turn_sign
-			var anchor_yaw: float = lerpf(start_yaw, 0.0, smoothstep(0.0, 1.0, u) * 0.65)
-			yaw = clampf(anchor_yaw + swing * env_ends, -1.28, 1.28)
-			step_dy = clampf(max_dy * 0.62 if start_pos.y < 68.0 else base_dy, -max_dy * 0.74, max_dy * 0.74)
-		elif phrase_kind == "canyon_s_chicane":
-			var c_swing: float = sin(u * PI * 3.0) * 0.86 * env_ends * turn_sign
-			yaw = clampf(lerpf(start_yaw, 0.0, u * 0.5) + c_swing, -1.10, 1.10)
-			step_dy = base_dy + sin(u * TAU) * 0.10
-		elif phrase_kind == "canyon_switchback_gorge":
-			var cg_swing: float = sin(u * PI * 4.0) * 1.14 * env_ends * turn_sign
-			yaw = clampf(lerpf(start_yaw, 0.0, u * 0.45) + cg_swing, -1.24, 1.24)
-			step_dy = base_dy + sin(u * PI * 3.0) * 0.24
-		elif phrase_kind == "coastal_cliff_tight":
-			var cc_swing: float = sin(u * PI * 3.5) * 1.15 * env_ends * turn_sign
-			yaw = clampf(lerpf(start_yaw, 0.0, u * 0.4) + cc_swing, -1.22, 1.22)
-			step_dy = base_dy + sin(u * PI * 2.5) * 0.20
-		elif phrase_kind == "forest_logging_track":
-			var fl_swing: float = sin(u * PI * 3.0) * 1.05 * env_ends * turn_sign
-			yaw = clampf(lerpf(start_yaw, 0.0, u * 0.42) + fl_swing, -1.16, 1.16)
-			step_dy = base_dy + cos(u * PI * 3.0) * 0.22
-		elif phrase_kind == "lagoon_causeway":
-			yaw = clampf(lerpf(start_yaw, 0.0, smoothstep(0.0, 0.5, u)) + sin(u * PI) * 0.34 * turn_sign, -0.72, 0.72)
-			var target_lag_y: float = 2.55 + sin(u * PI) * 0.55
-			step_dy = clampf((target_lag_y - p.y) * 0.18, -max_dy * 0.55, max_dy * 0.55)
-		elif phrase_kind == "coastal_balcony_sweep":
-			yaw = clampf(lerpf(start_yaw, 0.0, smoothstep(0.0, 0.4, u) * 0.45) + sin(u * TAU * 0.75) * 0.56 * env_ends * turn_sign, -0.88, 0.88)
-			step_dy = base_dy + sin(u * PI) * 0.16
-		else: # "forest_sweeper"
-			yaw = clampf(lerpf(start_yaw, 0.0, u * 0.4) + sin(u * TAU) * 0.64 * env_ends * turn_sign, -0.98, 0.98)
-			step_dy = base_dy + cos(u * TAU) * 0.14
+			elif phrase_kind == "service_approach":
+				yaw = lerpf(start_yaw, 0.0, smoothstep(0.0, 0.42, u) * 0.85)
+				if u >= 0.28 and u <= 0.74:
+					step_dy = 0.0
+			elif phrase_kind == "viaduct_leap":
+				yaw = lerpf(start_yaw, 0.0, smoothstep(0.0, 0.22, u))
+				step_dy = 0.0
+			elif phrase_kind == "tunnel_crest_reveal" or phrase_kind == "alpine_rock_gallery":
+				if u <= 0.44:
+					yaw = lerpf(start_yaw, clampf(start_yaw, -0.35, 0.35), smoothstep(0.0, 0.15, u))
+					step_dy = base_dy * 0.45
+				else:
+					var exit_u: float = (u - 0.44) / 0.56
+					yaw = clampf(start_yaw * 0.55 + sin(exit_u * PI) * 0.52 * turn_sign, -1.05, 1.05)
+					step_dy = base_dy * 0.75 + cos(exit_u * PI) * 0.14
+			elif phrase_kind == "alpine_hairpin_ladder":
+				# True clothoid double hairpin: ~146 deg yaw reversal while strictly progressing -Z (|yaw| <= 1.28 rad)
+				var swing: float = sin(TAU * u) * 1.26 * (0.72 + 0.28 * sin(PI * u)) * turn_sign
+				var anchor_yaw: float = lerpf(start_yaw, 0.0, smoothstep(0.0, 1.0, u) * 0.65)
+				yaw = clampf(anchor_yaw + swing * env_ends, -1.28, 1.28)
+				step_dy = clampf(max_dy * 0.62 if start_pos.y < 68.0 else base_dy, -max_dy * 0.74, max_dy * 0.74)
+			elif phrase_kind == "canyon_s_chicane":
+				var c_swing: float = sin(u * PI * 3.0) * 0.86 * env_ends * turn_sign
+				yaw = clampf(lerpf(start_yaw, 0.0, u * 0.5) + c_swing, -1.10, 1.10)
+				step_dy = base_dy + sin(u * TAU) * 0.10
+			elif phrase_kind == "canyon_switchback_gorge":
+				var cg_swing: float = sin(u * PI * 4.0) * 1.14 * env_ends * turn_sign
+				yaw = clampf(lerpf(start_yaw, 0.0, u * 0.45) + cg_swing, -1.24, 1.24)
+				step_dy = base_dy + sin(u * PI * 3.0) * 0.24
+			elif phrase_kind == "coastal_cliff_tight":
+				var cc_swing: float = sin(u * PI * 3.5) * 1.15 * env_ends * turn_sign
+				yaw = clampf(lerpf(start_yaw, 0.0, u * 0.4) + cc_swing, -1.22, 1.22)
+				step_dy = base_dy + sin(u * PI * 2.5) * 0.20
+			elif phrase_kind == "forest_logging_track":
+				var fl_swing: float = sin(u * PI * 3.0) * 1.05 * env_ends * turn_sign
+				yaw = clampf(lerpf(start_yaw, 0.0, u * 0.42) + fl_swing, -1.16, 1.16)
+				step_dy = base_dy + cos(u * PI * 3.0) * 0.22
+			elif phrase_kind == "lagoon_causeway":
+				yaw = clampf(lerpf(start_yaw, 0.0, smoothstep(0.0, 0.5, u)) + sin(u * PI) * 0.34 * turn_sign, -0.72, 0.72)
+				var target_lag_y: float = 2.55 + sin(u * PI) * 0.55
+				step_dy = clampf((target_lag_y - p.y) * 0.18, -max_dy * 0.55, max_dy * 0.55)
+			elif phrase_kind == "coastal_balcony_sweep":
+				yaw = clampf(lerpf(start_yaw, 0.0, smoothstep(0.0, 0.4, u) * 0.45) + sin(u * TAU * 0.75) * 0.56 * env_ends * turn_sign, -0.88, 0.88)
+				step_dy = base_dy + sin(u * PI) * 0.16
+			else: # "forest_sweeper"
+				yaw = clampf(lerpf(start_yaw, 0.0, u * 0.4) + sin(u * TAU) * 0.64 * env_ends * turn_sign, -0.98, 0.98)
+				step_dy = base_dy + cos(u * TAU) * 0.14
 
-		step_dy = clampf(step_dy, -max_dy * 0.80, max_dy * 0.76)
-		if not is_start_chunk:
-			step_dy = lerpf(_prev_end_dy, step_dy, smoothstep(0.0, 0.16, u))
-		last_step_dy = step_dy
-		var fwd: Vector3 = Vector3(-sin(yaw), 0.0, -cos(yaw))
-		p = p + fwd * ds
-		if is_start_chunk:
-			p.y = 0.0
-		else:
-			p.y = clampf(p.y + step_dy, 1.8, 86.0)
-		min_yaw = minf(min_yaw, yaw)
-		max_yaw = maxf(max_yaw, yaw)
-		fine_pts.append(p)
-		fine_yaws.append(yaw)
-	_prev_end_dy = 0.0 if is_start_chunk else last_step_dy
+			step_dy = clampf(step_dy, -max_dy * 0.80, max_dy * 0.76)
+			if not is_start_chunk:
+				step_dy = lerpf(_prev_end_dy, step_dy, smoothstep(0.0, 0.16, u))
+			last_step_dy = step_dy
+			var fwd: Vector3 = Vector3(-sin(yaw), 0.0, -cos(yaw))
+			p = p + fwd * ds
+			if is_start_chunk:
+				p.y = 0.0
+			else:
+				p.y = clampf(p.y + step_dy, 1.8, 86.0)
+			min_yaw = minf(min_yaw, yaw)
+			max_yaw = maxf(max_yaw, yaw)
+			fine_pts.append(p)
+			fine_yaws.append(yaw)
+		_prev_end_dy = 0.0 if is_start_chunk else last_step_dy
 
 	# Decimate into smooth C1-continuous Curve3D (13 control points, exact endpoint tangents)
 	var pts: Array[Vector3] = []
@@ -1104,7 +1175,7 @@ func _generate_next_chunk() -> void:
 	var has_fork: bool = false
 	var fork_curve: Curve3D = null
 	var fork_salvage_kind: String = "fuel_stash"
-	var eligible_fork: bool = (not wants_stop) and (not is_finish_chunk) and (not has_set_piece) and (not is_bridge) and (not is_tunnel) and town_kind.is_empty() and biome != "coastal_lagoon" and idx >= 2
+	var eligible_fork: bool = (not _has_real_road) and (not wants_stop) and (not is_finish_chunk) and (not has_set_piece) and (not is_bridge) and (not is_tunnel) and town_kind.is_empty() and biome != "coastal_lagoon" and idx >= 2
 	if eligible_fork and (idx == 2 or _chunks_since_fork >= 4):
 		has_fork = true
 		_chunks_since_fork = 0
@@ -1299,15 +1370,16 @@ func _generate_next_chunk() -> void:
 				"coastal": 1.0 if vista_kind == "aegean_windmill_bluff" else 0.0
 			})
 
-	var target_sea: float = _biome_sea_openness(biome)
-	if sub_zone_id == "aegean_cliff_balcony":
-		target_sea = 1.0
-	elif sub_zone_id == "aegean_limestone_creek":
-		target_sea = lerpf(1.0, 0.0, smoothstep(12.0, 16.0, float(idx)))
-	elif sub_zone_id == "lagoon_cape_headland" and not is_finish_chunk:
-		target_sea = 1.0
-	if wants_stop and idx > 0 and _prev_water_side > 0.0 and is_water_biome:
-		target_sea = 0.0 # Keep service stop plaza landlocked when flipping off a right-side coast
+	var target_sea: float = 0.0 if _has_real_road else _biome_sea_openness(biome)
+	if not _has_real_road:
+		if sub_zone_id == "aegean_cliff_balcony":
+			target_sea = 1.0
+		elif sub_zone_id == "aegean_limestone_creek":
+			target_sea = lerpf(1.0, 0.0, smoothstep(12.0, 16.0, float(idx)))
+		elif sub_zone_id == "lagoon_cape_headland" and not is_finish_chunk:
+			target_sea = 1.0
+		if wants_stop and idx > 0 and _prev_water_side > 0.0 and is_water_biome:
+			target_sea = 0.0 # Keep service stop plaza landlocked when flipping off a right-side coast
 	var target_autumn: float = _biome_autumn_weight(biome)
 	if sub_zone_id == "canyon_red_wash" and idx >= 33:
 		target_autumn = lerpf(target_autumn, 0.35, smoothstep(32.0, 35.0, float(idx)))
@@ -1572,10 +1644,10 @@ func _register_chunk_centerline(
 		_cl_town_y.append(town_center_y)
 		_cl_biome.append(biome_id)
 		_cl_phrase.append(phrase_kind)
-		var bz: int = int(floor(pt.z / Z_BUCKET_SIZE))
-		if not _z_buckets.has(bz):
-			_z_buckets[bz] = []
-		(_z_buckets[bz] as Array).append(si)
+		var bkey: Vector2i = Vector2i(int(floor(pt.x / GRID_BUCKET_SIZE)), int(floor(pt.z / GRID_BUCKET_SIZE)))
+		if not _xz_buckets.has(bkey):
+			_xz_buckets[bkey] = []
+		(_xz_buckets[bkey] as Array).append(si)
 
 	if fork_curve != null:
 		var flen: float = fork_curve.get_baked_length()
@@ -1584,10 +1656,10 @@ func _register_chunk_centerline(
 			var fp: Vector3 = fork_curve.sample_baked(minf(flen, float(fi) * 10.0))
 			var fsi: int = _fork_pts.size()
 			_fork_pts.append(fp)
-			var fbz: int = int(floor(fp.z / Z_BUCKET_SIZE))
-			if not _fork_z_buckets.has(fbz):
-				_fork_z_buckets[fbz] = []
-			(_fork_z_buckets[fbz] as Array).append(fsi)
+			var fbkey: Vector2i = Vector2i(int(floor(fp.x / GRID_BUCKET_SIZE)), int(floor(fp.z / GRID_BUCKET_SIZE)))
+			if not _fork_xz_buckets.has(fbkey):
+				_fork_xz_buckets[fbkey] = []
+			(_fork_xz_buckets[fbkey] as Array).append(fsi)
 
 
 func _sample_fwd_xz(curve: Curve3D, dist_m: float, total_len: float) -> Vector3:
@@ -1628,22 +1700,41 @@ func _ridged(x: float, z: float, s: float) -> float:
 
 
 func _find_nearest_cl_idx(wx: float, wz: float) -> int:
-	var bz: int = int(floor(wz / Z_BUCKET_SIZE))
+	var bx: int = int(floor(wx / GRID_BUCKET_SIZE))
+	var bz: int = int(floor(wz / GRID_BUCKET_SIZE))
 	var best_i: int = -1
 	var best_d2: float = INF
-	for dz: int in range(-3, 4):
-		var key: int = bz + dz
-		if not _z_buckets.has(key):
-			continue
-		for idx_var: Variant in (_z_buckets[key] as Array):
-			var si: int = int(idx_var)
-			var cp: Vector3 = _cl_pts[si]
-			var ddx: float = wx - cp.x
-			var ddz: float = wz - cp.z
-			var d2: float = ddx * ddx + ddz * ddz
-			if d2 < best_d2:
-				best_d2 = d2
-				best_i = si
+	for dz: int in range(-4, 5):
+		for dx: int in range(-4, 5):
+			var key: Vector2i = Vector2i(bx + dx, bz + dz)
+			if not _xz_buckets.has(key):
+				continue
+			for idx_var: Variant in (_xz_buckets[key] as Array):
+				var si: int = int(idx_var)
+				var cp: Vector3 = _cl_pts[si]
+				var ddx: float = wx - cp.x
+				var ddz: float = wz - cp.z
+				var d2: float = ddx * ddx + ddz * ddz
+				if d2 < best_d2:
+					best_d2 = d2
+					best_i = si
+	if best_i < 0:
+		for dz2: int in range(-6, 7):
+			for dx2: int in range(-6, 7):
+				if abs(dx2) <= 4 and abs(dz2) <= 4:
+					continue
+				var key2: Vector2i = Vector2i(bx + dx2, bz + dz2)
+				if not _xz_buckets.has(key2):
+					continue
+				for idx_var2: Variant in (_xz_buckets[key2] as Array):
+					var si2: int = int(idx_var2)
+					var cp2: Vector3 = _cl_pts[si2]
+					var ddx2: float = wx - cp2.x
+					var ddz2: float = wz - cp2.z
+					var d2_2: float = ddx2 * ddx2 + ddz2 * ddz2
+					if d2_2 < best_d2:
+						best_d2 = d2_2
+						best_i = si2
 	return best_i
 
 
@@ -1820,7 +1911,7 @@ func sample_world_terrain(wx: float, wz: float) -> Dictionary:
 	if is_stop:
 		var in_apron: bool = (lat_signed >= -15.0 and lat_signed <= 38.0)
 		if in_apron:
-			var is_start_apron: bool = (wz > -75.0 and wz < 15.0)
+			var is_start_apron: bool = (wz > -75.0 and wz < 15.0 and absf(wx) < 60.0)
 			var fw: float = (1.0 - smoothstep(32.0, 44.0, _cl_stop_d[best_i])) if is_start_apron else (1.0 - smoothstep(20.0, 34.0, _cl_stop_d[best_i]))
 			y = lerpf(y, ref_p.y - 0.32, clampf(fw, 0.0, 1.0))
 
@@ -1836,19 +1927,21 @@ func sample_world_terrain(wx: float, wz: float) -> Dictionary:
 			y = lerpf(y, target_ty, blend_t)
 
 	# Carve forked dirt shortcuts smoothly into the hillside
-	var fbz: int = int(floor(wz / Z_BUCKET_SIZE))
+	var fbx: int = int(floor(wx / GRID_BUCKET_SIZE))
+	var fbz: int = int(floor(wz / GRID_BUCKET_SIZE))
 	var best_fd2: float = 99999.0
 	var best_fy: float = y
 	for fdz: int in range(-1, 2):
-		var fkey: int = fbz + fdz
-		if not _fork_z_buckets.has(fkey):
-			continue
-		for fi_var: Variant in (_fork_z_buckets[fkey] as Array):
-			var fp: Vector3 = _fork_pts[int(fi_var)]
-			var fd2: float = (wx - fp.x) * (wx - fp.x) + (wz - fp.z) * (wz - fp.z)
-			if fd2 < best_fd2:
-				best_fd2 = fd2
-				best_fy = fp.y
+		for fdx: int in range(-1, 2):
+			var fkey: Vector2i = Vector2i(fbx + fdx, fbz + fdz)
+			if not _fork_xz_buckets.has(fkey):
+				continue
+			for fi_var: Variant in (_fork_xz_buckets[fkey] as Array):
+				var fp: Vector3 = _fork_pts[int(fi_var)]
+				var fd2: float = (wx - fp.x) * (wx - fp.x) + (wz - fp.z) * (wz - fp.z)
+				if fd2 < best_fd2:
+					best_fd2 = fd2
+					best_fy = fp.y
 	if best_fd2 < 15.0 * 15.0:
 		var fd: float = sqrt(best_fd2)
 		var f_carve: float = 1.0 - smoothstep(4.2, 14.0, fd)
@@ -1926,18 +2019,21 @@ func dist_to_nearest_road_xz(wx: float, wz: float) -> float:
 	if si >= 0:
 		var cp: Vector3 = _cl_pts[si]
 		best_clear = Vector2(wx - cp.x, wz - cp.z).length() - _cl_half_w[si]
-	var zb: int = int(floor(wz / Z_BUCKET_SIZE))
+	var xb: int = int(floor(wx / GRID_BUCKET_SIZE))
+	var zb: int = int(floor(wz / GRID_BUCKET_SIZE))
 	var fork_hw: float = ROAD_WIDTH_FORK * 0.5
 	for bz: int in range(zb - 1, zb + 2):
-		if not _fork_z_buckets.has(bz):
-			continue
-		var idxs: Array = _fork_z_buckets[bz] as Array
-		for fi_var: Variant in idxs:
-			var fi: int = int(fi_var)
-			var fp: Vector3 = _fork_pts[fi]
-			var fd: float = Vector2(wx - fp.x, wz - fp.z).length() - fork_hw
-			if fd < best_clear:
-				best_clear = fd
+		for bx: int in range(xb - 1, xb + 2):
+			var fkey2: Vector2i = Vector2i(bx, bz)
+			if not _fork_xz_buckets.has(fkey2):
+				continue
+			var idxs: Array = _fork_xz_buckets[fkey2] as Array
+			for fi_var: Variant in idxs:
+				var fi: int = int(fi_var)
+				var fp: Vector3 = _fork_pts[fi]
+				var fd: float = Vector2(wx - fp.x, wz - fp.z).length() - fork_hw
+				if fd < best_clear:
+					best_clear = fd
 	return best_clear
 
 
