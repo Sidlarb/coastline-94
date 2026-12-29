@@ -8,6 +8,9 @@ const AUDIO_OVERRIDE_RES_DIR: String = "res://assets/audio"
 const AUDIO_OVERRIDE_USER_DIR: String = "user://audio_overrides"
 const CUSTOM_TAPE_BASE_ID: int = 100
 const MIXTAPE94_TRACK_ID: int = 10
+const SEATED_RADIO_DB: float = -4.0
+const EXTERIOR_OPEN_RADIO_DB: float = -10.0
+const EXTERIOR_CLOSED_BUS_OFFSET_DB: float = -10.0
 const FM_STATIONS: Array[Dictionary] = [
 	{
 		"id": 1,
@@ -139,11 +142,12 @@ var _target_rain_db: float = -80.0
 var _target_ocean_db: float = -80.0
 var _target_pine_wind_db: float = -80.0
 var _target_crickets_db: float = -80.0
-var _target_radio_db: float = -8.5
+var _target_radio_db: float = SEATED_RADIO_DB
 var _target_ext_cutoff: float = 18000.0
 var _target_ext_bus_db: float = 0.0
 var _target_radio_cutoff: float = 18000.0
 var _target_radio_bus_offset_db: float = 0.0
+var _current_radio_bus_offset_db: float = 0.0
 var _storm_wind_floor_db: float = -80.0
 
 # Cooldown timers
@@ -255,7 +259,7 @@ func _apply_all_bus_volumes() -> void:
 func _apply_radio_bus_volume() -> void:
 	if _radio_bus_idx >= 0:
 		var base_db: float = _linear_to_bus_db(float(_bus_volumes.get("radio", 0.80)))
-		AudioServer.set_bus_volume_db(_radio_bus_idx, base_db + _target_radio_bus_offset_db if base_db > -79.0 else -80.0)
+		AudioServer.set_bus_volume_db(_radio_bus_idx, base_db + _current_radio_bus_offset_db if base_db > -79.0 else -80.0)
 
 
 func set_bus_volume(key: String, linear_val: float, save_now: bool = true) -> void:
@@ -337,12 +341,20 @@ func _process(delta: float) -> void:
 	_amb_crickets_player.volume_db = lerpf(_amb_crickets_player.volume_db, _target_crickets_db, k_slow)
 
 	if _radio_player.playing:
-		_radio_player.volume_db = lerpf(_radio_player.volume_db, _target_radio_db, k)
+		_radio_player.volume_db = lerpf(_radio_player.volume_db, _target_radio_db, clampf(delta * 9.5, 0.0, 1.0))
 		if not get_tree().paused and GameState.weather_mode == "storm":
 			_storm_static_timer -= delta
 			if _storm_static_timer <= 0.0:
 				play_sfx("static_crackle", -22.0, randf_range(0.88, 1.15))
 				_storm_static_timer = randf_range(3.5, 7.5)
+	if _car_radio_3d != null and is_instance_valid(_car_radio_3d) and _car_radio_3d.playing:
+		_car_radio_3d.volume_db = lerpf(_car_radio_3d.volume_db, EXTERIOR_OPEN_RADIO_DB, clampf(delta * 9.5, 0.0, 1.0))
+	if absf(_current_radio_bus_offset_db - _target_radio_bus_offset_db) > 0.01:
+		_current_radio_bus_offset_db = lerpf(_current_radio_bus_offset_db, _target_radio_bus_offset_db, clampf(delta * 9.5, 0.0, 1.0))
+		_apply_radio_bus_volume()
+	elif _current_radio_bus_offset_db != _target_radio_bus_offset_db:
+		_current_radio_bus_offset_db = _target_radio_bus_offset_db
+		_apply_radio_bus_volume()
 
 	if _exterior_bus_idx >= 0:
 		var cur_db: float = AudioServer.get_bus_volume_db(_exterior_bus_idx)
@@ -568,7 +580,7 @@ func update_vehicle_audio(
 		_target_wet_db = -80.0
 		_target_skid_db = -80.0
 		_target_wind_db = -80.0
-		_target_radio_db = -7.0
+		_target_radio_db = SEATED_RADIO_DB
 		if _car_engine_3d != null and is_instance_valid(_car_engine_3d):
 			if has_fuel:
 				if _car_engine_3d.stream == null:
@@ -585,7 +597,7 @@ func update_vehicle_audio(
 	if _car_engine_3d != null and is_instance_valid(_car_engine_3d) and _car_engine_3d.playing:
 		_car_engine_3d.stop()
 
-	_target_radio_db = -7.0 if radio_track == MIXTAPE94_TRACK_ID else -8.5
+	_target_radio_db = SEATED_RADIO_DB
 
 	if _exhaust_pop_timer > 0.0:
 		_exhaust_pop_timer = maxf(0.0, _exhaust_pop_timer - get_process_delta_time())
@@ -721,9 +733,8 @@ func update_radio_acoustics(is_occupied: bool, door_openness: float) -> void:
 		_target_radio_cutoff = 18000.0
 		_target_radio_bus_offset_db = 0.0
 	else:
-		_target_radio_cutoff = lerpf(1250.0, 16500.0, op * op)
-		_target_radio_bus_offset_db = lerpf(-6.0, 0.0, op)
-	_apply_radio_bus_volume()
+		_target_radio_cutoff = lerpf(950.0, 16500.0, op * op)
+		_target_radio_bus_offset_db = lerpf(EXTERIOR_CLOSED_BUS_OFFSET_DB, 0.0, op)
 
 	if not streams_ready or radio_track == 0:
 		if _car_radio_3d != null and is_instance_valid(_car_radio_3d) and _car_radio_3d.playing:
@@ -748,21 +759,23 @@ func update_radio_acoustics(is_occupied: bool, door_openness: float) -> void:
 		_last_radio_occupied = is_occupied
 		if is_occupied:
 			_radio_player.stream = active_stream
-			_radio_player.volume_db = _target_radio_db
+			_radio_player.volume_db = EXTERIOR_OPEN_RADIO_DB
 			_radio_player.play(pos_sec)
 		elif _car_radio_3d != null and is_instance_valid(_car_radio_3d):
+			_car_radio_3d.max_db = EXTERIOR_OPEN_RADIO_DB
 			_car_radio_3d.stream = active_stream
-			_car_radio_3d.volume_db = -3.0
+			_car_radio_3d.volume_db = EXTERIOR_OPEN_RADIO_DB
 			_car_radio_3d.play(pos_sec)
 	else:
 		if is_occupied:
 			if not _radio_player.playing:
 				_radio_player.stream = active_stream
-				_radio_player.volume_db = _target_radio_db
+				_radio_player.volume_db = SEATED_RADIO_DB
 				_radio_player.play()
 		elif _car_radio_3d != null and is_instance_valid(_car_radio_3d) and not _car_radio_3d.playing:
+			_car_radio_3d.max_db = EXTERIOR_OPEN_RADIO_DB
 			_car_radio_3d.stream = active_stream
-			_car_radio_3d.volume_db = -3.0
+			_car_radio_3d.volume_db = EXTERIOR_OPEN_RADIO_DB
 			_car_radio_3d.play()
 
 
@@ -915,7 +928,7 @@ func get_mixtape94_current_title() -> String:
 
 
 func _start_active_radio_stream(stream: AudioStream) -> void:
-	_target_radio_db = -7.0
+	_target_radio_db = SEATED_RADIO_DB
 	_suppress_radio_finished = true
 	_radio_player.stop()
 	if _car_radio_3d != null and is_instance_valid(_car_radio_3d):
@@ -925,16 +938,51 @@ func _start_active_radio_stream(stream: AudioStream) -> void:
 	_last_radio_occupied = GameState.is_driving
 	if GameState.is_driving:
 		_radio_player.stream = stream
-		_radio_player.volume_db = _target_radio_db
+		_radio_player.volume_db = SEATED_RADIO_DB
 		_radio_player.play()
 	elif _car_radio_3d != null and is_instance_valid(_car_radio_3d):
+		_car_radio_3d.max_db = EXTERIOR_OPEN_RADIO_DB
 		_car_radio_3d.stream = stream
-		_car_radio_3d.volume_db = -3.0
+		_car_radio_3d.volume_db = EXTERIOR_OPEN_RADIO_DB
 		_car_radio_3d.play()
 	else:
 		_radio_player.stream = stream
-		_radio_player.volume_db = _target_radio_db
+		_radio_player.volume_db = SEATED_RADIO_DB
 		_radio_player.play()
+
+
+func reset_radio_off() -> void:
+	_suppress_radio_finished = true
+	if _radio_player != null:
+		_radio_player.stop()
+	if _car_radio_3d != null and is_instance_valid(_car_radio_3d):
+		_car_radio_3d.stop()
+	_suppress_radio_finished = false
+	radio_track = 0
+	mixtape94_index = 0
+	for i: int in range(_station_track_indices.size()):
+		_station_track_indices[i] = 0
+	_target_radio_bus_offset_db = 0.0
+	_current_radio_bus_offset_db = 0.0
+	_target_radio_cutoff = 18000.0
+	if _radio_lpf != null:
+		_radio_lpf.cutoff_hz = 18000.0
+	_apply_radio_bus_volume()
+	var tree: SceneTree = get_tree()
+	if tree != null:
+		for cn: Node in tree.get_nodes_in_group("player_vehicle"):
+			if is_instance_valid(cn) and cn is CarController:
+				var c: CarController = cn as CarController
+				c.radio_on = false
+				c.radio_station_id = 0
+	radio_changed.emit("Off")
+
+
+func get_effective_radio_target_db(is_occupied: bool, door_openness: float) -> float:
+	if is_occupied:
+		return SEATED_RADIO_DB
+	var op: float = clampf(door_openness, 0.0, 1.0)
+	return EXTERIOR_OPEN_RADIO_DB + lerpf(EXTERIOR_CLOSED_BUS_OFFSET_DB, 0.0, op)
 
 
 func _on_radio_stream_finished() -> void:

@@ -458,7 +458,7 @@ func save_game(custom_path: String = "") -> bool:
 			payload["player_yaw"] = pn.rotation.y
 	var am: Node = get_node_or_null("/root/AudioManager")
 	if am != null:
-		payload["radio_track"] = int(am.get("radio_track"))
+		payload["radio_track"] = 0
 	var file: FileAccess = FileAccess.open(path, FileAccess.WRITE)
 	if file == null:
 		return false
@@ -562,8 +562,7 @@ func load_game(custom_path: String = "", apply_world: bool = false) -> bool:
 	if data.has("player_pos") and data["player_pos"] is Array and (data["player_pos"] as Array).size() == 3:
 		_loaded_world_snapshot["player_pos"] = data["player_pos"]
 		_loaded_world_snapshot["player_yaw"] = float(data.get("player_yaw", 0.0))
-	if data.has("radio_track"):
-		_loaded_world_snapshot["radio_track"] = int(data["radio_track"])
+	_loaded_world_snapshot["radio_track"] = 0
 
 	if DEV_INFINITE_MONEY and not _is_audit_mode():
 		money = maxi(money, 99999)
@@ -663,10 +662,9 @@ func apply_loaded_world_snapshot() -> void:
 	var atm: Node = tree.get_first_node_in_group("atmosphere_controller")
 	if atm != null and atm.has_method("set_time_and_weather"):
 		atm.call("set_time_and_weather", time_of_day, weather_mode)
-	if _loaded_world_snapshot.has("radio_track"):
-		var am: Node = get_node_or_null("/root/AudioManager")
-		if am != null and am.has_method("set_radio_track"):
-			am.call("set_radio_track", int(_loaded_world_snapshot["radio_track"]), false)
+	var am: Node = get_node_or_null("/root/AudioManager")
+	if am != null and am.has_method("reset_radio_off"):
+		am.call("reset_radio_off")
 
 
 func get_stage_name() -> String:
@@ -725,6 +723,9 @@ func start_new_grand_tour(new_seed: int) -> void:
 	is_driving = false
 	is_seated_on_bench = false
 	_loaded_world_snapshot = {}
+	var am: Node = get_node_or_null("/root/AudioManager")
+	if am != null and am.has_method("reset_radio_off"):
+		am.call("reset_radio_off")
 	get_tree().paused = false
 	get_tree().change_scene_to_file("res://scenes/grand_tour.tscn")
 

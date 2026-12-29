@@ -154,15 +154,20 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event is InputEventMouseButton:
 			var mb_hb: InputEventMouseButton = event as InputEventMouseButton
 			if mb_hb.pressed and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and _held_item == null and active_nozzle_kind == "":
-				if mb_hb.button_index == MOUSE_BUTTON_LEFT and _active_target is InteractablePart and (_active_target as InteractablePart).part_action in ["toggle_handbrake", "cycle_radio"]:
+				if mb_hb.button_index == MOUSE_BUTTON_LEFT and _active_target is InteractablePart and (_active_target as InteractablePart).part_action == "toggle_handbrake":
 					_trigger_interact(_active_target)
 					get_viewport().set_input_as_handled()
 					return
 				if mb_hb.button_index == MOUSE_BUTTON_RIGHT and _active_target is InteractablePart and (_active_target as InteractablePart).part_action == "cycle_radio":
-					if AudioManager.radio_track != 0:
-						var next_lbl: String = AudioManager.next_radio_track()
-						if not next_lbl.is_empty():
-							GameState.show_toast("♪ %s" % next_lbl)
+					_trigger_interact(_active_target)
+					get_viewport().set_input_as_handled()
+					return
+				if mb_hb.button_index == MOUSE_BUTTON_LEFT and _active_target is InteractablePart and (_active_target as InteractablePart).part_action == "cycle_radio":
+					var p_node: Node = _active_target
+					while p_node != null and not (p_node is CarController):
+						p_node = p_node.get_parent()
+					if p_node is CarController:
+						(p_node as CarController).next_car_radio_track()
 					get_viewport().set_input_as_handled()
 					return
 
