@@ -46,6 +46,13 @@ Araştırma temelli 5 teknik tek pakette:
 - `atmosphere_controller.gd`: Gerçek 24 saatlik güneş yayı (`LIGHT0_DIRECTION` gece ufuk altına iner), `dusk_cloud_dim` ile pürüzsüz alacakaranlık/gece bulut sönümlemesi ve 15 alt-bölge Color Script senkronizasyonu.
 - Doğrulama (`Godot 4.8-stable D3D12`, `--disable-vsync`): `passed=23 failed=0`, **`steady_fps=235.5` (başlangıç) / `182.0` (8 chunk)**, `draw_calls=1032 / 1454`, `0` hata/uyarı.
 
+### Sis V2 (Paket A) — Tek Sorumluluklu Hibrit Atmosfer & Vadi Sisi *(Tamamlandı)*
+- **Üçlü sis çakışması temizlendi:** `env.fog_height_density = 0.0`, `env.fog_density = 0.00018..0.00038` (açık hava), `volumetric_fog_length = 220 m` ve düşük `volumetric_fog_density` yalnızca güneş hüzmeleri (god-ray) için çalışır.
+- **Aerial Perspective V2 ([firewatch_depth_fog.gdshader](../resources/shaders/firewatch_depth_fog.gdshader)):** `pow(t, 1.48)` mesafe eğrisi (`fog_start = 62 m`, `fog_end = 1100 m`), `Sky3D` ufuk rengiyle kaynaşma (`sky_horizon_color`), kamera/yol-bağıl vadi birikimi (`rel_y = world_pos.y - base_y`), 2 oktavlı süzülen wisp'ler ve ağaç tepesi/gökyüzü sert çizgisini yumuşatan `up_feather`.
+- **3D Gürültülü Vadi `FogVolume`:** `atmosphere_controller.gd` içinde `32³` seamless `NoiseTexture3D` (`FastNoiseLite`) tabanlı `ValleyMistVolume` (`240 × 14 × 240 m`, kamera göz seviyesinin `8 m` altında vadi çukurlarını sarar, `deep_night`'ta `0`).
+- **Eski düz `ValleyMistSheet` levhası kaldırıldı** (`grand_tour_world.gd`): ağaç gövdelerini kesen yatay çizgi ve gece parlayan gri şerit tamamen giderildi.
+- Doğrulama (`Godot 4.8-stable D3D12`): `verify_safranbolu_road.gd` (`05`, `07`, `08` görsel onaylı, `tree_tunnel steady_fps=111.4`, `avg_frame_ms=12.24`, `p95=24.59`, `max=40.40`), `--audit=grand_tour` **`passed=23 failed=0`** (**`steady_fps=144.8 / 144.9`**, `draw_calls=1030 / 1470`, `aerial=0.78`, `0` hata).
+
 ### Pack 16C — Yaşayan Doğa & Zengin Çevre Detayı
 - Ağaç, ot ve kıyı sazlığı için hafif vertex rüzgar salınımı.
 - Gökyüzünde kuş/martı sürüleri (özellikle Ege kıyısı & lagün).

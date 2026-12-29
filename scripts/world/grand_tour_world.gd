@@ -3593,27 +3593,7 @@ func _populate_chunk_foliage(parent: Node3D, chunk: Dictionary) -> void:
 	if _reed_cover_mesh != null and not reed_tfs.is_empty():
 		_spawn_multimesh(parent, "MM_CoastalReeds", _reed_cover_mesh, reed_tfs, reed_cols)
 
-	# Pack 13: Low-lying drifting valley / cove mist sheets (Twin Peaks hollow, lagoon shallows, coastal coves)
-	if biome in ["twin_peaks_woods", "coastal_lagoon", "aegean_coast", "autumn_orchard"] and not has_stop:
-		var mist_mat: ShaderMaterial = _mat_valley_mist_woods if biome in ["twin_peaks_woods", "autumn_orchard"] else _mat_valley_mist_coast
-		var mist_d: float = c_len * 0.50
-		var mp: Vector3 = curve.sample_baked(mist_d)
-		var mp1: Vector3 = curve.sample_baked(minf(c_len, mist_d + 2.0))
-		var mfwd: Vector3 = Vector3(mp1.x - mp.x, 0.0, mp1.z - mp.z).normalized()
-		var mright: Vector3 = mfwd.cross(Vector3.UP).normalized()
-		var mside: float = water_side if biome in ["aegean_coast", "coastal_lagoon"] else (-1.0 if idx % 2 == 0 else 1.0)
-		var mpos: Vector3 = mp + mright * (mside * (68.0 if biome in ["aegean_coast", "coastal_lagoon"] else 54.0))
-		mpos.y = (GrandTourRules.OCEAN_Y + 3.2) if biome in ["aegean_coast", "coastal_lagoon"] else (mp.y + 4.5)
-		var mpm: PlaneMesh = PlaneMesh.new()
-		mpm.size = Vector2(180.0, 220.0)
-		var mmi: MeshInstance3D = MeshInstance3D.new()
-		mmi.name = "ValleyMistSheet"
-		mmi.mesh = mpm
-		mmi.position = mpos
-		mmi.rotation.y = rng.randf() * TAU
-		mmi.material_override = mist_mat
-		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		parent.add_child(mmi)
+	# Sis V2 (Paket A): legacy flat ValleyMistSheet quad removed — superseded by 3D-noise ValleyMistVolume + Aerial Perspective V2 wisps.
 
 
 func _populate_chunk_micro_landmarks(parent: Node3D, chunk: Dictionary) -> void:

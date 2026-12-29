@@ -15,6 +15,9 @@ var _rain_particles: GPUParticles3D = null
 var _leaf_particles: GPUParticles3D = null
 var _depth_fog_mesh: MeshInstance3D = null
 var _depth_fog_mat: ShaderMaterial = null
+var _valley_fog_vol: FogVolume = null
+var _valley_fog_mat: FogMaterial = null
+var _valley_fog_noise: NoiseTexture3D = null
 var _lut_tex: ImageTexture3D = null
 var _cur_zone_blend: Dictionary = {}
 var _last_zone_cam_pos: Vector3 = Vector3.ZERO
@@ -39,6 +42,7 @@ func _ready() -> void:
 			_is_sky3d_mat = true
 	_build_lut_color_grading()
 	_build_firewatch_depth_fog()
+	_build_valley_fog_volume()
 	_build_rain_particles()
 	_build_leaf_particles()
 	_apply_atmosphere()
@@ -68,6 +72,34 @@ func _build_firewatch_depth_fog() -> void:
 	_depth_fog_mat.render_priority = -5
 	_depth_fog_mesh.material_override = _depth_fog_mat
 	add_child(_depth_fog_mesh)
+
+
+func _build_valley_fog_volume() -> void:
+	var fnl: FastNoiseLite = FastNoiseLite.new()
+	fnl.noise_type = FastNoiseLite.TYPE_SIMPLEX
+	fnl.frequency = 0.08
+	fnl.fractal_octaves = 2
+	_valley_fog_noise = NoiseTexture3D.new()
+	_valley_fog_noise.width = 32
+	_valley_fog_noise.height = 32
+	_valley_fog_noise.depth = 32
+	_valley_fog_noise.seamless = true
+	_valley_fog_noise.noise = fnl
+
+	_valley_fog_mat = FogMaterial.new()
+	_valley_fog_mat.density = 0.014
+	_valley_fog_mat.albedo = Color(0.86, 0.90, 0.94)
+	_valley_fog_mat.emission = Color(0.0, 0.0, 0.0)
+	_valley_fog_mat.height_falloff = 0.0
+	_valley_fog_mat.edge_fade = 0.58
+	_valley_fog_mat.density_texture = _valley_fog_noise
+
+	_valley_fog_vol = FogVolume.new()
+	_valley_fog_vol.name = "ValleyMistVolume"
+	_valley_fog_vol.shape = RenderingServer.FOG_VOLUME_SHAPE_BOX
+	_valley_fog_vol.size = Vector3(240.0, 14.0, 240.0)
+	_valley_fog_vol.material = _valley_fog_mat
+	add_child(_valley_fog_vol)
 
 
 func _make_color_script(
@@ -215,6 +247,8 @@ func _process(delta: float) -> void:
 	if active_cam != null:
 		var autumn_w_amb: float = _get_autumn_weight_at(active_cam.global_position)
 		AudioManager.update_biome_ambience(active_cam.global_position, GameState.time_of_day, GameState.weather_mode, autumn_w_amb)
+		if _valley_fog_vol != null:
+			_valley_fog_vol.global_position = Vector3(active_cam.global_position.x, active_cam.global_position.y - 8.0, active_cam.global_position.z)
 		if _rain_particles != null:
 			var is_wet: bool = GameState.weather_mode == "rain" or GameState.weather_mode == "storm"
 			_rain_particles.global_position = active_cam.global_position + Vector3(0.0, 7.5, 0.0)
@@ -429,7 +463,7 @@ func _apply_atmosphere() -> void:
 				light_col = light_col.lerp(Color(0.88, 0.94, 1.0), _lightning_flash * 0.8)
 			_sun_light.light_color = light_col
 			_sun_light.light_energy = lerpf(0.88, 1.82, sun_up) * weather_dim + _lightning_flash * 2.2
-			_sun_light.light_volumetric_fog_energy = (zone_vol_energy + golden * 1.45) * weather_dim
+			_sun_light.light_volumetric_fog_energy = (zone_vol_energy * 0.62 + golden * 0.72) * weather_dim
 			_sun_light.shadow_enabled = true
 
 	if _moon_light != null:
@@ -608,58 +642,67 @@ func _apply_atmosphere() -> void:
 		var sun_back_scale: float = clampf(sun_up * (1.0 - night_factor), 0.0, 1.0)
 		_parent_world.call("set_cloud_shadow_params", cloud_sh_str, cloud_cov, cloud_sh_tint, sun_back_scale)
 
-	# Base exponential fog dialed down so Firewatch multi-color depth ramp shines without double-fog mud
+	# Base exponential fog dialed low so Aerial Perspective V2 owns depth cleanly
 	# (Keep fog_aerial_perspective >= 0.48 per project contract!)
-	var base_fog: float = lerpf(0.00042, 0.00095, highland_t)
+	var base_fog: float = lerpf(0.00018, 0.00038, highland_t)
 	if clim_lagoon > 0.02:
-		base_fog = lerpf(base_fog, 0.00036, clim_lagoon)
+		base_fog = lerpf(base_fog, 0.00016, clim_lagoon)
 	if clim_canyon > 0.02:
-		base_fog = lerpf(base_fog, 0.00055, clim_canyon)
+		base_fog = lerpf(base_fog, 0.00024, clim_canyon)
 	if clim_elev > 0.62:
-		base_fog = lerpf(base_fog, 0.00062, smoothstep(0.62, 0.88, clim_elev))
+		base_fog = lerpf(base_fog, 0.00026, smoothstep(0.62, 0.88, clim_elev))
 	if GameState.weather_mode == "mist":
-		base_fog += 0.0028
+		base_fog += 0.0014
 	elif GameState.weather_mode == "rain":
-		base_fog += 0.0030
+		base_fog += 0.0016
 	elif GameState.weather_mode == "storm":
-		base_fog += 0.0038
+		base_fog += 0.0022
 
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	env.fog_aerial_perspective = lerpf(0.48, 0.68, highland_t)
-	env.fog_sky_affect = 0.14
-	env.fog_height = lerpf(-1.0, 18.0, highland_t)
-	env.fog_height_density = lerpf(0.009, 0.018, highland_t) * (1.0 - clim_canyon * 0.80) * (1.0 if GameState.weather_mode != "mist" else 1.40)
+	env.fog_aerial_perspective = lerpf(0.62, 0.78, highland_t)
+	env.fog_sky_affect = 0.08
+	env.fog_height = 0.0
+	env.fog_height_density = 0.0
 	var fog_tint: Color = hor_col.lerp(Color(0.50, 0.62, 0.68), highland_t * 0.28 * (1.0 - clim_canyon * 0.8))
 	if clim_canyon > 0.02:
 		fog_tint = fog_tint.lerp(Color(0.84, 0.58, 0.42), clim_canyon * 0.40)
 	fog_tint = fog_tint.lerp(Color(0.008, 0.012, 0.022), deep_night)
 	env.fog_light_color = fog_tint
 	env.fog_density = base_fog
-	env.fog_sun_scatter = lerpf(0.38, 0.22, highland_t) * (1.0 - night_factor * 0.85)
+	env.fog_sun_scatter = lerpf(0.24, 0.14, highland_t) * (1.0 - night_factor * 0.90)
 
-	# Forward+ Volumetric Fog God Rays (modulated smoothly; minimal haze at deep_night for headlights!)
+	# Forward+ Volumetric Fog God Rays (subtle shafts only; no orange soup!)
 	if env.volumetric_fog_enabled:
 		var vol_w_mult: float = 1.0
 		if GameState.weather_mode == "mist":
-			vol_w_mult = 1.85
+			vol_w_mult = 1.55
 		elif GameState.weather_mode == "rain":
-			vol_w_mult = 1.45
+			vol_w_mult = 1.30
 		elif GameState.weather_mode == "storm":
-			vol_w_mult = 1.70
-		env.volumetric_fog_density = lerpf(zone_vol_density * vol_w_mult, 0.0014, deep_night)
-		env.volumetric_fog_albedo = (cs["fog_near"] as Color).lerp(sun_col_eff, golden * 0.35).lerp(Color(0.28, 0.34, 0.46), night_factor * 0.65)
-		env.volumetric_fog_anisotropy = lerpf(0.68, 0.80, golden)
+			vol_w_mult = 1.45
+		env.volumetric_fog_density = lerpf(zone_vol_density * 0.46 * vol_w_mult, 0.0010, deep_night)
+		env.volumetric_fog_albedo = Color(0.92, 0.94, 0.97).lerp(cs["fog_near"] as Color, 0.35).lerp(sun_col_eff, golden * 0.22).lerp(Color(0.26, 0.32, 0.44), night_factor * 0.65)
+		env.volumetric_fog_anisotropy = lerpf(0.72, 0.84, golden)
 		env.volumetric_fog_sky_affect = 0.0
 
-	# Pack 16B: Firewatch multi-color depth-gradient fog (vanishes at deep_night!)
+	# Low-valley 3D-noise FogVolume hugging ditches/valleys below road eye level
+	if _valley_fog_mat != null:
+		var v_dens: float = lerpf(0.012, 0.028, highland_t) * (1.0 - clim_canyon * 0.85) * (1.55 if GameState.weather_mode == "mist" else 1.0) * (1.0 - deep_night)
+		if deep_night > 0.85:
+			v_dens = 0.0
+		_valley_fog_mat.density = v_dens
+		_valley_fog_mat.albedo = hor_col.lerp(Color(0.94, 0.96, 0.98), 0.35)
+
+	# Sis V2 (Paket A): Firewatch/BotW Aerial Perspective with Sky3D horizon sync & road-relative height pooling
 	if _depth_fog_mat != null:
-		var f_near: Color = (cs["fog_near"] as Color).lerp(Color(0.98, 0.68, 0.42), golden * 0.58)
-		var f_mid: Color = (cs["fog_mid"] as Color).lerp(Color(0.84, 0.44, 0.42), golden * 0.55)
-		var f_far: Color = (cs["fog_far"] as Color).lerp(Color(0.24, 0.18, 0.42), golden * 0.65)
+		var f_near: Color = (cs["fog_near"] as Color).lerp(Color(0.98, 0.72, 0.48), golden * 0.34)
+		var f_mid: Color = (cs["fog_mid"] as Color).lerp(Color(0.84, 0.50, 0.48), golden * 0.34)
+		var f_far: Color = (cs["fog_far"] as Color).lerp(Color(0.24, 0.20, 0.44), golden * 0.52)
+		var sky_h_col: Color = hor_col.lerp(Color(1.0, 0.62, 0.38), golden * 0.55)
 		if GameState.weather_mode == "mist":
-			f_near = f_near.lerp(Color(0.68, 0.75, 0.74), 0.50)
-			f_mid = f_mid.lerp(Color(0.52, 0.62, 0.64), 0.50)
+			f_near = f_near.lerp(Color(0.70, 0.77, 0.76), 0.50)
+			f_mid = f_mid.lerp(Color(0.54, 0.64, 0.66), 0.50)
 		elif GameState.weather_mode == "rain":
 			f_near = f_near.lerp(Color(0.42, 0.48, 0.56), 0.55)
 			f_mid = f_mid.lerp(Color(0.28, 0.36, 0.46), 0.55)
@@ -668,18 +711,23 @@ func _apply_atmosphere() -> void:
 			f_near = f_near.lerp(Color(0.26, 0.32, 0.42), 0.65)
 			f_mid = f_mid.lerp(Color(0.18, 0.24, 0.34), 0.65)
 			f_far = f_far.lerp(Color(0.10, 0.14, 0.24), 0.65)
-		var f_str: float = float(cs["fog_strength"]) * (1.0 - deep_night) * (1.18 if GameState.weather_mode == "mist" else 1.0)
+		var is_mist: bool = GameState.weather_mode == "mist"
+		var f_str: float = float(cs["fog_strength"]) * 0.82 * (1.0 - deep_night) * (1.22 if is_mist else 1.0)
 		_depth_fog_mat.set_shader_parameter("fog_near_color", f_near)
 		_depth_fog_mat.set_shader_parameter("fog_mid_color", f_mid)
 		_depth_fog_mat.set_shader_parameter("fog_far_color", f_far)
+		_depth_fog_mat.set_shader_parameter("sky_horizon_color", sky_h_col)
 		_depth_fog_mat.set_shader_parameter("sun_color", sun_col_eff)
 		_depth_fog_mat.set_shader_parameter("sun_dir", sun_vec)
-		_depth_fog_mat.set_shader_parameter("fog_start", 32.0 if GameState.weather_mode != "mist" else 20.0)
-		_depth_fog_mat.set_shader_parameter("fog_end", 920.0 if GameState.weather_mode != "mist" else 560.0)
-		_depth_fog_mat.set_shader_parameter("fog_strength", clampf(f_str, 0.0, 0.85))
+		_depth_fog_mat.set_shader_parameter("fog_start", 30.0 if is_mist else 62.0)
+		_depth_fog_mat.set_shader_parameter("fog_end", 620.0 if is_mist else 1100.0)
+		_depth_fog_mat.set_shader_parameter("fog_strength", clampf(f_str, 0.0, 0.72))
+		_depth_fog_mat.set_shader_parameter("base_y", cam_pos.y - 3.0)
 		_depth_fog_mat.set_shader_parameter("height_top", float(cs["height_top"]))
-		_depth_fog_mat.set_shader_parameter("height_falloff", 0.42 if GameState.weather_mode != "mist" else 0.26)
-		_depth_fog_mat.set_shader_parameter("sun_scatter", lerpf(0.38, 0.62, golden) * (1.0 - night_factor * 0.90))
+		_depth_fog_mat.set_shader_parameter("height_falloff", 0.55)
+		_depth_fog_mat.set_shader_parameter("valley_strength", (0.65 if is_mist else 0.48) * (1.0 - clim_canyon * 0.70))
+		_depth_fog_mat.set_shader_parameter("sky_feather", 0.32 if is_mist else 0.58)
+		_depth_fog_mat.set_shader_parameter("sun_scatter", lerpf(0.28, 0.44, golden) * (1.0 - night_factor * 0.90))
 
 	# Harmonize layered distant mountain silhouette ranges with live sky/horizon shader palette
 	if _parent_world != null and "_horizon_mats" in _parent_world:
