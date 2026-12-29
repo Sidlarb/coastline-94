@@ -22,6 +22,7 @@ signal vehicle_telemetry_updated(
 	engine_rpm: float
 )
 signal driving_state_changed(is_driving: bool)
+signal active_vehicle_changed(car: Node)
 signal camera_mode_changed(is_third_person: bool)
 signal upgrade_installed(upgrade_id: String, level: int)
 signal atmosphere_updated(time_str: String, weather_label: String, stage_label: String)
@@ -766,11 +767,14 @@ func format_clock() -> String:
 
 func set_active_vehicle(car: Node) -> void:
 	if is_instance_valid(car) and car is CarController:
+		var prev: Node = active_vehicle
 		active_vehicle = car
 		var c: CarController = car as CarController
 		active_car_spec_id = c.car_spec_id
 		car_fuel = c.fuel
 		car_condition = c.engine_condition
+		if prev != car:
+			active_vehicle_changed.emit(car)
 
 
 func get_active_vehicle(near_pos: Vector3 = Vector3.INF) -> CarController:

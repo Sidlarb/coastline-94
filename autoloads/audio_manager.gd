@@ -25,7 +25,7 @@ const DEFAULT_BUS_VOLUMES: Dictionary = {
 }
 
 var streams_ready: bool = false
-var radio_track: int = 0 # 0 = Off, 1..5 = built-in tapes, 100+ = custom user://music/ tapes
+var radio_track: int = 0 # 0 = Off, 1..3 = custom Mixtape '94 tracks
 
 var _bus_volumes: Dictionary = {
 	"master": 0.85,
@@ -427,13 +427,7 @@ func _build_all_streams() -> void:
 	_amb_pine_wind_player.play()
 	_amb_crickets_player.play()
 
-	_radio_streams = [
-		_load_or_gen("tape_aegean", _gen_cassette_aegean()),
-		_load_or_gen("tape_pinecrest", _gen_cassette_pinecrest()),
-		_load_or_gen("tape_highway94", _gen_cassette_highway94()),
-		_load_or_gen("tape_harbor", _gen_cassette_harbor()),
-		_load_or_gen("tape_midnight", _gen_cassette_midnight_static())
-	]
+	_radio_streams.clear()
 
 	_sfx_streams = {
 		"door": _load_or_gen("door", _gen_door_latch_sfx()),
@@ -536,7 +530,7 @@ func update_vehicle_audio(
 		_target_wet_db = -80.0
 		_target_skid_db = -80.0
 		_target_wind_db = -80.0
-		_target_radio_db = -7.0 if radio_track == MIXTAPE94_TRACK_ID else -8.5
+		_target_radio_db = -7.0
 		if _car_engine_3d != null and is_instance_valid(_car_engine_3d):
 			if has_fuel:
 				if _car_engine_3d.stream == null:
@@ -720,7 +714,7 @@ func update_radio_acoustics(is_occupied: bool, door_openness: float) -> void:
 			_radio_player.play(pos_sec)
 		elif _car_radio_3d != null and is_instance_valid(_car_radio_3d):
 			_car_radio_3d.stream = active_stream
-			_car_radio_3d.volume_db = -3.0 if radio_track == MIXTAPE94_TRACK_ID else -3.5
+			_car_radio_3d.volume_db = -3.0
 			_car_radio_3d.play(pos_sec)
 	else:
 		if is_occupied:
@@ -730,7 +724,7 @@ func update_radio_acoustics(is_occupied: bool, door_openness: float) -> void:
 				_radio_player.play()
 		elif _car_radio_3d != null and is_instance_valid(_car_radio_3d) and not _car_radio_3d.playing:
 			_car_radio_3d.stream = active_stream
-			_car_radio_3d.volume_db = -3.0 if radio_track == MIXTAPE94_TRACK_ID else -3.5
+			_car_radio_3d.volume_db = -3.0
 			_car_radio_3d.play()
 
 
@@ -823,7 +817,7 @@ func _load_mixtape94_tracks() -> int:
 
 
 func is_mixtape94_active() -> bool:
-	return radio_track == MIXTAPE94_TRACK_ID and not _mixtape94_streams.is_empty()
+	return radio_track >= 1 and radio_track <= _mixtape94_streams.size()
 
 
 func get_mixtape94_track_count() -> int:
@@ -833,103 +827,64 @@ func get_mixtape94_track_count() -> int:
 func get_mixtape94_current_title() -> String:
 	if _mixtape94_streams.is_empty():
 		return ""
-	var idx: int = clampi(mixtape94_index, 0, _mixtape94_streams.size() - 1)
+	var idx: int = clampi(radio_track - 1 if radio_track >= 1 else mixtape94_index, 0, _mixtape94_streams.size() - 1)
 	return str((_mixtape94_streams[idx] as Dictionary)["title"])
 
 
 func _on_radio_stream_finished() -> void:
-	if _suppress_radio_finished or radio_track != MIXTAPE94_TRACK_ID or _mixtape94_streams.is_empty():
+	if _suppress_radio_finished or radio_track <= 0 or _mixtape94_streams.is_empty():
 		return
-	advance_mixtape94_track(false)
+	var next_id: int = (radio_track % _mixtape94_streams.size()) + 1
+	set_radio_track(next_id, false)
+	GameState.show_toast("♪ %s" % get_current_radio_label())
 
 
 func advance_mixtape94_track(play_click: bool = false) -> String:
 	if _mixtape94_streams.is_empty():
-		return get_current_radio_label()
-	mixtape94_index = (mixtape94_index + 1) % _mixtape94_streams.size()
+		return "Off"
+	var next_id: int = 1 if radio_track <= 0 else (radio_track % _mixtape94_streams.size()) + 1
 	if play_click:
 		play_sfx("radio_click", -8.0, 1.06)
-	var stream: AudioStream = _get_stream_for_track(MIXTAPE94_TRACK_ID)
-	_suppress_radio_finished = true
-	_radio_player.stop()
-	if _car_radio_3d != null and is_instance_valid(_car_radio_3d):
-		_car_radio_3d.stop()
-	_suppress_radio_finished = false
-	_target_radio_db = -7.0
-	_last_radio_occupied = GameState.is_driving
-	if GameState.is_driving or _car_radio_3d == null or not is_instance_valid(_car_radio_3d):
-		_radio_player.stream = stream
-		_radio_player.volume_db = _target_radio_db
-		_radio_player.play()
-	else:
-		_car_radio_3d.stream = stream
-		_car_radio_3d.volume_db = -3.0
-		_car_radio_3d.play()
-	var lbl: String = get_current_radio_label()
-	radio_changed.emit(lbl)
+	var lbl: String = set_radio_track(next_id, false)
 	if not play_click:
 		GameState.show_toast("♪ %s" % lbl)
 	return lbl
 
 
 func next_radio_track() -> String:
-	if is_mixtape94_active():
-		return advance_mixtape94_track(true)
-	return cycle_radio()
+	if _mixtape94_streams.is_empty():
+		return "Off"
+	if radio_track <= 0:
+		return set_radio_track(1, true)
+	var next_id: int = (radio_track % _mixtape94_streams.size()) + 1
+	return set_radio_track(next_id, true)
 
 
 func _get_playlist() -> Array[int]:
 	var playlist: Array[int] = [0]
-	if not _mixtape94_streams.is_empty() and not _is_audit_mode():
-		playlist.append(MIXTAPE94_TRACK_ID)
-	for t_id: int in GameState.unlocked_cassettes:
-		if t_id >= 1 and t_id <= _radio_streams.size():
-			playlist.append(t_id)
-	for ci: int in range(_custom_tapes.size()):
-		playlist.append(CUSTOM_TAPE_BASE_ID + ci)
+	var max_tracks: int = mini(_mixtape94_streams.size(), 2) if _is_audit_mode() else _mixtape94_streams.size()
+	for i: int in range(max_tracks):
+		playlist.append(i + 1)
 	return playlist
 
 
 func _get_stream_for_track(track_id: int) -> AudioStream:
-	if track_id == MIXTAPE94_TRACK_ID:
-		if _mixtape94_streams.is_empty():
-			return null
-		var idx: int = clampi(mixtape94_index, 0, _mixtape94_streams.size() - 1)
-		return (_mixtape94_streams[idx] as Dictionary)["stream"] as AudioStream
-	if track_id >= 1 and track_id <= _radio_streams.size():
-		return _radio_streams[track_id - 1]
-	var ci: int = track_id - CUSTOM_TAPE_BASE_ID
-	if ci >= 0 and ci < _custom_tapes.size():
-		return (_custom_tapes[ci] as Dictionary)["stream"] as AudioStream
+	if track_id >= 1 and track_id <= _mixtape94_streams.size():
+		return (_mixtape94_streams[track_id - 1] as Dictionary)["stream"] as AudioStream
 	return null
 
 
 func get_current_radio_label() -> String:
-	if radio_track == 0:
-		return "Off"
-	if radio_track == MIXTAPE94_TRACK_ID:
-		return "Mixtape '94 — %s" % get_mixtape94_current_title()
-	match radio_track:
-		1:
-			return "Tape 1: Aegean Sunset"
-		2:
-			return "Tape 2: Pinecrest Mist"
-		3:
-			return "Tape 3: Highway '94"
-		4:
-			return "Tape 4: Harbor Twilight"
-		5:
-			return "Tape 5: Late Night Static"
-		_:
-			var ci: int = radio_track - CUSTOM_TAPE_BASE_ID
-			if ci >= 0 and ci < _custom_tapes.size():
-				return "Mixtape: %s" % str((_custom_tapes[ci] as Dictionary)["name"])
-			return "Tape %d" % radio_track
+	if radio_track >= 1 and radio_track <= _mixtape94_streams.size():
+		return "Mixtape '94 — %s" % str((_mixtape94_streams[radio_track - 1] as Dictionary)["title"])
+	return "Off"
 
 
 func set_radio_track(track_id: int, play_sfx_clicks: bool = false) -> String:
+	if track_id == MIXTAPE94_TRACK_ID:
+		track_id = 1
 	var prev_track: int = radio_track
-	if track_id == 0 or _get_stream_for_track(track_id) == null:
+	if track_id <= 0 or _get_stream_for_track(track_id) == null:
 		radio_track = 0
 		_suppress_radio_finished = true
 		_radio_player.stop()
@@ -942,7 +897,8 @@ func set_radio_track(track_id: int, play_sfx_clicks: bool = false) -> String:
 		return "Radio Off"
 
 	radio_track = track_id
-	_target_radio_db = -7.0 if radio_track == MIXTAPE94_TRACK_ID else -8.5
+	mixtape94_index = track_id - 1
+	_target_radio_db = -7.0
 	var stream: AudioStream = _get_stream_for_track(radio_track)
 	if play_sfx_clicks:
 		play_sfx("cassette_insert", -7.5, 1.0)
@@ -961,7 +917,7 @@ func set_radio_track(track_id: int, play_sfx_clicks: bool = false) -> String:
 		_radio_player.play()
 	elif _car_radio_3d != null and is_instance_valid(_car_radio_3d):
 		_car_radio_3d.stream = stream
-		_car_radio_3d.volume_db = -3.0 if radio_track == MIXTAPE94_TRACK_ID else -3.5
+		_car_radio_3d.volume_db = -3.0
 		_car_radio_3d.play()
 	else:
 		_radio_player.stream = stream
@@ -1333,193 +1289,6 @@ func _gen_dock_water_loop() -> AudioStreamWAV:
 			creak = sin(TAU * (185.0 - ct * 80.0) * ct) * sin(PI * ct / 0.45) * 0.10
 		samples[i] = clampf(lp * 2.1 * (0.28 + 0.72 * lap) + creak, -0.9, 0.9)
 	return _pack_wav(samples, true, SAMPLE_RATE)
-
-
-# ==============================================================================
-# 8C: Richer 12-Second Lo-Fi Cassette Loops (22.05 kHz warm analog bandwidth)
-# ==============================================================================
-
-func _gen_cassette_aegean() -> AudioStreamWAV:
-	var dur: float = 12.0
-	var count: int = int(CASSETTE_SAMPLE_RATE * dur)
-	var samples: PackedFloat32Array = PackedFloat32Array()
-	samples.resize(count)
-	var chords: Array = [
-		[174.61, 220.00, 261.63, 329.63], # Fmaj7
-		[146.83, 174.61, 220.00, 261.63], # Dm7
-		[233.08, 293.66, 349.23, 440.00], # Bbmaj7
-		[196.00, 246.94, 293.66, 349.23], # C/G7
-		[174.61, 220.00, 261.63, 349.23], # Fmaj9
-		[164.81, 196.00, 246.94, 293.66]  # Em7
-	]
-	var melody: Array[float] = [523.25, 440.0, 392.0, 349.23, 392.0, 440.0, 523.25, 440.0, 349.23, 329.63, 293.66, 329.63]
-	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-	rng.seed = 77
-	for i: int in range(count):
-		var t: float = float(i) / float(CASSETTE_SAMPLE_RATE)
-		var bar: int = clampi(int(t / 2.0), 0, chords.size() - 1)
-		var lt: float = fmod(t, 2.0)
-		var env: float = clampf(lt / 0.06, 0.0, 1.0) * exp(-lt * 0.55)
-		var wobble: float = 1.0 + 0.0025 * sin(TAU * 0.55 * t)
-		var notes: Array = chords[bar] as Array
-		var v: float = 0.0
-		for n_idx: int in range(notes.size()):
-			var freq: float = float(notes[n_idx]) * wobble
-			var delay: float = float(n_idx) * 0.03
-			if lt >= delay:
-				var dt: float = lt - delay
-				v += sin(TAU * freq * t) * 0.19 * exp(-dt * 0.72)
-				v += sin(TAU * freq * 2.0 * t) * 0.045 * exp(-dt * 2.2)
-		var bass_freq: float = float(notes[0]) * 0.5
-		v += sin(TAU * bass_freq * t) * 0.24 * clampf(lt / 0.04, 0.0, 1.0) * exp(-lt * 0.42)
-		var mel_idx: int = clampi(int(t), 0, melody.size() - 1)
-		var mt: float = fmod(t, 1.0)
-		v += sin(TAU * melody[mel_idx] * wobble * t) * 0.08 * clampf(mt / 0.04, 0.0, 1.0) * exp(-mt * 2.8)
-		var hiss: float = rng.randf_range(-0.010, 0.010)
-		samples[i] = tanh((v * env * 0.72 + hiss) * 1.1) * 0.78
-	return _pack_wav(samples, true, CASSETTE_SAMPLE_RATE)
-
-
-func _gen_cassette_pinecrest() -> AudioStreamWAV:
-	var dur: float = 12.0
-	var count: int = int(CASSETTE_SAMPLE_RATE * dur)
-	var samples: PackedFloat32Array = PackedFloat32Array()
-	samples.resize(count)
-	var chords: Array = [
-		[110.00, 220.00, 261.63, 329.63],
-		[87.31, 174.61, 220.00, 261.63],
-		[146.83, 220.00, 261.63, 349.23],
-		[82.41, 164.81, 207.65, 293.66],
-		[110.00, 246.94, 261.63, 329.63],
-		[98.00, 196.00, 246.94, 293.66]
-	]
-	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-	rng.seed = 91
-	for i: int in range(count):
-		var t: float = float(i) / float(CASSETTE_SAMPLE_RATE)
-		var bar: int = clampi(int(t / 2.0), 0, chords.size() - 1)
-		var lt: float = fmod(t, 2.0)
-		var trem: float = 0.68 + 0.32 * sin(TAU * 4.4 * t)
-		var env: float = clampf(lt / 0.16, 0.0, 1.0) * clampf((2.0 - lt) / 0.25, 0.0, 1.0)
-		var wobble: float = 1.0 + 0.0032 * sin(TAU * 0.42 * t)
-		var notes: Array = chords[bar] as Array
-		var v: float = sin(TAU * float(notes[0]) * wobble * t) * 0.30
-		for n_idx: int in range(1, notes.size()):
-			var freq: float = float(notes[n_idx]) * wobble
-			v += sin(TAU * freq * t) * 0.18 * trem
-		var pluck_t: float = fmod(t, 0.5)
-		var pluck_f: float = float(notes[1 + (int(t * 2.0) % 3)]) * 2.0
-		v += sin(TAU * pluck_f * t) * 0.06 * exp(-pluck_t * 5.2)
-		var tape_hiss: float = rng.randf_range(-0.013, 0.013)
-		samples[i] = clampf(v * env * 0.60 + tape_hiss, -0.95, 0.95)
-	return _pack_wav(samples, true, CASSETTE_SAMPLE_RATE)
-
-
-func _gen_cassette_highway94() -> AudioStreamWAV:
-	var dur: float = 12.0
-	var count: int = int(CASSETTE_SAMPLE_RATE * dur)
-	var samples: PackedFloat32Array = PackedFloat32Array()
-	samples.resize(count)
-	var chords: Array = [
-		[130.81, 261.63, 329.63, 392.00],
-		[98.00, 246.94, 293.66, 392.00],
-		[110.00, 261.63, 329.63, 440.00],
-		[87.31, 220.00, 261.63, 349.23],
-		[130.81, 261.63, 329.63, 493.88],
-		[98.00, 196.00, 246.94, 392.00]
-	]
-	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-	rng.seed = 94
-	for i: int in range(count):
-		var t: float = float(i) / float(CASSETTE_SAMPLE_RATE)
-		var bar: int = clampi(int(t / 2.0), 0, chords.size() - 1)
-		var lt: float = fmod(t, 2.0)
-		var step: int = int(lt / 0.25) % 3
-		var st: float = fmod(lt, 0.25)
-		var beat_t: float = fmod(t, 0.5)
-		var notes: Array = chords[bar] as Array
-		var arp_freq: float = float(notes[step + 1])
-		var bass_freq: float = float(notes[0])
-		var arp: float = sin(TAU * arp_freq * t) * exp(-st * 6.0) * 0.25
-		var pad: float = (sin(TAU * float(notes[1]) * t) + sin(TAU * float(notes[2]) * t)) * 0.08
-		var bass: float = tanh(sin(TAU * bass_freq * t) * 1.35) * 0.20 * (0.82 + 0.18 * sin(TAU * 4.0 * t))
-		var kick: float = sin(TAU * lerpf(98.0, 42.0, clampf(beat_t / 0.11, 0.0, 1.0)) * beat_t) * exp(-beat_t * 24.0) * 0.20
-		var hiss: float = rng.randf_range(-0.008, 0.008)
-		samples[i] = clampf(arp + pad + bass + kick + hiss, -0.95, 0.95)
-	return _pack_wav(samples, true, CASSETTE_SAMPLE_RATE)
-
-
-func _gen_cassette_harbor() -> AudioStreamWAV:
-	var dur: float = 12.0
-	var count: int = int(CASSETTE_SAMPLE_RATE * dur)
-	var samples: PackedFloat32Array = PackedFloat32Array()
-	samples.resize(count)
-	var chords: Array = [
-		[164.81, 196.00, 246.94, 293.66],
-		[130.81, 196.00, 246.94, 329.63],
-		[196.00, 246.94, 293.66, 369.99],
-		[123.47, 185.00, 246.94, 293.66],
-		[164.81, 220.00, 246.94, 329.63],
-		[146.83, 196.00, 246.94, 329.63]
-	]
-	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-	rng.seed = 4094
-	var surf_lp: float = 0.0
-	for i: int in range(count):
-		var t: float = float(i) / float(CASSETTE_SAMPLE_RATE)
-		var bar: int = clampi(int(t / 2.0), 0, chords.size() - 1)
-		var lt: float = fmod(t, 2.0)
-		var env: float = clampf(lt / 0.06, 0.0, 1.0) * exp(-lt * 0.50)
-		var notes: Array = chords[bar] as Array
-		var v: float = 0.0
-		for n_idx: int in range(notes.size()):
-			var freq: float = float(notes[n_idx])
-			var delay: float = float(n_idx) * 0.055
-			if lt >= delay:
-				var dt: float = lt - delay
-				v += sin(TAU * freq * t) * 0.20 * exp(-dt * 0.85)
-				v += sin(TAU * freq * 2.0 * t) * 0.04 * exp(-dt * 2.6)
-		var bass_freq: float = float(notes[0]) * 0.5
-		v += sin(TAU * bass_freq * t) * 0.24 * clampf(lt / 0.04, 0.0, 1.0) * exp(-lt * 0.45)
-		var white: float = rng.randf_range(-1.0, 1.0)
-		surf_lp = surf_lp * 0.94 + white * 0.06
-		var wave_swell: float = 0.35 + 0.65 * (0.5 + 0.5 * sin(TAU * t / 12.0))
-		var hiss: float = rng.randf_range(-0.008, 0.008)
-		samples[i] = clampf(v * env * 0.60 + surf_lp * 0.12 * wave_swell + hiss, -0.95, 0.95)
-	return _pack_wav(samples, true, CASSETTE_SAMPLE_RATE)
-
-
-func _gen_cassette_midnight_static() -> AudioStreamWAV:
-	var dur: float = 12.0
-	var count: int = int(CASSETTE_SAMPLE_RATE * dur)
-	var samples: PackedFloat32Array = PackedFloat32Array()
-	samples.resize(count)
-	var chords: Array = [
-		[110.00, 164.81, 196.00, 246.94],
-		[87.31, 130.81, 164.81, 220.00],
-		[73.42, 110.00, 130.81, 164.81],
-		[82.41, 123.47, 146.83, 196.00],
-		[98.00, 146.83, 196.00, 246.94],
-		[82.41, 123.47, 164.81, 207.65]
-	]
-	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-	rng.seed = 19945
-	var lp: float = 0.0
-	for i: int in range(count):
-		var t: float = float(i) / float(CASSETTE_SAMPLE_RATE)
-		var bar: int = clampi(int(t / 2.0), 0, chords.size() - 1)
-		var local_t: float = fmod(t, 2.0)
-		var chord: Array = chords[bar] as Array
-		var env: float = clampf(local_t / 0.28, 0.0, 1.0) * clampf((2.0 - local_t) / 0.36, 0.0, 1.0)
-		var pad: float = 0.0
-		var wobble: float = 1.0 + 0.0045 * sin(TAU * 0.42 * t)
-		for f_val: Variant in chord:
-			var f: float = float(f_val) * wobble
-			pad += sin(TAU * f * t) * 0.14 + sin(TAU * (f * 2.0) * t) * 0.04
-		lp = lp * 0.90 + rng.randf_range(-1.0, 1.0) * 0.10
-		var hiss: float = lp * 0.042
-		samples[i] = tanh((pad * env + hiss) * 1.1) * 0.56
-	return _pack_wav(samples, true, CASSETTE_SAMPLE_RATE)
 
 
 # ==============================================================================

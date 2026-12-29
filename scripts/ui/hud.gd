@@ -7,6 +7,7 @@ const PAUSE_MENU_SCRIPT: Script = preload("res://scripts/ui/pause_menu.gd")
 const EXPEDITION_SCORECARD_SCRIPT: Script = preload("res://scripts/ui/expedition_scorecard.gd")
 
 var _toast_timer: float = 0.0
+var _hud_refresh_timer: float = 0.0
 var _paper_map: Control = null
 var _is_grand_tour: bool = false
 var _pause_menu: PauseMenu = null
@@ -59,6 +60,7 @@ func _ready() -> void:
 	GameState.interaction_prompt_changed.connect(_update_prompt)
 	GameState.toast_requested.connect(_show_toast)
 	GameState.driving_state_changed.connect(_update_driving_state)
+	GameState.active_vehicle_changed.connect(_on_active_vehicle_changed)
 	GameState.camera_mode_changed.connect(_update_camera_mode)
 	GameState.vehicle_telemetry_updated.connect(_update_telemetry)
 	GameState.atmosphere_updated.connect(_update_atmosphere)
@@ -174,6 +176,11 @@ func _process(delta: float) -> void:
 
 	if _drowsy_toast_cd > 0.0:
 		_drowsy_toast_cd = maxf(0.0, _drowsy_toast_cd - delta)
+	if GameState.is_driving and not GameState.is_map_editor_active:
+		_hud_refresh_timer += delta
+		if _hud_refresh_timer >= 0.05:
+			_hud_refresh_timer = 0.0
+			_refresh_from_active_vehicle()
 	_update_eyelids(delta)
 
 
@@ -328,12 +335,42 @@ func _update_driving_state(is_driving: bool) -> void:
 	_telemetry_panel.visible = is_driving
 	var map_lbl: String = "Roadbook" if _is_grand_tour else "Map"
 	if is_driving:
+		_hud_refresh_timer = 0.0
+		_refresh_from_active_vehicle()
 		_prompt_panel.visible = false
 		_hints_label.text = "[WASD] Drive • [C] Cam • [Tab] %s • [Esc] Menu" % map_lbl
 		_crosshair.visible = not GameState.is_third_person_camera
 	else:
 		_hints_label.text = "[WASD] Walk • [F] Light • [Tab] %s • [E] Interact" % map_lbl
 		_crosshair.visible = true
+
+
+func _on_active_vehicle_changed(_car: Node) -> void:
+	_hud_refresh_timer = 0.0
+	_refresh_from_active_vehicle()
+
+
+func _refresh_from_active_vehicle() -> void:
+	var car: CarController = GameState.get_active_vehicle()
+	if car == null or not is_instance_valid(car):
+		return
+	var t: Dictionary = car.get_hud_telemetry()
+	_update_telemetry(
+		float(t["speed_kmh"]),
+		float(t["fuel"]),
+		float(t["max_fuel"]),
+		float(t["engine_condition"]),
+		float(t["engine_temp"]),
+		int(t["trunk_cargo_count"]),
+		float(t["trunk_weight_kg"]),
+		bool(t["headlights_on"]),
+		bool(t["handbrake_on"]),
+		str(t["gear_label"]),
+		str(t["drive_mode"]),
+		float(t["engine_rpm"])
+	)
+	_update_navigation(float(t["heading_deg"]), str(t["cardinal"]), float(t["trip_km"]))
+	_update_radio_label(AudioManager.get_current_radio_label())
 
 
 func _update_camera_mode(is_third_person: bool) -> void:
@@ -365,7 +402,12 @@ func _update_telemetry(
 	else:
 		_heat_label.modulate = Color(0.95, 0.9, 0.8)
 	_cargo_label.text = "Cargo: %d item(s) (%.0f kg)" % [trunk_cargo_count, trunk_weight_kg]
-	var far_txt: String = "LIGHTS: ON" if headlights_on else "LIGHTS: OFF"
+	var active_car: CarController = GameState.get_active_vehicle()
+	var far_txt: String = "LIGHTS: OFF"
+	if active_car != null and is_instance_valid(active_car) and active_car.headlight_mode == 2:
+		far_txt = "LIGHTS: HIGH"
+	elif headlights_on:
+		far_txt = "LIGHTS: LOW"
 	var park_txt: String = " | HANDBRAKE" if handbrake_on else ""
 	var buzz_txt: String = " | BUZZED" if GameState.buzz_level > 0.22 else ""
 	var tired_txt: String = " | DROWSY!" if GameState.fatigue_level >= 0.72 else (" | TIRED" if GameState.fatigue_level >= 0.55 else "")

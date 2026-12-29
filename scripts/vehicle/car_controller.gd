@@ -657,27 +657,53 @@ func _process(delta: float) -> void:
 	# Thermal steam wisps, radiator fan hum & stream sizzle feedback
 	_update_thermal_vfx_and_audio(delta)
 
-	# Throttled telemetry push to HUD
-	_telemetry_timer += delta
-	if _telemetry_timer >= 0.05:
-		_telemetry_timer = 0.0
-		var load_info: Vector2 = _get_trunk_stats()
-		var speed_kmh: float = absf(linear_velocity.dot(-global_basis.z)) * 3.6
-		GameState.vehicle_telemetry_updated.emit(
-			speed_kmh,
-			fuel,
-			max_fuel,
-			engine_condition,
-			engine_heat,
-			int(load_info.x),
-			load_info.y,
-			headlights_on,
-			handbrake_on,
-			current_gear_label,
-			get_drive_type_label(),
-			engine_rpm
-		)
-		GameState.navigation_updated.emit(get_compass_heading_deg(), get_compass_cardinal(), trip_odometer_km)
+	# Throttled telemetry push to HUD (only active / occupied vehicle pushes)
+	if is_occupied or (not GameState.is_driving and GameState.get_active_vehicle() == self):
+		_telemetry_timer += delta
+		if _telemetry_timer >= 0.05:
+			_telemetry_timer = 0.0
+			push_telemetry_now()
+
+
+func get_hud_telemetry() -> Dictionary:
+	var load_info: Vector2 = _get_trunk_stats()
+	return {
+		"speed_kmh": absf(linear_velocity.dot(-global_basis.z)) * 3.6,
+		"fuel": fuel,
+		"max_fuel": max_fuel,
+		"engine_condition": engine_condition,
+		"engine_temp": engine_heat,
+		"trunk_cargo_count": int(load_info.x),
+		"trunk_weight_kg": load_info.y,
+		"headlights_on": headlights_on,
+		"headlight_mode": headlight_mode,
+		"handbrake_on": handbrake_on,
+		"gear_label": current_gear_label,
+		"drive_mode": get_drive_type_label(),
+		"engine_rpm": engine_rpm,
+		"heading_deg": get_compass_heading_deg(),
+		"cardinal": get_compass_cardinal(),
+		"trip_km": trip_odometer_km
+	}
+
+
+func push_telemetry_now() -> void:
+	var t: Dictionary = get_hud_telemetry()
+	GameState.vehicle_telemetry_updated.emit(
+		float(t["speed_kmh"]),
+		float(t["fuel"]),
+		float(t["max_fuel"]),
+		float(t["engine_condition"]),
+		float(t["engine_temp"]),
+		int(t["trunk_cargo_count"]),
+		float(t["trunk_weight_kg"]),
+		bool(t["headlights_on"]),
+		bool(t["handbrake_on"]),
+		str(t["gear_label"]),
+		str(t["drive_mode"]),
+		float(t["engine_rpm"])
+	)
+	GameState.navigation_updated.emit(float(t["heading_deg"]), str(t["cardinal"]), float(t["trip_km"]))
 
 
 func _physics_process(delta: float) -> void:
@@ -1578,13 +1604,13 @@ func get_part_prompt(action: String) -> String:
 				return "[Left Click] Release Handbrake (ON)" if parking_brake_engaged else "[Left Click] Pull Handbrake (OFF)"
 			return "[E / LMB] Release Handbrake (ON)" if parking_brake_engaged else "[E / LMB] Pull Handbrake (OFF)"
 		"cycle_radio":
-			if AudioManager.is_mixtape94_active():
+			if AudioManager.radio_track != 0:
 				if is_occupied:
 					return "[LMB / M] Radio: %s | [RMB / .] Next Track" % AudioManager.get_current_radio_label()
 				return "[E / LMB] Radio: %s | [.] Next Track" % AudioManager.get_current_radio_label()
 			if is_occupied:
-				return "[Left Click / M] Radio: %s (Next)" % AudioManager.get_current_radio_label()
-			return "[E / LMB] Radio: %s (Next)" % AudioManager.get_current_radio_label()
+				return "[LMB / M] Radio: Off"
+			return "[E / LMB] Radio: Off"
 		"driver_window_switch":
 			return "Driver Window [LMB: Down | RMB: Up]"
 		"install_upgrade":
@@ -1951,6 +1977,7 @@ func enter_car(player: Node3D) -> void:
 		_driver.call("set_in_vehicle", true)
 
 	GameState.set_driving_state(true)
+	push_telemetry_now()
 	GameState.set_interaction_prompt("")
 	GameState.set_camera_mode(use_third_person)
 	_chase_pivot.global_position = get_global_transform_interpolated().origin + Vector3(0.0, 1.35, 0.0)
