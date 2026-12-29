@@ -1,10 +1,15 @@
 class_name PauseMenu
 extends Control
 
+const GRAPHICS_SETTINGS_SCRIPT: Script = preload("res://scripts/core/graphics_settings.gd")
+
 var _paper_map: Control = null
 var _card: PanelContainer = null
 var _main_panel: VBoxContainer = null
 var _audio_panel: VBoxContainer = null
+var _graphics_panel: VBoxContainer = null
+var _graphics_preset_buttons: Dictionary = {}
+var _graphics_summary_label: Label = null
 var _subtitle_label: Label = null
 var _status_label: Label = null
 var _btn_load: Button = null
@@ -57,7 +62,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 
-	if visible and _audio_panel != null and _audio_panel.visible:
+	if visible and ((_audio_panel != null and _audio_panel.visible) or (_graphics_panel != null and _graphics_panel.visible)):
 		show_main_panel()
 		get_viewport().set_input_as_handled()
 		return
@@ -90,6 +95,7 @@ func open_menu(show_audio: bool = false) -> void:
 	if _btn_load != null:
 		_btn_load.disabled = not GameState.has_save_file()
 	_sync_sliders_from_audio()
+	_sync_graphics_panel()
 	if show_audio:
 		show_audio_panel()
 	else:
@@ -110,6 +116,8 @@ func show_main_panel() -> void:
 		_main_panel.visible = true
 	if _audio_panel != null:
 		_audio_panel.visible = false
+	if _graphics_panel != null:
+		_graphics_panel.visible = false
 	_refresh_status_header()
 
 
@@ -118,8 +126,20 @@ func show_audio_panel() -> void:
 		_main_panel.visible = false
 	if _audio_panel != null:
 		_audio_panel.visible = true
+	if _graphics_panel != null:
+		_graphics_panel.visible = false
 	_sync_sliders_from_audio()
 	_update_custom_tapes_label()
+
+
+func show_graphics_panel() -> void:
+	if _main_panel != null:
+		_main_panel.visible = false
+	if _audio_panel != null:
+		_audio_panel.visible = false
+	if _graphics_panel != null:
+		_graphics_panel.visible = true
+	_sync_graphics_panel()
 
 
 func _refresh_status_header() -> void:
@@ -273,6 +293,11 @@ func _build_ui() -> void:
 	btn_audio.pressed.connect(show_audio_panel)
 	_main_panel.add_child(btn_audio)
 
+	var btn_graphics: Button = _make_menu_button("Graphics Settings")
+	btn_graphics.name = "BtnGraphics"
+	btn_graphics.pressed.connect(show_graphics_panel)
+	_main_panel.add_child(btn_graphics)
+
 	var btn_new_exp: Button = _make_menu_button("New Coast to Cape Expedition (220 km)")
 	btn_new_exp.pressed.connect(_on_new_expedition_pressed)
 	_main_panel.add_child(btn_new_exp)
@@ -398,6 +423,54 @@ func _build_ui() -> void:
 	btn_back.pressed.connect(show_main_panel)
 	foot_btns.add_child(btn_back)
 
+	# --- GRAPHICS SETTINGS PANEL ---
+	_graphics_panel = VBoxContainer.new()
+	_graphics_panel.name = "GraphicsPanel"
+	_graphics_panel.visible = false
+	_graphics_panel.add_theme_constant_override("separation", 9)
+	root_vbox.add_child(_graphics_panel)
+
+	var gfx_hdr: Label = Label.new()
+	gfx_hdr.text = "GRAPHICS PRESET"
+	gfx_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	gfx_hdr.add_theme_font_size_override("font_size", 16)
+	gfx_hdr.add_theme_color_override("font_color", Color(0.96, 0.86, 0.62))
+	_graphics_panel.add_child(gfx_hdr)
+
+	var preset_defs: Array[Array] = [
+		["low", "Low — Max FPS"],
+		["medium", "Medium — Balanced"],
+		["high", "High — Cinematic"]
+	]
+	for pdef: Array in preset_defs:
+		var pid: String = str(pdef[0])
+		var plabel: String = str(pdef[1])
+		var pbtn: Button = _make_menu_button(plabel, false)
+		pbtn.name = "BtnPreset_" + pid
+		pbtn.pressed.connect(_on_graphics_preset_pressed.bind(pid))
+		_graphics_panel.add_child(pbtn)
+		_graphics_preset_buttons[pid] = pbtn
+
+	var summary_box: PanelContainer = PanelContainer.new()
+	summary_box.add_theme_stylebox_override("panel", _make_button_style(Color(0.11, 0.12, 0.14, 0.90), Color(0.76, 0.66, 0.44, 0.38)))
+	_graphics_panel.add_child(summary_box)
+
+	_graphics_summary_label = Label.new()
+	_graphics_summary_label.name = "GraphicsSummaryLabel"
+	_graphics_summary_label.text = ""
+	_graphics_summary_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_graphics_summary_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_graphics_summary_label.add_theme_font_size_override("font_size", 12)
+	_graphics_summary_label.add_theme_color_override("font_color", Color(0.78, 0.88, 0.86))
+	summary_box.add_child(_graphics_summary_label)
+
+	var btn_gfx_back: Button = _make_menu_button("Back", true)
+	btn_gfx_back.name = "BtnGraphicsBack"
+	btn_gfx_back.pressed.connect(show_main_panel)
+	_graphics_panel.add_child(btn_gfx_back)
+
+	_sync_graphics_panel()
+
 
 func _on_slider_changed(val: float, key: String) -> void:
 	AudioManager.set_bus_volume(key, val, true)
@@ -467,3 +540,64 @@ func _on_reset_defaults() -> void:
 	AudioManager.reset_audio_defaults()
 	_sync_sliders_from_audio()
 	AudioManager.play_sfx("radio_click", -8.0, 1.0)
+
+
+func _apply_button_highlight(btn: Button, primary: bool) -> void:
+	var base_bg: Color = Color(0.24, 0.19, 0.12, 0.96) if primary else Color(0.14, 0.15, 0.17, 0.96)
+	var hov_bg: Color = Color(0.36, 0.27, 0.15, 0.98) if primary else Color(0.22, 0.23, 0.26, 0.98)
+	var border_col: Color = Color(0.95, 0.76, 0.42, 0.85) if primary else Color(0.70, 0.62, 0.46, 0.48)
+	btn.add_theme_stylebox_override("normal", _make_button_style(base_bg, border_col))
+	btn.add_theme_stylebox_override("hover", _make_button_style(hov_bg, Color(1.0, 0.84, 0.50, 0.95)))
+	btn.add_theme_stylebox_override("pressed", _make_button_style(Color(0.42, 0.30, 0.14, 1.0), Color(1.0, 0.84, 0.50, 1.0)))
+	btn.add_theme_stylebox_override("disabled", _make_button_style(Color(0.10, 0.10, 0.12, 0.65), Color(0.35, 0.35, 0.38, 0.35)))
+	btn.add_theme_color_override("font_color", Color(1.0, 0.94, 0.80) if primary else Color(0.98, 0.92, 0.80))
+
+
+func _sync_graphics_panel() -> void:
+	var active_id: String = str(GRAPHICS_SETTINGS_SCRIPT.call("get_active_preset_id"))
+	var cfg: Dictionary = GRAPHICS_SETTINGS_SCRIPT.call("get_preset_config", active_id) as Dictionary
+	for pid_var: Variant in _graphics_preset_buttons.keys():
+		var pid: String = str(pid_var)
+		var btn: Button = _graphics_preset_buttons[pid] as Button
+		if btn != null:
+			_apply_button_highlight(btn, pid == active_id)
+	if _graphics_summary_label != null:
+		var shadow_mode: int = int(cfg["shadow_mode"])
+		var shadow_name: String = "Orthogonal"
+		if shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS:
+			shadow_name = "2-Split"
+		elif shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS:
+			shadow_name = "4-Split"
+		var tree_sh_txt: String = "Tree shadows on" if bool(cfg["tree_shadows"]) else "Tree shadows off"
+		var ssao_txt: String = "%d%%" % roundi(float(cfg["ssao_scale"]) * 100.0) if bool(cfg["ssao"]) else "Off"
+		var ssil_txt: String = "On" if bool(cfg["ssil"]) else "Off"
+		var fog_txt: String = "Volumetric + Mist" if (bool(cfg["volumetric_fog"]) and bool(cfg["valley_mist"])) else ("Volumetric" if bool(cfg["volumetric_fog"]) else ("Mist" if bool(cfg["valley_mist"]) else "Off"))
+		var vis_pct: int = roundi(float(cfg["vis_scale"]) * 100.0)
+		var part_pct: int = roundi(float(cfg["particle_ratio"]) * 100.0)
+		var bird_pct: int = roundi(float(cfg["bird_scale"]) * 100.0)
+		_graphics_summary_label.text = (
+			"%s\n"
+			+ "Shadows: %s (%.0f m, %s)\n"
+			+ "SSAO / SSIL: %s / %s\n"
+			+ "Fog: %s\n"
+			+ "Draw Distance: %d%%\n"
+			+ "Nature Density: %d%% particles • %d%% birds\n"
+			+ "Applies live immediately."
+		) % [
+			str(cfg["label"]),
+			shadow_name,
+			float(cfg["shadow_dist"]),
+			tree_sh_txt,
+			ssao_txt,
+			ssil_txt,
+			fog_txt,
+			vis_pct,
+			part_pct,
+			bird_pct
+		]
+
+
+func _on_graphics_preset_pressed(preset_id: String) -> void:
+	GRAPHICS_SETTINGS_SCRIPT.call("set_preset", preset_id, get_tree(), true)
+	_sync_graphics_panel()
+	AudioManager.play_sfx("radio_click", -10.0, 1.04)

@@ -27,6 +27,13 @@ var _atm_timer: float = 0.0
 var _lightning_timer: float = 9.0
 var _lightning_flash: float = 0.0
 var _thunder_delay: float = -1.0
+var _road_light_cull_m: float = 145.0
+var _dusk_light_cull_m: float = 160.0
+var _ssao_preset_enabled: bool = true
+var _ssao_preset_scale: float = 1.0
+var _ssil_preset_enabled: bool = true
+var _vol_fog_preset_enabled: bool = true
+var _valley_mist_preset_enabled: bool = true
 
 
 func _ready() -> void:
@@ -478,17 +485,33 @@ func _apply_atmosphere() -> void:
 
 	# Smoothly scale dusk/night streetlamps, station lights, town windows & visible lighthouse beams
 	var lamp_t: float = smoothstep(0.12, 0.72, night_factor)
+	var dusk_cull_sq: float = _dusk_light_cull_m * _dusk_light_cull_m
+	var dusk_fade_lo: float = maxf(0.0, _dusk_light_cull_m - 50.0)
 	for lnode: Node in get_tree().get_nodes_in_group("dusk_lights"):
 		var omni: Light3D = lnode as Light3D
-		if omni != null:
-			var base_e: float = float(omni.get_meta("base_energy", 2.6))
-			omni.light_energy = base_e * lerpf(0.0, 1.15, lamp_t)
+		if omni == null:
+			continue
+		if lamp_t <= 0.01:
+			omni.visible = false
+			omni.light_energy = 0.0
+			continue
+		var dd_sq: float = cam_pos.distance_squared_to(omni.global_position)
+		if dd_sq > dusk_cull_sq:
+			omni.visible = false
+			omni.light_energy = 0.0
+			continue
+		var dd_fade: float = 1.0 - smoothstep(dusk_fade_lo, _dusk_light_cull_m, sqrt(dd_sq))
+		var base_e: float = float(omni.get_meta("base_energy", 2.6))
+		omni.visible = true
+		omni.light_energy = base_e * lerpf(0.0, 1.15, lamp_t) * dd_fade
 	if _parent_world != null and _parent_world.has_method("set_night_window_factor"):
 		_parent_world.call("set_night_window_factor", night_factor)
 	if _parent_world != null and _parent_world.has_method("set_road_lamp_factor"):
 		var mist_boost: float = 1.35 if (GameState.weather_mode in ["mist", "rain", "storm"]) else 1.0
 		_parent_world.call("set_road_lamp_factor", lamp_t, mist_boost)
 	var t_now_s: float = float(Time.get_ticks_msec()) * 0.001
+	var road_cull_sq: float = _road_light_cull_m * _road_light_cull_m
+	var road_fade_lo: float = maxf(0.0, _road_light_cull_m - 50.0)
 	for rnode: Node in get_tree().get_nodes_in_group("road_spot_lights"):
 		var sl: SpotLight3D = rnode as SpotLight3D
 		if sl == null:
@@ -498,11 +521,11 @@ func _apply_atmosphere() -> void:
 			sl.light_energy = 0.0
 			continue
 		var d_sq: float = cam_pos.distance_squared_to(sl.global_position)
-		if d_sq > 145.0 * 145.0:
+		if d_sq > road_cull_sq:
 			sl.visible = false
 			sl.light_energy = 0.0
 			continue
-		var d_fade: float = 1.0 - smoothstep(95.0, 145.0, sqrt(d_sq))
+		var d_fade: float = 1.0 - smoothstep(road_fade_lo, _road_light_cull_m, sqrt(d_sq))
 		var base_se: float = float(sl.get_meta("base_energy", 5.8))
 		var flk: float = 1.0
 		if sl.has_meta("flicker_seed"):
@@ -655,17 +678,21 @@ func _apply_atmosphere() -> void:
 	env.adjustment_saturation = lerpf(1.22, 1.12, highland_t * 0.75) * (0.86 if GameState.weather_mode == "storm" else (0.90 if GameState.weather_mode == "rain" else 1.0))
 	env.adjustment_contrast = lerpf(1.06, 1.09, highland_t)
 	env.adjustment_brightness = lerpf(1.00, 0.98, night_factor * 0.40)
+	env.ssao_enabled = _ssao_preset_enabled
 	if env.ssao_enabled:
-		env.ssao_intensity = lerpf(1.45, 0.65, deep_night)
+		env.ssao_intensity = lerpf(1.45, 0.65, deep_night) * _ssao_preset_scale
+	env.ssil_enabled = _ssil_preset_enabled
 	if env.ssil_enabled:
 		env.ssil_intensity = lerpf(0.85, 0.15, deep_night)
 
 	# Synchronized drifting cloud shadows across terrain, road, architecture & foliage
+	var cloud_sh_str: float = clampf(sun_up * weather_dim * sin(clampf(cloud_cov, 0.0, 1.0) * PI), 0.0, 1.0) * 0.36 * (1.0 - night_factor)
 	if _parent_world != null and _parent_world.has_method("set_cloud_shadow_params"):
-		var cloud_sh_str: float = clampf(sun_up * weather_dim * sin(clampf(cloud_cov, 0.0, 1.0) * PI), 0.0, 1.0) * 0.36 * (1.0 - night_factor)
 		var cloud_sh_tint: Color = Color(0.72, 0.82, 0.98).lerp(Color(0.84, 0.78, 0.86), golden * 0.55)
 		var sun_back_scale: float = clampf(sun_up * (1.0 - night_factor), 0.0, 1.0)
 		_parent_world.call("set_cloud_shadow_params", cloud_sh_str, cloud_cov, cloud_sh_tint, sun_back_scale)
+	if _parent_world != null and _parent_world.has_method("update_living_nature"):
+		_parent_world.call("update_living_nature", cam_pos, h, GameState.weather_mode, lamp_t, cloud_cov, cloud_sh_str)
 
 	# Base exponential fog dialed low so Aerial Perspective V2 owns depth cleanly
 	# (Keep fog_aerial_perspective >= 0.48 per project contract!)
@@ -698,6 +725,7 @@ func _apply_atmosphere() -> void:
 	env.fog_sun_scatter = lerpf(0.24, 0.14, highland_t) * (1.0 - night_factor * 0.90)
 
 	# Forward+ Volumetric Fog God Rays (subtle shafts only; no orange soup!)
+	env.volumetric_fog_enabled = _vol_fog_preset_enabled
 	if env.volumetric_fog_enabled:
 		var vol_w_mult: float = 1.0
 		if GameState.weather_mode == "mist":
@@ -712,10 +740,12 @@ func _apply_atmosphere() -> void:
 		env.volumetric_fog_sky_affect = 0.0
 
 	# Low-valley 3D-noise FogVolume hugging ditches/valleys below road eye level
+	if _valley_fog_vol != null:
+		_valley_fog_vol.visible = _valley_mist_preset_enabled
 	if _valley_fog_mat != null:
-		var v_dens: float = lerpf(0.012, 0.028, highland_t) * (1.0 - clim_canyon * 0.85) * (1.55 if GameState.weather_mode == "mist" else 1.0) * (1.0 - deep_night)
-		if deep_night > 0.85:
-			v_dens = 0.0
+		var v_dens: float = 0.0
+		if _valley_mist_preset_enabled and deep_night <= 0.85:
+			v_dens = lerpf(0.012, 0.028, highland_t) * (1.0 - clim_canyon * 0.85) * (1.55 if GameState.weather_mode == "mist" else 1.0) * (1.0 - deep_night)
 		_valley_fog_mat.density = v_dens
 		_valley_fog_mat.albedo = hor_col.lerp(Color(0.94, 0.96, 0.98), 0.35)
 
@@ -782,3 +812,24 @@ func _apply_atmosphere() -> void:
 			omat.set_shader_parameter("sun_color", sun_col_eff)
 			omat.set_shader_parameter("sky_horizon_color", fog_tint.lerp(hor_col, 0.65))
 			omat.set_shader_parameter("sky_zenith_color", top_col)
+
+
+func apply_graphics_preset(cfg: Dictionary) -> void:
+	_road_light_cull_m = float(cfg.get("road_light_cull", 145.0))
+	_dusk_light_cull_m = float(cfg.get("dusk_light_cull", 160.0))
+	_ssao_preset_enabled = bool(cfg.get("ssao", true))
+	_ssao_preset_scale = clampf(float(cfg.get("ssao_scale", 1.0)), 0.0, 1.0)
+	_ssil_preset_enabled = bool(cfg.get("ssil", true))
+	_vol_fog_preset_enabled = bool(cfg.get("volumetric_fog", true))
+	_valley_mist_preset_enabled = bool(cfg.get("valley_mist", true))
+	if _sun_light != null:
+		_sun_light.directional_shadow_mode = int(cfg.get("shadow_mode", DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS)) as DirectionalLight3D.ShadowMode
+		_sun_light.directional_shadow_max_distance = float(cfg.get("shadow_dist", 190.0))
+	if _world_env != null and _world_env.environment != null:
+		var env: Environment = _world_env.environment
+		env.ssao_enabled = _ssao_preset_enabled
+		env.ssil_enabled = _ssil_preset_enabled
+		env.volumetric_fog_enabled = _vol_fog_preset_enabled
+	if _valley_fog_vol != null:
+		_valley_fog_vol.visible = _valley_mist_preset_enabled
+	_apply_atmosphere()

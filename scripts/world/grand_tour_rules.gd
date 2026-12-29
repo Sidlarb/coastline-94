@@ -1202,132 +1202,19 @@ func _generate_next_chunk() -> void:
 	else:
 		_chunks_since_fork += 1
 
-	# Grand Tour hazards & scenic pullouts on non-stop chunks
+	# Keep roadbed clean (no arcade/lane-blocking obstacles); spawn sparse off-road scenic laybys only
 	var hazards: Array[Dictionary] = []
-	if not wants_stop and not is_finish_chunk and not has_set_piece and idx >= 1:
-		var h_count: int = 2 if (surface == "dirt" or biome == "twin_peaks_woods" or biome == "alpine_pass") else 1
-		if is_expedition_mode() and idx >= 2 and not is_bridge and not is_tunnel and town_kind.is_empty():
-			h_count = 2
-		var h_types: Array[String] = ["pothole_cluster", "rockslide", "fallen_log", "broken_traffic", "scenic_pullout"]
-		if is_expedition_mode() and idx >= 2 and not is_bridge and not is_tunnel and town_kind.is_empty():
-			match sub_zone_id:
-				"aegean_olive_villages":
-					h_types = ["washboard_corrugation", "broken_traffic", "pothole_cluster", "rockslide"]
-				"aegean_cliff_balcony":
-					h_types = ["landslide_pinch", "washboard_corrugation", "rockslide", "broken_traffic"]
-				"aegean_limestone_creek":
-					h_types = ["washboard_corrugation", "rockslide", "landslide_pinch", "pothole_cluster"]
-				"canyon_desert_flats":
-					h_types = ["washboard_corrugation", "broken_traffic", "pothole_cluster", "sand_drift"]
-				"canyon_slot_narrows":
-					h_types = ["landslide_pinch", "rockslide", "washboard_corrugation"]
-				"canyon_red_wash":
-					h_types = ["sand_drift", "sand_drift", "washboard_corrugation", "rockslide"]
-				"woods_autumn_foothills":
-					h_types = ["washboard_corrugation", "mud_bog", "fallen_log", "broken_traffic"]
-				"woods_deep_redwoods":
-					h_types = ["mud_bog", "mud_bog", "water_ford", "fallen_log", "washboard_corrugation"]
-				"woods_misty_creek_climb":
-					h_types = ["water_ford", "mud_bog", "fallen_log", "washboard_corrugation"]
-				"alpine_timberline_climb":
-					h_types = ["washboard_corrugation", "rockslide", "landslide_pinch", "pothole_cluster"]
-				"alpine_slate_summit":
-					h_types = ["landslide_pinch", "landslide_pinch", "rockslide", "washboard_corrugation"]
-				"alpine_descent_gorge":
-					h_types = ["landslide_pinch", "washboard_corrugation", "rockslide", "pothole_cluster"]
-				"lagoon_reed_estuary":
-					h_types = ["water_ford", "sand_drift", "washboard_corrugation", "pothole_cluster"]
-				"lagoon_timber_causeway":
-					h_types = ["water_ford", "sand_drift", "pothole_cluster"]
-				"lagoon_cape_headland":
-					h_types = ["sand_drift", "washboard_corrugation", "rockslide", "pothole_cluster"]
-				_:
-					match biome:
-						"aegean_coast":
-							h_types = ["landslide_pinch", "washboard_corrugation", "rockslide", "broken_traffic", "pothole_cluster"]
-						"terracotta_canyon":
-							h_types = ["sand_drift", "landslide_pinch", "washboard_corrugation", "rockslide", "broken_traffic"]
-						"twin_peaks_woods":
-							h_types = ["mud_bog", "water_ford", "washboard_corrugation", "fallen_log", "pothole_cluster"]
-						"autumn_orchard":
-							h_types = ["mud_bog", "washboard_corrugation", "fallen_log", "broken_traffic"]
-						"alpine_pass":
-							h_types = ["landslide_pinch", "washboard_corrugation", "rockslide", "pothole_cluster"]
-						"coastal_lagoon":
-							h_types = ["water_ford", "sand_drift", "washboard_corrugation", "pothole_cluster"]
-		elif idx >= 3 and not is_bridge and not is_tunnel and town_kind.is_empty():
-			match biome:
-				"twin_peaks_woods":
-					h_types = ["mud_bog", "mud_bog", "water_ford", "water_ford", "fallen_log", "pothole_cluster", "scenic_pullout"]
-				"autumn_orchard":
-					h_types = ["mud_bog", "mud_bog", "pothole_cluster", "fallen_log", "broken_traffic", "scenic_pullout"]
-				"terracotta_canyon":
-					h_types = ["landslide_pinch", "landslide_pinch", "rockslide", "pothole_cluster", "broken_traffic", "scenic_pullout"]
-				"alpine_pass":
-					h_types = ["landslide_pinch", "landslide_pinch", "rockslide", "pothole_cluster", "scenic_pullout"]
-				"coastal_lagoon":
-					if idx >= 4:
-						h_types = ["water_ford", "pothole_cluster"]
-					else:
-						h_types = ["pothole_cluster"]
-				"aegean_coast":
-					h_types = ["pothole_cluster", "broken_traffic", "rockslide", "scenic_pullout"]
-		var spawned_road_span: bool = false
-		var used_h_dists: Array[float] = []
-		for hi: int in range(h_count):
-			var h_kind: String = h_types[rng.randi_range(0, h_types.size() - 1)]
-			if idx == 1 and hi == 0:
-				h_kind = "scenic_pullout"
-			if h_kind in ["mud_bog", "water_ford", "landslide_pinch", "sand_drift", "washboard_corrugation"]:
-				if spawned_road_span:
-					h_kind = "pothole_cluster"
-				else:
-					spawned_road_span = true
-			if (is_bridge or biome == "coastal_lagoon") and (h_kind == "scenic_pullout" or h_kind == "rockslide" or h_kind == "fallen_log" or h_kind == "broken_traffic" or h_kind == "mud_bog" or h_kind == "landslide_pinch"):
-				h_kind = "pothole_cluster"
-			if (is_bridge or is_tunnel or vignette_kind == "woods_covered_bridge") and (h_kind == "mud_bog" or h_kind == "water_ford" or h_kind == "landslide_pinch" or h_kind == "sand_drift" or h_kind == "washboard_corrugation"):
-				h_kind = "pothole_cluster"
-			var h_dist: float = chunk_len * (0.34 if hi == 0 else 0.68) + rng.randf_range(-16.0, 16.0)
-			if not town_kind.is_empty() and absf(h_dist - town_dist_m) < 42.0:
-				h_dist = chunk_len * 0.18
-			# Slope-Checked Water Ford Guard: NEVER spawn a creek crossing on a sloped hill!
-			if h_kind == "water_ford":
-				var best_fd: float = h_dist
-				var best_dy: float = 999.0
-				for cu_f: float in [0.30, 0.44, 0.56, 0.68]:
-					var cand_d: float = chunk_len * cu_f
-					if not town_kind.is_empty() and absf(cand_d - town_dist_m) < 42.0:
-						continue
-					var near_other: bool = false
-					for ud_h: float in used_h_dists:
-						if absf(cand_d - ud_h) < 38.0:
-							near_other = true
-							break
-					if near_other:
-						continue
-					var y_lo: float = curve.sample_baked(maxf(0.0, cand_d - 9.0)).y
-					var y_hi: float = curve.sample_baked(minf(chunk_len, cand_d + 9.0)).y
-					var dy_f: float = absf(y_hi - y_lo)
-					if dy_f < best_dy:
-						best_dy = dy_f
-						best_fd = cand_d
-				if best_dy <= 0.45:
-					h_dist = best_fd
-				else:
-					if biome in ["twin_peaks_woods", "autumn_orchard"]:
-						h_kind = "mud_bog"
-					else:
-						h_kind = "washboard_corrugation"
-			var h_side: float = 1.0 if rng.randf() > 0.45 else -1.0
-			var salv_list: Array[String] = ["fuel_stash", "cash_tin", "supply_crate", "repair_kit"]
-			var final_d: float = clampf(h_dist, 48.0, chunk_len - 48.0)
-			used_h_dists.append(final_d)
-			hazards.append({
-				"kind": h_kind,
-				"dist_m": final_d,
-				"side": h_side,
-				"salvage_kind": salv_list[rng.randi_range(0, salv_list.size() - 1)]
-			})
+	var can_pullout: bool = (not wants_stop) and (not is_finish_chunk) and (not has_set_piece) and (not is_bridge) and (not is_tunnel) and town_kind.is_empty() and biome != "coastal_lagoon"
+	if can_pullout and (idx == 1 or (idx >= 5 and idx % 5 == 0)):
+		var h_dist: float = clampf(chunk_len * 0.42 + rng.randf_range(-18.0, 18.0), 48.0, chunk_len - 48.0)
+		var h_side: float = 1.0 if rng.randf() > 0.45 else -1.0
+		var salv_list: Array[String] = ["fuel_stash", "cash_tin", "supply_crate", "repair_kit"]
+		hazards.append({
+			"kind": "scenic_pullout",
+			"dist_m": h_dist,
+			"side": h_side,
+			"salvage_kind": salv_list[rng.randi_range(0, salv_list.size() - 1)]
+		})
 
 	# Exact 0.5 km roadside milestone markers
 	var km_markers: Array[Dictionary] = []

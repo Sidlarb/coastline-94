@@ -7,6 +7,16 @@ extends RefCounted
 
 const LAMP_CONE_SHADER: Shader = preload("res://resources/shaders/lamp_light_cone.gdshader")
 
+const ENV_LAMP_COBRA_A_PATH: String = "res://assets/models/env_lamp_cobra_a.glb"
+const ENV_LAMP_UTILITY_B_PATH: String = "res://assets/models/env_lamp_utility_b.glb"
+const ENV_LAMP_TIMBER_C_PATH: String = "res://assets/models/env_lamp_timber_c.glb"
+const ENV_LAMP_BOLLARD_C_PATH: String = "res://assets/models/env_lamp_bollard_c.glb"
+const ENV_SIGN_CHEVRON_PATH: String = "res://assets/models/env_sign_chevron.glb"
+const ENV_SIGN_DIAMOND_PATH: String = "res://assets/models/env_sign_diamond.glb"
+const ENV_SIGN_SPEED_PATH: String = "res://assets/models/env_sign_speed.glb"
+const ENV_SIGN_HIGHWAY_PATH: String = "res://assets/models/env_sign_highway.glb"
+const ENV_DELINEATOR_POST_PATH: String = "res://assets/models/env_delineator_post.glb"
+
 # Shared hardware & pole materials
 var _mat_steel: StandardMaterial3D
 var _mat_concrete: StandardMaterial3D
@@ -61,6 +71,20 @@ var _bollard_slit_mesh: BoxMesh
 var _delin_post_mesh: BoxMesh
 var _delin_band_mesh: BoxMesh
 var _sign_post_mesh: CylinderMesh
+
+# Cached Blender glTF 2.0 road furniture ArrayMeshes (with emissive lens/slit mats bound)
+var _glb_lamp_a: ArrayMesh = null
+var _glb_lamp_b: ArrayMesh = null
+var _glb_lamp_c: ArrayMesh = null
+var _glb_bollard_c: ArrayMesh = null
+var _glb_sign_chevron: ArrayMesh = null
+var _glb_sign_diamond: ArrayMesh = null
+var _glb_sign_speed: ArrayMesh = null
+var _glb_sign_highway: ArrayMesh = null
+var _glb_delineator: ArrayMesh = null
+
+var _vis_scale: float = 1.0
+var _cur_buckets: Dictionary = {}
 
 
 func init_materials() -> void:
@@ -131,8 +155,11 @@ func init_materials() -> void:
 	_mat_delin_red.roughness = 0.35
 
 	_cone_mesh_a = _build_open_cone_mesh(0.22, 3.2, 7.4, 14)
+	_cone_mesh_a.surface_set_material(0, _mat_cone_a)
 	_cone_mesh_b = _build_open_cone_mesh(0.18, 2.8, 6.6, 14)
+	_cone_mesh_b.surface_set_material(0, _mat_cone_b)
 	_cone_mesh_c = _build_open_cone_mesh(0.16, 2.4, 4.6, 12)
+	_cone_mesh_c.surface_set_material(0, _mat_cone_c)
 
 	# Type A meshes (Classic Cobra-Head, 8.4m)
 	_mast_a_mesh = CylinderMesh.new()
@@ -200,7 +227,101 @@ func init_materials() -> void:
 	_sign_post_mesh.height = 2.6
 	_sign_post_mesh.radial_segments = 6
 
+	_glb_lamp_a = _load_env_glb_mesh(ENV_LAMP_COBRA_A_PATH)
+	_glb_lamp_b = _load_env_glb_mesh(ENV_LAMP_UTILITY_B_PATH)
+	_glb_lamp_c = _load_env_glb_mesh(ENV_LAMP_TIMBER_C_PATH)
+	_glb_bollard_c = _load_env_glb_mesh(ENV_LAMP_BOLLARD_C_PATH)
+	_glb_sign_chevron = _load_env_glb_mesh(ENV_SIGN_CHEVRON_PATH)
+	_glb_sign_diamond = _load_env_glb_mesh(ENV_SIGN_DIAMOND_PATH)
+	_glb_sign_speed = _load_env_glb_mesh(ENV_SIGN_SPEED_PATH)
+	_glb_sign_highway = _load_env_glb_mesh(ENV_SIGN_HIGHWAY_PATH)
+	_glb_delineator = _load_env_glb_mesh(ENV_DELINEATOR_POST_PATH)
+
 	set_night_lamp_factor(0.0, 1.0)
+
+
+func _load_env_glb_mesh(res_path: String) -> ArrayMesh:
+	if not ResourceLoader.exists(res_path):
+		return null
+	var packed: PackedScene = load(res_path) as PackedScene
+	if packed == null:
+		return null
+	var root: Node = packed.instantiate()
+	if root == null:
+		return null
+	var collected: Array[Dictionary] = []
+	_collect_glb_meshes(root, Transform3D.IDENTITY, collected)
+	if collected.is_empty():
+		root.free()
+		return null
+	var out_mesh: ArrayMesh = ArrayMesh.new()
+	for entry: Dictionary in collected:
+		var src_mi: MeshInstance3D = entry["mi"] as MeshInstance3D
+		var local_xf: Transform3D = entry["xf"] as Transform3D
+		var src_mesh: Mesh = src_mi.mesh
+		if src_mesh == null:
+			continue
+		var norm_basis: Basis = local_xf.basis.inverse().transposed()
+		for si: int in range(src_mesh.get_surface_count()):
+			if src_mesh is ArrayMesh and (src_mesh as ArrayMesh).surface_get_primitive_type(si) != Mesh.PRIMITIVE_TRIANGLES:
+				continue
+			var arrays: Array = src_mesh.surface_get_arrays(si)
+			if arrays.is_empty():
+				continue
+			if local_xf != Transform3D.IDENTITY:
+				var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+				for vi: int in range(verts.size()):
+					verts[vi] = local_xf * verts[vi]
+				arrays[Mesh.ARRAY_VERTEX] = verts
+				if arrays[Mesh.ARRAY_NORMAL] != null:
+					var norms: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL] as PackedVector3Array
+					for ni: int in range(norms.size()):
+						norms[ni] = (norm_basis * norms[ni]).normalized()
+					arrays[Mesh.ARRAY_NORMAL] = norms
+			var orig_mat: Material = src_mi.get_surface_override_material(si)
+			if orig_mat == null:
+				orig_mat = src_mesh.surface_get_material(si)
+			var bound_mat: Material = _resolve_env_surface_mat(orig_mat)
+			var s_idx: int = out_mesh.get_surface_count()
+			out_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			if bound_mat != null:
+				out_mesh.surface_set_material(s_idx, bound_mat)
+	root.free()
+	return out_mesh if out_mesh.get_surface_count() > 0 else null
+
+
+func _collect_glb_meshes(node: Node, parent_xf: Transform3D, out_list: Array[Dictionary]) -> void:
+	var cur_xf: Transform3D = parent_xf
+	if node is Node3D:
+		cur_xf = parent_xf * (node as Node3D).transform
+	if node is MeshInstance3D:
+		out_list.append({"mi": node as MeshInstance3D, "xf": cur_xf})
+	for child: Node in node.get_children():
+		_collect_glb_meshes(child, cur_xf, out_list)
+
+
+func _resolve_env_surface_mat(orig_mat: Material) -> Material:
+	if orig_mat == null:
+		return null
+	var m_name: String = orig_mat.resource_name
+	if m_name.begins_with("Mat_LampLens_A"):
+		return _mat_bulb_a
+	if m_name.begins_with("Mat_LampLens_B"):
+		return _mat_bulb_b
+	if m_name.begins_with("Mat_LampLens_C"):
+		return _mat_bulb_c
+	if m_name.begins_with("Mat_BollardSlit"):
+		return _mat_bollard_slit
+	if m_name.begins_with("Mat_DelinRed"):
+		return _mat_delin_red
+	return orig_mat
+
+
+func _make_glb_mi(mesh: ArrayMesh) -> MeshInstance3D:
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
 
 
 func _make_emissive_bulb(albedo: Color, emit_col: Color) -> StandardMaterial3D:
@@ -293,66 +414,142 @@ func _add_road_spot(parent: Node3D, pos: Vector3, col: Color, range_m: float, an
 	parent.add_child(sl)
 
 
+func set_vis_scale(v: float) -> void:
+	_vis_scale = clampf(v, 0.35, 1.25)
+
+
+func _add_mm_tf(pool_name: String, xf: Transform3D) -> void:
+	if not _cur_buckets.has(pool_name):
+		_cur_buckets[pool_name] = [] as Array[Transform3D]
+	(_cur_buckets[pool_name] as Array[Transform3D]).append(xf)
+
+
+func _flush_mm_buckets(parent: Node3D) -> void:
+	var pool_specs: Array[Array] = [
+		["MM_LampA", _glb_lamp_a, 420.0],
+		["MM_LampB", _glb_lamp_b, 420.0],
+		["MM_LampC", _glb_lamp_c, 420.0],
+		["MM_ConeA", _cone_mesh_a, 420.0],
+		["MM_ConeB", _cone_mesh_b, 420.0],
+		["MM_ConeC", _cone_mesh_c, 420.0],
+		["MM_BollardC", _glb_bollard_c, 185.0],
+		["MM_Delineator", _glb_delineator, 185.0],
+		["MM_SignChevron", _glb_sign_chevron, 260.0],
+		["MM_SignDiamond", _glb_sign_diamond, 260.0],
+		["MM_SignSpeed", _glb_sign_speed, 260.0],
+		["MM_SignHighway", _glb_sign_highway, 260.0]
+	]
+	for spec: Array in pool_specs:
+		var p_name: String = str(spec[0])
+		if not _cur_buckets.has(p_name):
+			continue
+		var tfs: Array[Transform3D] = _cur_buckets[p_name] as Array[Transform3D]
+		var mesh: Mesh = spec[1] as Mesh
+		if tfs.is_empty() or mesh == null:
+			continue
+		var base_vis: float = float(spec[2])
+		var mm: MultiMesh = MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh
+		mm.instance_count = tfs.size()
+		for i: int in range(tfs.size()):
+			mm.set_instance_transform(i, tfs[i])
+		var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
+		mmi.name = p_name
+		mmi.multimesh = mm
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.set_meta("base_vis_range", base_vis)
+		mmi.visibility_range_end = base_vis * _vis_scale
+		mmi.visibility_range_end_margin = minf(24.0, base_vis * 0.14)
+		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		mmi.add_to_group("gt_decor_lod")
+		parent.add_child(mmi)
+	_cur_buckets.clear()
+
+
 func _spawn_lamp_type_a(parent: Node3D, ground_pos: Vector3, fwd: Vector3, right: Vector3, side: float, flicker_seed: float) -> void:
-	var lamp: Node3D = Node3D.new()
-	lamp.position = ground_pos
-	lamp.rotation.y = atan2(-fwd.x, -fwd.z)
-	parent.add_child(lamp)
-	# Local -X projects inward when side > 0, +X when side < 0
-	var in_x: float = -side
-	lamp.add_child(_make_mi(_mast_a_mesh, _mat_steel, Vector3(0.0, 4.0, 0.0)))
-	# 3-segment curved gooseneck arm reaching ~2.4m over the road
-	lamp.add_child(_make_mi(_arm_a_mesh, _mat_steel, Vector3(in_x * 0.42, 7.82, 0.0), Vector3(0.0, 0.0, -in_x * 0.55)))
-	lamp.add_child(_make_mi(_arm_a_mesh, _mat_steel, Vector3(in_x * 1.18, 8.20, 0.0), Vector3(0.0, 0.0, -in_x * 0.22)))
-	lamp.add_child(_make_mi(_arm_a_mesh, _mat_steel, Vector3(in_x * 1.98, 8.32, 0.0)))
-	var hx: float = in_x * 2.42
-	lamp.add_child(_make_mi(_head_a_mesh, _mat_housing, Vector3(hx, 8.26, 0.0)))
-	lamp.add_child(_make_mi(_lens_a_mesh, _mat_bulb_a, Vector3(hx, 8.16, 0.0)))
-	lamp.add_child(_make_mi(_cone_mesh_a, _mat_cone_a, Vector3(hx, 8.14, 0.0)))
-	_add_road_spot(lamp, Vector3(hx, 7.95, 0.0), Color(1.0, 0.64, 0.24), 28.0, 58.0, 12.5, flicker_seed)
+	if _glb_lamp_a != null:
+		# Blender lamps project along Godot +X; rotate by PI on right side (side > 0) so arm reaches inward
+		var yaw: float = atan2(-fwd.x, -fwd.z) + (PI if side > 0.0 else 0.0)
+		var xf: Transform3D = Transform3D(Basis(Vector3.UP, yaw), ground_pos)
+		_add_mm_tf("MM_LampA", xf)
+		_add_mm_tf("MM_ConeA", xf * Transform3D(Basis.IDENTITY, Vector3(2.42, 8.14, 0.0)))
+		_add_road_spot(parent, xf * Vector3(2.42, 7.95, 0.0), Color(1.0, 0.64, 0.24), 28.0, 58.0, 12.5, flicker_seed)
+	else:
+		var lamp: Node3D = Node3D.new()
+		lamp.position = ground_pos
+		lamp.rotation.y = atan2(-fwd.x, -fwd.z)
+		parent.add_child(lamp)
+		var in_x: float = -side
+		lamp.add_child(_make_mi(_mast_a_mesh, _mat_steel, Vector3(0.0, 4.0, 0.0)))
+		lamp.add_child(_make_mi(_arm_a_mesh, _mat_steel, Vector3(in_x * 0.42, 7.82, 0.0), Vector3(0.0, 0.0, -in_x * 0.55)))
+		lamp.add_child(_make_mi(_arm_a_mesh, _mat_steel, Vector3(in_x * 1.18, 8.20, 0.0), Vector3(0.0, 0.0, -in_x * 0.22)))
+		lamp.add_child(_make_mi(_arm_a_mesh, _mat_steel, Vector3(in_x * 1.98, 8.32, 0.0)))
+		var hx: float = in_x * 2.42
+		lamp.add_child(_make_mi(_head_a_mesh, _mat_housing, Vector3(hx, 8.26, 0.0)))
+		lamp.add_child(_make_mi(_lens_a_mesh, _mat_bulb_a, Vector3(hx, 8.16, 0.0)))
+		lamp.add_child(_make_mi(_cone_mesh_a, _mat_cone_a, Vector3(hx, 8.14, 0.0)))
+		_add_road_spot(lamp, Vector3(hx, 7.95, 0.0), Color(1.0, 0.64, 0.24), 28.0, 58.0, 12.5, flicker_seed)
 	var _unused_r: Vector3 = right
 
 
 func _spawn_lamp_type_b(parent: Node3D, ground_pos: Vector3, fwd: Vector3, side: float, flicker_seed: float) -> void:
-	var lamp: Node3D = Node3D.new()
-	lamp.position = ground_pos
-	lamp.rotation.y = atan2(-fwd.x, -fwd.z)
-	parent.add_child(lamp)
-	var in_x: float = -side
-	lamp.add_child(_make_mi(_pole_b_mesh, _mat_concrete, Vector3(0.0, 3.7, 0.0)))
-	lamp.add_child(_make_mi(_cross_b_mesh, _mat_timber, Vector3(0.0, 7.05, 0.0)))
-	# Angled rural bracket arm projecting ~1.8m
-	lamp.add_child(_make_mi(_arm_b_mesh, _mat_steel, Vector3(in_x * 0.92, 6.45, 0.0), Vector3(0.0, 0.0, -in_x * 0.24)))
-	var hx: float = in_x * 1.82
-	lamp.add_child(_make_mi(_head_b_mesh, _mat_housing, Vector3(hx, 6.72, 0.0)))
-	lamp.add_child(_make_mi(_lens_b_mesh, _mat_bulb_b, Vector3(hx, 6.60, 0.0)))
-	lamp.add_child(_make_mi(_cone_mesh_b, _mat_cone_b, Vector3(hx, 6.58, 0.0)))
-	_add_road_spot(lamp, Vector3(hx, 6.40, 0.0), Color(1.0, 0.80, 0.56), 24.0, 60.0, 10.0, flicker_seed)
+	if _glb_lamp_b != null:
+		var yaw: float = atan2(-fwd.x, -fwd.z) + (PI if side > 0.0 else 0.0)
+		var xf: Transform3D = Transform3D(Basis(Vector3.UP, yaw), ground_pos)
+		_add_mm_tf("MM_LampB", xf)
+		_add_mm_tf("MM_ConeB", xf * Transform3D(Basis.IDENTITY, Vector3(1.82, 6.58, 0.0)))
+		_add_road_spot(parent, xf * Vector3(1.82, 6.40, 0.0), Color(1.0, 0.80, 0.56), 24.0, 60.0, 10.0, flicker_seed)
+	else:
+		var lamp: Node3D = Node3D.new()
+		lamp.position = ground_pos
+		lamp.rotation.y = atan2(-fwd.x, -fwd.z)
+		parent.add_child(lamp)
+		var in_x: float = -side
+		lamp.add_child(_make_mi(_pole_b_mesh, _mat_concrete, Vector3(0.0, 3.7, 0.0)))
+		lamp.add_child(_make_mi(_cross_b_mesh, _mat_timber, Vector3(0.0, 7.05, 0.0)))
+		lamp.add_child(_make_mi(_arm_b_mesh, _mat_steel, Vector3(in_x * 0.92, 6.45, 0.0), Vector3(0.0, 0.0, -in_x * 0.24)))
+		var hx: float = in_x * 1.82
+		lamp.add_child(_make_mi(_head_b_mesh, _mat_housing, Vector3(hx, 6.72, 0.0)))
+		lamp.add_child(_make_mi(_lens_b_mesh, _mat_bulb_b, Vector3(hx, 6.60, 0.0)))
+		lamp.add_child(_make_mi(_cone_mesh_b, _mat_cone_b, Vector3(hx, 6.58, 0.0)))
+		_add_road_spot(lamp, Vector3(hx, 6.40, 0.0), Color(1.0, 0.80, 0.56), 24.0, 60.0, 10.0, flicker_seed)
 
 
 func _spawn_lamp_type_c(parent: Node3D, ground_pos: Vector3, fwd: Vector3, side: float, flicker_seed: float) -> void:
-	var lamp: Node3D = Node3D.new()
-	lamp.position = ground_pos
-	lamp.rotation.y = atan2(-fwd.x, -fwd.z)
-	parent.add_child(lamp)
-	var in_x: float = -side
-	lamp.add_child(_make_mi(_post_c_mesh, _mat_timber, Vector3(0.0, 2.7, 0.0)))
-	lamp.add_child(_make_mi(_beam_c_mesh, _mat_timber, Vector3(in_x * 0.68, 4.98, 0.0)))
-	lamp.add_child(_make_mi(_brace_c_mesh, _mat_timber, Vector3(in_x * 0.42, 4.62, 0.0), Vector3(0.0, 0.0, -in_x * 0.78)))
-	var hx: float = in_x * 1.28
-	lamp.add_child(_make_mi(_shade_c_mesh, _mat_enamel_green, Vector3(hx, 4.74, 0.0)))
-	lamp.add_child(_make_mi(_bulb_c_mesh, _mat_bulb_c, Vector3(hx, 4.62, 0.0)))
-	lamp.add_child(_make_mi(_cone_mesh_c, _mat_cone_c, Vector3(hx, 4.60, 0.0)))
-	_add_road_spot(lamp, Vector3(hx, 4.46, 0.0), Color(1.0, 0.72, 0.34), 20.0, 58.0, 8.5, flicker_seed)
+	if _glb_lamp_c != null:
+		var yaw: float = atan2(-fwd.x, -fwd.z) + (PI if side > 0.0 else 0.0)
+		var xf: Transform3D = Transform3D(Basis(Vector3.UP, yaw), ground_pos)
+		_add_mm_tf("MM_LampC", xf)
+		_add_mm_tf("MM_ConeC", xf * Transform3D(Basis.IDENTITY, Vector3(1.28, 4.60, 0.0)))
+		_add_road_spot(parent, xf * Vector3(1.28, 4.46, 0.0), Color(1.0, 0.72, 0.34), 20.0, 58.0, 8.5, flicker_seed)
+	else:
+		var lamp: Node3D = Node3D.new()
+		lamp.position = ground_pos
+		lamp.rotation.y = atan2(-fwd.x, -fwd.z)
+		parent.add_child(lamp)
+		var in_x: float = -side
+		lamp.add_child(_make_mi(_post_c_mesh, _mat_timber, Vector3(0.0, 2.7, 0.0)))
+		lamp.add_child(_make_mi(_beam_c_mesh, _mat_timber, Vector3(in_x * 0.68, 4.98, 0.0)))
+		lamp.add_child(_make_mi(_brace_c_mesh, _mat_timber, Vector3(in_x * 0.42, 4.62, 0.0), Vector3(0.0, 0.0, -in_x * 0.78)))
+		var hx: float = in_x * 1.28
+		lamp.add_child(_make_mi(_shade_c_mesh, _mat_enamel_green, Vector3(hx, 4.74, 0.0)))
+		lamp.add_child(_make_mi(_bulb_c_mesh, _mat_bulb_c, Vector3(hx, 4.62, 0.0)))
+		lamp.add_child(_make_mi(_cone_mesh_c, _mat_cone_c, Vector3(hx, 4.60, 0.0)))
+		_add_road_spot(lamp, Vector3(hx, 4.46, 0.0), Color(1.0, 0.72, 0.34), 20.0, 58.0, 8.5, flicker_seed)
 
 
 func _spawn_wood_bollard(parent: Node3D, ground_pos: Vector3, fwd: Vector3) -> void:
-	var b: Node3D = Node3D.new()
-	b.position = ground_pos
-	b.rotation.y = atan2(-fwd.x, -fwd.z)
-	parent.add_child(b)
-	b.add_child(_make_mi(_bollard_post_mesh, _mat_timber, Vector3(0.0, 0.50, 0.0)))
-	b.add_child(_make_mi(_bollard_slit_mesh, _mat_bollard_slit, Vector3(0.0, 0.76, 0.0)))
+	if _glb_bollard_c != null:
+		var yaw: float = atan2(-fwd.x, -fwd.z)
+		_add_mm_tf("MM_BollardC", Transform3D(Basis(Vector3.UP, yaw), ground_pos))
+	else:
+		var b: Node3D = Node3D.new()
+		b.position = ground_pos
+		b.rotation.y = atan2(-fwd.x, -fwd.z)
+		parent.add_child(b)
+		b.add_child(_make_mi(_bollard_post_mesh, _mat_timber, Vector3(0.0, 0.50, 0.0)))
+		b.add_child(_make_mi(_bollard_slit_mesh, _mat_bollard_slit, Vector3(0.0, 0.76, 0.0)))
 
 
 func populate_road_furniture(parent: Node3D, chunk: Dictionary, pen: Variant) -> void:
@@ -364,8 +561,10 @@ func populate_road_furniture(parent: Node3D, chunk: Dictionary, pen: Variant) ->
 	fur_root.name = "RoadFurniture"
 	parent.add_child(fur_root)
 
+	_cur_buckets.clear()
 	_populate_lamps_and_bollards(fur_root, chunk, pen, is_bridge)
 	_populate_road_signs(fur_root, chunk, pen, is_bridge)
+	_flush_mm_buckets(fur_root)
 
 
 func _populate_lamps_and_bollards(parent: Node3D, chunk: Dictionary, pen: Variant, is_bridge: bool) -> void:
@@ -598,9 +797,9 @@ func _populate_road_signs(parent: Node3D, chunk: Dictionary, pen: Variant, is_br
 		var line2: String = str(chunk.get("sub_zone_name", "")).to_upper()
 		if line2.is_empty():
 			line2 = biome.replace("_", " ").to_upper()
-		if line2.length() > 20:
-			line2 = line2.substr(0, 20)
-		var gd: float = 64.0
+		line2 = _format_highway_sub_line(line2, 20)
+		# Place midway between 45m utility poles (d = 20 + 45*k) to guarantee zero pole overlap
+		var gd: float = 87.0
 		if not _skip_near(gd, has_stop, stop_dist, has_town, town_dist, ford_dists):
 			var gp: Vector3 = curve.sample_baked(gd)
 			var gp1: Vector3 = curve.sample_baked(minf(c_len, gd + 2.0))
@@ -611,107 +810,148 @@ func _populate_road_signs(parent: Node3D, chunk: Dictionary, pen: Variant, is_br
 			_spawn_green_highway_sign(parent, gpos, gfwd, line1 + "\n" + line2)
 
 
+func _format_highway_sub_line(raw: String, max_len: int = 20) -> String:
+	var txt: String = raw.strip_edges()
+	if txt.length() <= max_len:
+		return txt
+	var amp_idx: int = txt.find(" & ")
+	if amp_idx > 0 and amp_idx <= max_len:
+		return txt.substr(0, amp_idx).strip_edges()
+	var cut: int = txt.rfind(" ", max_len)
+	if cut > 0:
+		return txt.substr(0, cut).strip_edges()
+	return txt.substr(0, max_len).strip_edges()
+
+
 func _spawn_chevron_sign(parent: Node3D, gpos: Vector3, fwd: Vector3, point_left: bool) -> void:
-	var n: Node3D = Node3D.new()
-	n.position = gpos
-	n.rotation.y = atan2(-fwd.x, -fwd.z)
-	parent.add_child(n)
-	n.add_child(_make_mi(_sign_post_mesh, _mat_steel, Vector3(0.0, 1.0, 0.0)))
-	var board_m: BoxMesh = BoxMesh.new()
-	board_m.size = Vector3(0.86, 0.62, 0.06)
-	n.add_child(_make_mi(board_m, _mat_sign_yellow, Vector3(0.0, 1.72, 0.0)))
+	var yaw: float = atan2(-fwd.x, -fwd.z)
+	var xf: Transform3D = Transform3D(Basis(Vector3.UP, yaw), gpos)
+	if _glb_sign_chevron != null:
+		_add_mm_tf("MM_SignChevron", xf)
+	else:
+		var n: Node3D = Node3D.new()
+		n.position = gpos
+		n.rotation.y = yaw
+		parent.add_child(n)
+		n.add_child(_make_mi(_sign_post_mesh, _mat_steel, Vector3(0.0, 1.0, 0.0)))
+		var board_m: BoxMesh = BoxMesh.new()
+		board_m.size = Vector3(0.86, 0.62, 0.06)
+		n.add_child(_make_mi(board_m, _mat_sign_yellow, Vector3(0.0, 1.72, 0.0)))
 	var lbl: Label3D = Label3D.new()
 	lbl.text = "<<<" if point_left else ">>>"
-	lbl.position = Vector3(0.0, 1.72, 0.04)
+	lbl.position = xf * Vector3(0.0, 1.72, 0.045)
+	lbl.rotation.y = yaw
 	lbl.pixel_size = 0.011
 	lbl.font_size = 42
 	lbl.shaded = true
 	lbl.modulate = Color(0.08, 0.08, 0.09)
 	lbl.outline_size = 0
 	lbl.no_depth_test = false
-	n.add_child(lbl)
+	parent.add_child(lbl)
 
 
 func _spawn_delineator(parent: Node3D, gpos: Vector3, fwd: Vector3) -> void:
-	var n: Node3D = Node3D.new()
-	n.position = gpos
-	n.rotation.y = atan2(-fwd.x, -fwd.z)
-	parent.add_child(n)
-	n.add_child(_make_mi(_delin_post_mesh, _mat_delin_white, Vector3(0.0, 0.50, 0.0)))
-	n.add_child(_make_mi(_delin_band_mesh, _mat_delin_red, Vector3(0.0, 0.84, 0.0)))
+	var yaw: float = atan2(-fwd.x, -fwd.z)
+	if _glb_delineator != null:
+		_add_mm_tf("MM_Delineator", Transform3D(Basis(Vector3.UP, yaw), gpos))
+	else:
+		var n: Node3D = Node3D.new()
+		n.position = gpos
+		n.rotation.y = yaw
+		parent.add_child(n)
+		n.add_child(_make_mi(_delin_post_mesh, _mat_delin_white, Vector3(0.0, 0.50, 0.0)))
+		n.add_child(_make_mi(_delin_band_mesh, _mat_delin_red, Vector3(0.0, 0.84, 0.0)))
 
 
 func _spawn_diamond_warning(parent: Node3D, gpos: Vector3, fwd: Vector3, text_val: String) -> void:
-	var n: Node3D = Node3D.new()
-	n.position = gpos
-	n.rotation.y = atan2(-fwd.x, -fwd.z)
-	parent.add_child(n)
-	n.add_child(_make_mi(_sign_post_mesh, _mat_steel, Vector3(0.0, 1.25, 0.0)))
-	var dm: BoxMesh = BoxMesh.new()
-	dm.size = Vector3(0.92, 0.92, 0.06)
-	n.add_child(_make_mi(dm, _mat_sign_yellow, Vector3(0.0, 2.35, 0.0), Vector3(0.0, 0.0, PI * 0.25)))
+	var yaw: float = atan2(-fwd.x, -fwd.z)
+	var xf: Transform3D = Transform3D(Basis(Vector3.UP, yaw), gpos)
+	if _glb_sign_diamond != null:
+		_add_mm_tf("MM_SignDiamond", xf)
+	else:
+		var n: Node3D = Node3D.new()
+		n.position = gpos
+		n.rotation.y = yaw
+		parent.add_child(n)
+		n.add_child(_make_mi(_sign_post_mesh, _mat_steel, Vector3(0.0, 1.25, 0.0)))
+		var dm: BoxMesh = BoxMesh.new()
+		dm.size = Vector3(0.92, 0.92, 0.06)
+		n.add_child(_make_mi(dm, _mat_sign_yellow, Vector3(0.0, 2.35, 0.0), Vector3(0.0, 0.0, PI * 0.25)))
 	var lbl: Label3D = Label3D.new()
 	lbl.text = text_val
-	lbl.position = Vector3(0.0, 2.35, 0.045)
+	lbl.position = xf * Vector3(0.0, 2.35, 0.045)
+	lbl.rotation.y = yaw
 	lbl.pixel_size = 0.0055
 	lbl.font_size = 34
 	lbl.shaded = true
 	lbl.modulate = Color(0.08, 0.08, 0.09)
 	lbl.outline_size = 0
-	n.add_child(lbl)
+	parent.add_child(lbl)
 
 
 func _spawn_speed_limit_sign(parent: Node3D, gpos: Vector3, fwd: Vector3, speed_kmh: int) -> void:
-	var n: Node3D = Node3D.new()
-	n.position = gpos
-	n.rotation.y = atan2(-fwd.x, -fwd.z)
-	parent.add_child(n)
-	n.add_child(_make_mi(_sign_post_mesh, _mat_steel, Vector3(0.0, 1.25, 0.0)))
-	var rim_m: CylinderMesh = CylinderMesh.new()
-	rim_m.top_radius = 0.48
-	rim_m.bottom_radius = 0.48
-	rim_m.height = 0.05
-	rim_m.radial_segments = 16
-	n.add_child(_make_mi(rim_m, _mat_sign_red, Vector3(0.0, 2.35, 0.0), Vector3(PI * 0.5, 0.0, 0.0)))
-	var face_m: CylinderMesh = CylinderMesh.new()
-	face_m.top_radius = 0.38
-	face_m.bottom_radius = 0.38
-	face_m.height = 0.06
-	face_m.radial_segments = 16
-	n.add_child(_make_mi(face_m, _mat_sign_white, Vector3(0.0, 2.35, 0.005), Vector3(PI * 0.5, 0.0, 0.0)))
+	var yaw: float = atan2(-fwd.x, -fwd.z)
+	var xf: Transform3D = Transform3D(Basis(Vector3.UP, yaw), gpos)
+	if _glb_sign_speed != null:
+		_add_mm_tf("MM_SignSpeed", xf)
+	else:
+		var n: Node3D = Node3D.new()
+		n.position = gpos
+		n.rotation.y = yaw
+		parent.add_child(n)
+		n.add_child(_make_mi(_sign_post_mesh, _mat_steel, Vector3(0.0, 1.25, 0.0)))
+		var rim_m: CylinderMesh = CylinderMesh.new()
+		rim_m.top_radius = 0.48
+		rim_m.bottom_radius = 0.48
+		rim_m.height = 0.05
+		rim_m.radial_segments = 16
+		n.add_child(_make_mi(rim_m, _mat_sign_red, Vector3(0.0, 2.35, 0.0), Vector3(PI * 0.5, 0.0, 0.0)))
+		var face_m: CylinderMesh = CylinderMesh.new()
+		face_m.top_radius = 0.38
+		face_m.bottom_radius = 0.38
+		face_m.height = 0.06
+		face_m.radial_segments = 16
+		n.add_child(_make_mi(face_m, _mat_sign_white, Vector3(0.0, 2.35, 0.005), Vector3(PI * 0.5, 0.0, 0.0)))
 	var lbl: Label3D = Label3D.new()
 	lbl.text = str(speed_kmh)
-	lbl.position = Vector3(0.0, 2.35, 0.045)
+	lbl.position = xf * Vector3(0.0, 2.35, 0.045)
+	lbl.rotation.y = yaw
 	lbl.pixel_size = 0.009
 	lbl.font_size = 44
 	lbl.shaded = true
 	lbl.modulate = Color(0.08, 0.08, 0.09)
 	lbl.outline_size = 0
-	n.add_child(lbl)
+	parent.add_child(lbl)
 
 
 func _spawn_green_highway_sign(parent: Node3D, gpos: Vector3, fwd: Vector3, text_val: String) -> void:
-	var n: Node3D = Node3D.new()
-	n.position = gpos
-	n.rotation.y = atan2(-fwd.x, -fwd.z)
-	parent.add_child(n)
-	n.add_child(_make_mi(_sign_post_mesh, _mat_steel, Vector3(-0.92, 1.35, 0.0)))
-	n.add_child(_make_mi(_sign_post_mesh, _mat_steel, Vector3(0.92, 1.35, 0.0)))
-	var border_m: BoxMesh = BoxMesh.new()
-	border_m.size = Vector3(2.86, 1.24, 0.06)
-	n.add_child(_make_mi(border_m, _mat_sign_white, Vector3(0.0, 2.68, 0.0)))
-	var panel_m: BoxMesh = BoxMesh.new()
-	panel_m.size = Vector3(2.70, 1.08, 0.08)
-	n.add_child(_make_mi(panel_m, _mat_sign_green, Vector3(0.0, 2.68, 0.005)))
+	var yaw: float = atan2(-fwd.x, -fwd.z)
+	var xf: Transform3D = Transform3D(Basis(Vector3.UP, yaw), gpos)
+	if _glb_sign_highway != null:
+		_add_mm_tf("MM_SignHighway", xf)
+	else:
+		var n: Node3D = Node3D.new()
+		n.position = gpos
+		n.rotation.y = yaw
+		parent.add_child(n)
+		n.add_child(_make_mi(_sign_post_mesh, _mat_steel, Vector3(-0.92, 1.35, 0.0)))
+		n.add_child(_make_mi(_sign_post_mesh, _mat_steel, Vector3(0.92, 1.35, 0.0)))
+		var border_m: BoxMesh = BoxMesh.new()
+		border_m.size = Vector3(2.86, 1.24, 0.06)
+		n.add_child(_make_mi(border_m, _mat_sign_white, Vector3(0.0, 2.68, 0.0)))
+		var panel_m: BoxMesh = BoxMesh.new()
+		panel_m.size = Vector3(2.70, 1.08, 0.08)
+		n.add_child(_make_mi(panel_m, _mat_sign_green, Vector3(0.0, 2.68, 0.005)))
 	var lbl: Label3D = Label3D.new()
 	lbl.text = text_val
-	lbl.position = Vector3(0.0, 2.68, 0.06)
+	lbl.position = xf * Vector3(0.0, 2.68, 0.060)
+	lbl.rotation.y = yaw
 	lbl.pixel_size = 0.0052
 	lbl.font_size = 30
 	lbl.shaded = true
 	lbl.modulate = Color(0.96, 0.96, 0.92)
 	lbl.outline_size = 0
-	n.add_child(lbl)
+	parent.add_child(lbl)
 
 
 func _measure_dyaw(curve: Curve3D, c_len: float, d: float, span: float) -> float:

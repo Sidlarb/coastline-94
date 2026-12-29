@@ -74,6 +74,7 @@ const TOWNS_SCRIPT: Script = preload("res://scripts/world/grand_tour_towns.gd")
 const SET_PIECES_SCRIPT: Script = preload("res://scripts/world/grand_tour_set_pieces.gd")
 const STAMPS_SCRIPT: Script = preload("res://scripts/world/grand_tour_stamps.gd")
 const ROAD_FURNITURE_SCRIPT: Script = preload("res://scripts/world/grand_tour_road_furniture.gd")
+const LIVING_NATURE_SCRIPT: Script = preload("res://scripts/world/grand_tour_living_nature.gd")
 
 const ROAD_SEGS: int = 54
 const GRID_STEP: float = 10.0
@@ -147,6 +148,10 @@ var _towns: RefCounted = null
 var _set_pieces: RefCounted = null
 var _stamps: RefCounted = null
 var _road_furniture: RefCounted = null
+var _living_nature: Node3D = null
+var _utility_pole_mesh: ArrayMesh = null
+var _tree_shadows_enabled: bool = true
+var _decor_vis_scale: float = 1.0
 var _vignette_models: Dictionary = {}
 var _town_models: Dictionary = {}
 var _set_piece_models: Dictionary = {}
@@ -248,6 +253,10 @@ func _ready() -> void:
 	_traffic_root.name = "TrafficRoot"
 	add_child(_traffic_root)
 
+	_living_nature = LIVING_NATURE_SCRIPT.new() as Node3D
+	add_child(_living_nature)
+	_living_nature.call("setup", self)
+
 	_build_endless_ocean()
 	_build_sky_clouds()
 	_build_horizon_backdrop()
@@ -264,6 +273,11 @@ func _ready() -> void:
 
 	if not GameState._is_audit_mode():
 		GameState.apply_loaded_world_snapshot()
+
+	if ResourceLoader.exists("res://scripts/core/graphics_settings.gd"):
+		var gs_script: Script = load("res://scripts/core/graphics_settings.gd") as Script
+		if gs_script != null:
+			gs_script.call("apply_to_tree", get_tree())
 
 	if peninsula.is_expedition_mode():
 		var init_leg: Dictionary = peninsula.get_leg_info_at_chunk(0)
@@ -1391,6 +1405,8 @@ func _build_chunk_node(chunk: Dictionary, synchronous: bool = true) -> Node3D:
 	# 7. Dense Layered MultiMesh Foliage Groves (deferred to next frame when background-streaming)
 	if synchronous:
 		_populate_chunk_foliage(root, chunk)
+		if _living_nature != null:
+			_living_nature.call("populate_chunk_wildflowers", root, chunk, peninsula)
 		if _stamps != null and not has_sp_c:
 			_stamps.call("populate_stamps", root, chunk, peninsula, _stamp_models, _stamp_mats)
 		var skip_micro_s: bool = has_sp_c or (not town_kind.is_empty()) or (vig_kind in ["aegean_village_pass", "aegean_cliff_overlook", "canyon_abandoned_gas", "orchard_red_barn", "orchard_cider_stand", "woods_logging_camp", "woods_covered_bridge", "woods_sawmill_yard", "alpine_stone_chalet_pass", "alpine_snow_shed", "lagoon_boat_dock", "cape_weather_station"])
@@ -1417,6 +1433,8 @@ func _dress_chunk_foliage(chunk_idx: int) -> void:
 	if chunk.is_empty():
 		return
 	_populate_chunk_foliage(root, chunk)
+	if _living_nature != null:
+		_living_nature.call("populate_chunk_wildflowers", root, chunk, peninsula)
 
 
 func _dress_chunk_stamps_and_micro(chunk_idx: int) -> void:
@@ -2600,6 +2618,8 @@ func _spawn_km_post(parent: Node3D, pos: Vector3, fwd: Vector3, km_val: float, h
 	lbl.font_size = 32
 	lbl.position = Vector3(0.0, 1.25, 0.08)
 	lbl.modulate = Color(1.0, 0.90, 0.60)
+	lbl.shaded = true
+	lbl.double_sided = false
 	root.add_child(lbl)
 
 
@@ -2614,6 +2634,7 @@ func _build_scenic_pullout(parent: Node3D, curve: Curve3D, dist_m: float, side_s
 
 	var root: Node3D = Node3D.new()
 	root.name = "ScenicPullout"
+	root.add_to_group("road_hazards")
 	root.position = p + right * (side_sign * (half_w + 3.4))
 	root.rotation.y = yaw
 	parent.add_child(root)
@@ -2734,6 +2755,7 @@ func _build_roadside_infrastructure(parent: Node3D, chunk: Dictionary) -> void:
 		parent.add_child(poles_root)
 		var wire_st: SurfaceTool = SurfaceTool.new()
 		wire_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var pole_tfs: Array[Transform3D] = []
 		var has_wires: bool = false
 		var has_prev: bool = false
 		var prev_l_w: Vector3 = Vector3.ZERO
@@ -2766,29 +2788,7 @@ func _build_roadside_infrastructure(parent: Node3D, chunk: Dictionary) -> void:
 			pp.y = peninsula.sample_side_terrain_y(pp.x, pp.z, p.y, lat, half_w, biome, false, 0.0) - 0.15
 			var yaw: float = atan2(-fwd.x, -fwd.z)
 
-			var pole: Node3D = Node3D.new()
-			pole.position = pp
-			pole.rotation.y = yaw
-			poles_root.add_child(pole)
-			var mast: MeshInstance3D = MeshInstance3D.new()
-			var mm_cyl: CylinderMesh = CylinderMesh.new()
-			mm_cyl.top_radius = 0.11
-			mm_cyl.bottom_radius = 0.15
-			mm_cyl.height = 6.8
-			mm_cyl.radial_segments = 6
-			mast.mesh = mm_cyl
-			mast.position = Vector3(0.0, 3.4, 0.0)
-			mast.material_override = _mat_wood
-			mast.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			pole.add_child(mast)
-			var arm: MeshInstance3D = MeshInstance3D.new()
-			var am: BoxMesh = BoxMesh.new()
-			am.size = Vector3(2.2, 0.14, 0.14)
-			arm.mesh = am
-			arm.position = Vector3(0.0, 6.25, 0.0)
-			arm.material_override = _mat_wood
-			arm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			pole.add_child(arm)
+			pole_tfs.append(Transform3D(Basis(Vector3.UP, yaw), pp))
 
 			var cur_l_w: Vector3 = pp + Vector3(0.0, 6.32, 0.0) - right * 0.90
 			var cur_r_w: Vector3 = pp + Vector3(0.0, 6.32, 0.0) + right * 0.90
@@ -2800,6 +2800,10 @@ func _build_roadside_infrastructure(parent: Node3D, chunk: Dictionary) -> void:
 			prev_r_w = cur_r_w
 			has_prev = true
 			d += 45.0
+		if not pole_tfs.is_empty():
+			if _utility_pole_mesh == null:
+				_utility_pole_mesh = _build_utility_pole_mesh()
+			_spawn_multimesh(poles_root, "MM_UtilityPoles", _utility_pole_mesh, pole_tfs)
 		if has_wires:
 			wire_st.generate_normals()
 			var wire_mi: MeshInstance3D = MeshInstance3D.new()
@@ -2931,6 +2935,37 @@ func _build_roadside_infrastructure(parent: Node3D, chunk: Dictionary) -> void:
 		sroot.add_child(lbl)
 
 
+func _build_utility_pole_mesh() -> ArrayMesh:
+	var st: SurfaceTool = SurfaceTool.new()
+	var cyl: CylinderMesh = CylinderMesh.new()
+	cyl.top_radius = 0.11
+	cyl.bottom_radius = 0.15
+	cyl.height = 6.8
+	cyl.radial_segments = 6
+	st.append_from(cyl, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 3.4, 0.0)))
+	var arm: BoxMesh = BoxMesh.new()
+	arm.size = Vector3(2.2, 0.14, 0.14)
+	st.append_from(arm, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 6.25, 0.0)))
+	var mesh: ArrayMesh = st.commit()
+	if mesh != null and _mat_wood != null:
+		mesh.surface_set_material(0, _mat_wood)
+	return mesh
+
+
+func _get_decor_base_vis_range(node_name: String) -> float:
+	if node_name == "MM_GroundCover":
+		return 120.0
+	if node_name == "MM_CoastalReeds":
+		return 165.0
+	if node_name == "MM_UtilityPoles" or node_name == "MM_StoneWall" or node_name == "MM_Guardrail":
+		return 360.0
+	if node_name.begins_with("MM_bush_") or node_name == "MM_boulder":
+		return 220.0
+	if node_name.begins_with("MM_Hillside"):
+		return 900.0
+	return 650.0
+
+
 func _spawn_multimesh(parent: Node3D, node_name: String, mesh: Mesh, tfs: Array[Transform3D], colors: Array[Color] = [], cast_shadows: bool = false) -> void:
 	var mm: MultiMesh = MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -2946,10 +2981,25 @@ func _spawn_multimesh(parent: Node3D, node_name: String, mesh: Mesh, tfs: Array[
 	var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
 	mmi.name = node_name
 	mmi.multimesh = mm
-	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if (cast_shadows and _tree_shadows_enabled) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if cast_shadows:
 		mmi.add_to_group("gt_tree_shadows")
+	var base_vis: float = _get_decor_base_vis_range(node_name)
+	mmi.set_meta("base_vis_range", base_vis)
+	mmi.visibility_range_end = base_vis * _decor_vis_scale
+	mmi.visibility_range_end_margin = minf(28.0, base_vis * 0.10)
+	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	mmi.add_to_group("gt_decor_lod")
 	parent.add_child(mmi)
+
+
+func apply_graphics_preset(cfg: Dictionary) -> void:
+	_tree_shadows_enabled = bool(cfg.get("tree_shadows", true))
+	_decor_vis_scale = clampf(float(cfg.get("vis_scale", 1.0)), 0.35, 1.25)
+	if _road_furniture != null and _road_furniture.has_method("set_vis_scale"):
+		_road_furniture.call("set_vis_scale", _decor_vis_scale)
+	if _living_nature != null and _living_nature.has_method("apply_graphics_preset"):
+		_living_nature.call("apply_graphics_preset", cfg)
 
 
 func set_cloud_shadow_params(strength: float, coverage: float, tint: Color, sun_backlight_scale: float = 1.0) -> void:
@@ -2994,6 +3044,17 @@ func set_night_window_factor(night_t: float) -> void:
 func set_road_lamp_factor(lamp_t: float, mist_boost: float) -> void:
 	if _road_furniture != null and _road_furniture.has_method("set_night_lamp_factor"):
 		_road_furniture.call("set_night_lamp_factor", lamp_t, mist_boost)
+
+
+func update_living_nature(anchor_pos: Vector3, time_of_day: float, weather: String, lamp_t: float, cloud_cov: float, cloud_shadow_str: float) -> void:
+	if _living_nature == null or peninsula == null:
+		return
+	var ci: int = peninsula.get_chunk_index_near(anchor_pos)
+	var ch: Dictionary = peninsula.get_chunk(ci)
+	var biome: String = str(ch.get("biome", "aegean_coast"))
+	var sub_zone_id: String = str(ch.get("sub_zone_id", ""))
+	var water_side: float = float(ch.get("water_side", -1.0))
+	_living_nature.call("update_environment", anchor_pos, biome, sub_zone_id, time_of_day, weather, lamp_t, cloud_cov, cloud_shadow_str, water_side)
 
 
 func _ecology_density(wx: float, wz: float, seed_i: int) -> float:

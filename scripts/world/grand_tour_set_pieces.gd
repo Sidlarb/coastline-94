@@ -375,9 +375,7 @@ func _build_timber_mud_ford(parent: Node3D, chunk: Dictionary, rules: GrandTourR
 	var mat_white: Material = mats.get("post_white", _mat_bar_white) as Material
 	var mat_warn: Material = mats.get("warn", _mat_amber_glow) as Material
 
-	# Combo signature challenge: Mud bog leading directly into shallow Timber Creek Ford!
-	if mat_mud != null:
-		RoadHazardBuilder.spawn_mud_bog(root, curve, c_len * 0.43, half_w, mat_mud, mat_wood, mat_warn)
+	# Natural shallow Timber Creek Ford beneath logging arch (no arcade mud bog!)
 	if mat_water != null:
 		RoadHazardBuilder.spawn_water_ford(root, curve, c_len * 0.55, half_w, mat_water, mat_dirt, mat_white, mat_warn, rules)
 
