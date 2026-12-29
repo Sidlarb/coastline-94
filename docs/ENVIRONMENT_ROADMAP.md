@@ -40,6 +40,12 @@ Araştırma temelli 5 teknik tek pakette:
 - **15 Alt-Bölge & 6 Biyom Color Script:** `atmosphere_controller.gd` içinde yumuşak geçişli ışık/sis/gökyüzü/sekme paleti + gece yanan sıcak kasaba pencereleri (`set_night_window_factor()`).
 - Doğrulama: `passed=23 failed=0`, **`steady_fps=205.6` (başlangıç) / `169.6` (8 chunk)**, `draw_calls=1032 / 1454`, `0` hata.
 
+### Pack 16B+ — Hibrit `Sky3D` + Lighting V2 Entegrasyonu *(Tamamlandı)*
+- Deneysel testte `SunshineClouds2` (D3D12 `0x8007000e` hatası, Vulkan `85.9 FPS`, 27 RID sızıntısı) elendi; **`Sky3D`** (`addons/sky_3d/shaders/SkyMaterial.gdshader`, `0` hata, sıfır sızıntı) doğrudan `main` dalına hibrit olarak bağlandı.
+- `scenes/grand_tour.tscn`: `SkyMaterial.gdshader` (çeyrek çözünürlük 3D kümülüs, sirüs, gerçek Ay dokusu ve Samanyolu) + gölgesiz `MoonLight` (`LIGHT1_DIRECTION`, 0 ek gölge draw call).
+- `atmosphere_controller.gd`: Gerçek 24 saatlik güneş yayı (`LIGHT0_DIRECTION` gece ufuk altına iner), `dusk_cloud_dim` ile pürüzsüz alacakaranlık/gece bulut sönümlemesi ve 15 alt-bölge Color Script senkronizasyonu.
+- Doğrulama (`Godot 4.8-stable D3D12`, `--disable-vsync`): `passed=23 failed=0`, **`steady_fps=235.5` (başlangıç) / `182.0` (8 chunk)**, `draw_calls=1032 / 1454`, `0` hata/uyarı.
+
 ### Pack 16C — Yaşayan Doğa & Zengin Çevre Detayı
 - Ağaç, ot ve kıyı sazlığı için hafif vertex rüzgar salınımı.
 - Gökyüzünde kuş/martı sürüleri (özellikle Ege kıyısı & lagün).

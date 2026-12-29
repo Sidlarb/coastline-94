@@ -1,26 +1,99 @@
-[gd_scene load_steps=9 format=3]
+[gd_scene load_steps=15 format=3]
 
 [ext_resource type="Script" path="res://scripts/world/grand_tour_world.gd" id="1_gt"]
 [ext_resource type="PackedScene" path="res://scenes/vehicle/car.tscn" id="2_car"]
 [ext_resource type="PackedScene" path="res://scenes/player/player.tscn" id="3_player"]
 [ext_resource type="PackedScene" path="res://scenes/ui/hud.tscn" id="4_hud"]
-[ext_resource type="Shader" path="res://resources/shaders/coastline_sky.gdshader" id="5_sky"]
+[ext_resource type="Shader" path="res://addons/sky_3d/shaders/SkyMaterial.gdshader" id="5_sky"]
+[ext_resource type="NoiseTexture3D" path="res://addons/sky_3d/assets/resources/cumulus_noise_3d.tres" id="6_cum3d"]
+[ext_resource type="Texture2D" path="res://addons/sky_3d/assets/resources/SNoise.tres" id="7_cirrus"]
+[ext_resource type="Texture2D" path="res://addons/sky_3d/assets/thirdparty/textures/moon/MoonMap.png" id="8_moon"]
+[ext_resource type="Texture2D" path="res://addons/sky_3d/assets/thirdparty/textures/milkyway/Milkyway.jpg" id="9_milky"]
+[ext_resource type="Texture2D" path="res://addons/sky_3d/assets/thirdparty/textures/milkyway/StarField.jpg" id="10_stars"]
+[ext_resource type="Texture2D" path="res://addons/sky_3d/assets/textures/noise.jpg" id="11_noise"]
 
 [sub_resource type="ShaderMaterial" id="SkyMat_gt"]
 shader = ExtResource("5_sky")
-shader_parameter/sky_top_color = Color(0.18, 0.48, 0.82, 1)
-shader_parameter/sky_horizon_color = Color(0.95, 0.78, 0.58, 1)
-shader_parameter/ground_bottom_color = Color(0.14, 0.28, 0.40, 1)
-shader_parameter/ground_horizon_color = Color(0.84, 0.70, 0.54, 1)
-shader_parameter/sun_dir = Vector3(-0.55, 0.32, -0.76)
-shader_parameter/sun_color = Color(1, 0.88, 0.64, 1)
-shader_parameter/cloud_coverage = 0.44
-shader_parameter/cloud_warmth = 0.68
-shader_parameter/star_intensity = 0.0
-shader_parameter/haze_strength = 0.42
+shader_parameter/sky_enabled = true
+shader_parameter/color_correction = Vector2(0, 1)
+shader_parameter/ground_color = Color(0.28, 0.32, 0.30, 1)
+shader_parameter/horizon_offset = 0.0
+shader_parameter/atm_darkness = 0.48
+shader_parameter/atm_sun_intensity = 18.0
+shader_parameter/atm_day_tint = Color(0.72, 0.86, 1, 1)
+shader_parameter/atm_horizon_light_tint = Color(0.98, 0.64, 0.44, 1)
+shader_parameter/atm_night_tint = Color(0.045, 0.062, 0.11, 0.34)
+shader_parameter/atm_level_params = Vector3(1, 0, 0)
+shader_parameter/atm_thickness = 0.72
+shader_parameter/atm_beta_ray = Vector3(5.804544e-06, 1.3562913e-05, 3.311258e-05)
+shader_parameter/atm_beta_mie = Vector3(3.038e-08, 3.038e-08, 3.038e-08)
+shader_parameter/sun_light_color = Color(1, 0.88, 0.64, 1)
+shader_parameter/sun_disk_color = Color(0.996, 0.62, 0.24, 1)
+shader_parameter/sun_disk_intensity = 24.0
+shader_parameter/sun_disk_size = 0.02
+shader_parameter/sun_enabled = true
+shader_parameter/atm_sun_mie_tint = Color(1, 0.94, 0.82, 1)
+shader_parameter/atm_sun_mie_intensity = 1.0
+shader_parameter/atm_sun_partial_mie_phase = Vector3(0.36, 1.64, 1.6)
+shader_parameter/moon_color = Color(0.95, 0.97, 1, 1)
+shader_parameter/moon_texture = ExtResource("8_moon")
+shader_parameter/moon_texture_flip_u = false
+shader_parameter/moon_texture_flip_v = false
+shader_parameter/moon_size = 0.065
+shader_parameter/moon_enabled = true
+shader_parameter/atm_moon_mie_tint = Color(0.14, 0.18, 0.29, 1)
+shader_parameter/atm_moon_mie_intensity = 0.22
+shader_parameter/atm_moon_partial_mie_phase = Vector3(0.36, 1.64, 1.6)
+shader_parameter/starmap_color = Color(0.75, 0.78, 0.88, 0.85)
+shader_parameter/starmap_texture = ExtResource("9_milky")
+shader_parameter/starmap_flip_u = false
+shader_parameter/starmap_flip_v = false
+shader_parameter/starmap_matrix = Basis(0.85740316, 0.10707563, 0.50338334, -0.5138944, 0.1253041, 0.8486528, 0.027794018, -0.9863233, 0.16246168)
+shader_parameter/starmap_enabled = true
+shader_parameter/star_field_color = Color(1, 1, 1, 1)
+shader_parameter/star_field_texture = ExtResource("10_stars")
+shader_parameter/star_scintillation = 0.72
+shader_parameter/star_scintillation_speed = 0.01
+shader_parameter/star_scintillation_offset = 0.0
+shader_parameter/noise_tex = ExtResource("11_noise")
+shader_parameter/starfield_enabled = true
+shader_parameter/clouds_night_color = Color(0.075, 0.088, 0.135, 1)
+shader_parameter/cirrus_enabled = true
+shader_parameter/cirrus_coverage = 0.42
+shader_parameter/cirrus_thickness = 1.7
+shader_parameter/cirrus_size = 1.0
+shader_parameter/cirrus_uv = Vector2(0.16, 0.11)
+shader_parameter/cirrus_texture = ExtResource("7_cirrus")
+shader_parameter/cirrus_intensity = 2.0
+shader_parameter/cirrus_absorption = 2.0
+shader_parameter/cirrus_sky_tint_fade = 0.0
+shader_parameter/cirrus_position1 = Vector2(0.04, 0.02)
+shader_parameter/cirrus_position2 = Vector2(0.18, 0.09)
+shader_parameter/cumulus_enabled = true
+shader_parameter/cumulus_hq_noise = true
+shader_parameter/cumulus_steps_zenith = 18
+shader_parameter/cumulus_steps_horizon = 22
+shader_parameter/cumulus_coverage = 0.52
+shader_parameter/cumulus_thickness = 0.0243
+shader_parameter/cumulus_noise_freq = 2.7
+shader_parameter/cumulus_noise_scale = 0.35
+shader_parameter/cumulus_size = 0.5
+shader_parameter/cumulus_texture_3d = ExtResource("6_cum3d")
+shader_parameter/cumulus_intensity = 0.65
+shader_parameter/cumulus_absorption = 2.0
+shader_parameter/cumulus_mie_intensity = 1.0
+shader_parameter/cumulus_partial_mie_phase = Vector3(0.957564, 1.042436, 0.412)
+shader_parameter/cumulus_sky_tint_fade = 0.0
+shader_parameter/cumulus_quarter_res = true
+shader_parameter/detailed_reflections = false
+shader_parameter/cumulus_position = Vector2(0.16, 0.04)
+shader_parameter/show_azimuthal_grid = false
+shader_parameter/show_equatorial_grid = false
+shader_parameter/moon_matrix = Basis(-0.6546343, -0.27089065, -0.7057423, 0.75223446, -0.14103803, -0.64362395, 0.07481522, -0.9522219, 0.2961016)
 
 [sub_resource type="Sky" id="Sky_gt"]
 sky_material = SubResource("SkyMat_gt")
+radiance_size = 2
 
 [sub_resource type="Environment" id="Env_gt"]
 background_mode = 2
@@ -93,6 +166,13 @@ directional_shadow_split_3 = 0.48
 directional_shadow_blend_splits = true
 directional_shadow_fade_start = 0.82
 directional_shadow_max_distance = 190.0
+
+[node name="MoonLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.829038, -0.32899, 0.452254, 0, 0.809017, 0.587785, -0.559193, -0.487296, 0.670706, 0, 40, 0)
+light_color = Color(0.42, 0.56, 0.86, 1)
+light_energy = 0.0
+light_volumetric_fog_energy = 0.0
+shadow_enabled = false
 
 [node name="Car" parent="." instance=ExtResource("2_car")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.2, 0.82, -6.0)
