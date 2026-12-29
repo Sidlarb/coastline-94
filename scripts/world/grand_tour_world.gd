@@ -177,6 +177,7 @@ var _world_batches_root: Node3D = null
 var _world_batch_chunks: Dictionary = {} # chunk_idx -> Dictionary(batch_key -> {"mesh", "tfs", "cols"})
 var _world_batch_nodes: Dictionary = {} # batch_key -> MultiMeshInstance3D
 var _world_batches_dirty: bool = false
+var _convoy_traffic_suppressed: bool = false
 var _vignette_models: Dictionary = {}
 var _town_models: Dictionary = {}
 var _set_piece_models: Dictionary = {}
@@ -313,6 +314,11 @@ func _ready() -> void:
 		var gs_script: Script = load("res://scripts/core/graphics_settings.gd") as Script
 		if gs_script != null:
 			gs_script.call("apply_to_tree", get_tree())
+
+	if not GameState._is_audit_mode():
+		var cm: Node = get_tree().root.get_node_or_null("ConvoyNetManager")
+		if cm != null and cm.has_method("on_world_ready"):
+			cm.call("on_world_ready", self)
 
 	if peninsula.is_expedition_mode():
 		var init_leg: Dictionary = peninsula.get_leg_info_at_chunk(0)
@@ -4621,7 +4627,27 @@ func _build_stop_in_chunk(parent: Node3D, stop_info: Dictionary) -> void:
 		_build_job_board(st_root, Vector3(-6.8, 0.0, -4.0), PI * 0.5, stop_id + "_board", next_id, next_name)
 
 
+func set_convoy_traffic_suppressed(suppressed: bool) -> void:
+	_convoy_traffic_suppressed = suppressed
+	if suppressed:
+		_clear_traffic_nodes()
+	else:
+		_rebuild_traffic_corridor()
+
+
+func _clear_traffic_nodes() -> void:
+	if _traffic_root != null and is_instance_valid(_traffic_root):
+		for child: Node in _traffic_root.get_children():
+			child.queue_free()
+	_traffic_cars.clear()
+	_traffic_spline_start_idx = -1
+	_traffic_spline_end_idx = -1
+
+
 func _rebuild_traffic_corridor() -> void:
+	if _convoy_traffic_suppressed:
+		_clear_traffic_nodes()
+		return
 	var loaded: Array[int] = get_loaded_chunk_indices()
 	if loaded.is_empty():
 		return

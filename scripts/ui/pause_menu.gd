@@ -10,6 +10,18 @@ var _audio_panel: VBoxContainer = null
 var _graphics_panel: VBoxContainer = null
 var _graphics_preset_buttons: Dictionary = {}
 var _graphics_summary_label: Label = null
+var _convoy_panel: VBoxContainer = null
+var _edit_player_name: LineEdit = null
+var _edit_host_ip: LineEdit = null
+var _edit_port: LineEdit = null
+var _convoy_status_label: Label = null
+var _btn_convoy_host: Button = null
+var _btn_convoy_join: Button = null
+var _btn_regroup: Button = null
+var _btn_disconnect: Button = null
+var _convoy_timer: Timer = null
+var _convoy_feedback: String = ""
+var _convoy_prefs_loaded: bool = false
 var _subtitle_label: Label = null
 var _status_label: Label = null
 var _btn_load: Button = null
@@ -62,7 +74,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 
-	if visible and ((_audio_panel != null and _audio_panel.visible) or (_graphics_panel != null and _graphics_panel.visible)):
+	if visible and ((_audio_panel != null and _audio_panel.visible) or (_graphics_panel != null and _graphics_panel.visible) or (_convoy_panel != null and _convoy_panel.visible)):
 		show_main_panel()
 		get_viewport().set_input_as_handled()
 		return
@@ -105,6 +117,8 @@ func open_menu(show_audio: bool = false) -> void:
 
 func close_menu() -> void:
 	visible = false
+	if _convoy_timer != null:
+		_convoy_timer.stop()
 	get_tree().paused = false
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -118,6 +132,10 @@ func show_main_panel() -> void:
 		_audio_panel.visible = false
 	if _graphics_panel != null:
 		_graphics_panel.visible = false
+	if _convoy_panel != null:
+		_convoy_panel.visible = false
+	if _convoy_timer != null:
+		_convoy_timer.stop()
 	_refresh_status_header()
 
 
@@ -128,6 +146,10 @@ func show_audio_panel() -> void:
 		_audio_panel.visible = true
 	if _graphics_panel != null:
 		_graphics_panel.visible = false
+	if _convoy_panel != null:
+		_convoy_panel.visible = false
+	if _convoy_timer != null:
+		_convoy_timer.stop()
 	_sync_sliders_from_audio()
 	_update_custom_tapes_label()
 
@@ -139,7 +161,28 @@ func show_graphics_panel() -> void:
 		_audio_panel.visible = false
 	if _graphics_panel != null:
 		_graphics_panel.visible = true
+	if _convoy_panel != null:
+		_convoy_panel.visible = false
+	if _convoy_timer != null:
+		_convoy_timer.stop()
 	_sync_graphics_panel()
+
+
+func show_convoy_panel() -> void:
+	if _main_panel != null:
+		_main_panel.visible = false
+	if _audio_panel != null:
+		_audio_panel.visible = false
+	if _graphics_panel != null:
+		_graphics_panel.visible = false
+	if _convoy_panel != null:
+		_convoy_panel.visible = true
+	_convoy_feedback = ""
+	if not _convoy_prefs_loaded:
+		_load_convoy_prefs_into_fields()
+	_sync_convoy_panel()
+	if _convoy_timer != null:
+		_convoy_timer.start()
 
 
 func _refresh_status_header() -> void:
@@ -297,6 +340,11 @@ func _build_ui() -> void:
 	btn_graphics.name = "BtnGraphics"
 	btn_graphics.pressed.connect(show_graphics_panel)
 	_main_panel.add_child(btn_graphics)
+
+	var btn_convoy: Button = _make_menu_button("Online Convoy (Co-op)")
+	btn_convoy.name = "BtnOnlineConvoy"
+	btn_convoy.pressed.connect(show_convoy_panel)
+	_main_panel.add_child(btn_convoy)
 
 	var btn_new_exp: Button = _make_menu_button("New Coast to Cape Expedition (220 km)")
 	btn_new_exp.pressed.connect(_on_new_expedition_pressed)
@@ -471,6 +519,117 @@ func _build_ui() -> void:
 
 	_sync_graphics_panel()
 
+	# --- ONLINE CONVOY PANEL (2-4 PLAYERS) ---
+	_convoy_panel = VBoxContainer.new()
+	_convoy_panel.name = "ConvoyPanel"
+	_convoy_panel.visible = false
+	_convoy_panel.add_theme_constant_override("separation", 8)
+	root_vbox.add_child(_convoy_panel)
+
+	var convoy_hdr: Label = Label.new()
+	convoy_hdr.text = "ONLINE CONVOY (2-4 PLAYERS)"
+	convoy_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	convoy_hdr.add_theme_font_size_override("font_size", 16)
+	convoy_hdr.add_theme_color_override("font_color", Color(0.96, 0.86, 0.62))
+	_convoy_panel.add_child(convoy_hdr)
+
+	var name_lbl: Label = Label.new()
+	name_lbl.text = "Player Name"
+	name_lbl.add_theme_font_size_override("font_size", 12)
+	name_lbl.add_theme_color_override("font_color", Color(0.88, 0.85, 0.78))
+	_convoy_panel.add_child(name_lbl)
+
+	_edit_player_name = _make_line_edit("EditPlayerName", "Driver", "Driver")
+	_convoy_panel.add_child(_edit_player_name)
+
+	var addr_row: HBoxContainer = HBoxContainer.new()
+	addr_row.add_theme_constant_override("separation", 8)
+	_convoy_panel.add_child(addr_row)
+
+	var ip_col: VBoxContainer = VBoxContainer.new()
+	ip_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ip_col.size_flags_stretch_ratio = 2.4
+	ip_col.add_theme_constant_override("separation", 3)
+	addr_row.add_child(ip_col)
+	var ip_lbl: Label = Label.new()
+	ip_lbl.text = "Host IP / VPN"
+	ip_lbl.add_theme_font_size_override("font_size", 12)
+	ip_lbl.add_theme_color_override("font_color", Color(0.88, 0.85, 0.78))
+	ip_col.add_child(ip_lbl)
+	_edit_host_ip = _make_line_edit("EditHostIP", "127.0.0.1", "127.0.0.1")
+	ip_col.add_child(_edit_host_ip)
+
+	var port_col: VBoxContainer = VBoxContainer.new()
+	port_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	port_col.size_flags_stretch_ratio = 1.0
+	port_col.add_theme_constant_override("separation", 3)
+	addr_row.add_child(port_col)
+	var port_lbl: Label = Label.new()
+	port_lbl.text = "Port"
+	port_lbl.add_theme_font_size_override("font_size", 12)
+	port_lbl.add_theme_color_override("font_color", Color(0.88, 0.85, 0.78))
+	port_col.add_child(port_lbl)
+	_edit_port = _make_line_edit("EditPort", "24594", "24594")
+	port_col.add_child(_edit_port)
+
+	var hj_row: HBoxContainer = HBoxContainer.new()
+	hj_row.add_theme_constant_override("separation", 8)
+	_convoy_panel.add_child(hj_row)
+
+	_btn_convoy_host = _make_menu_button("Host Convoy", true)
+	_btn_convoy_host.name = "BtnHostConvoy"
+	_btn_convoy_host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_convoy_host.pressed.connect(_on_convoy_host_pressed)
+	hj_row.add_child(_btn_convoy_host)
+
+	_btn_convoy_join = _make_menu_button("Join Convoy", false)
+	_btn_convoy_join.name = "BtnJoinConvoy"
+	_btn_convoy_join.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_convoy_join.pressed.connect(_on_convoy_join_pressed)
+	hj_row.add_child(_btn_convoy_join)
+
+	var c_status_box: PanelContainer = PanelContainer.new()
+	c_status_box.add_theme_stylebox_override("panel", _make_button_style(Color(0.11, 0.12, 0.14, 0.90), Color(0.76, 0.66, 0.44, 0.38)))
+	_convoy_panel.add_child(c_status_box)
+
+	_convoy_status_label = Label.new()
+	_convoy_status_label.name = "ConvoyStatusLabel"
+	_convoy_status_label.text = "Offline • Direct ENet UDP\n(Use LAN / Tailscale / Radmin VPN)"
+	_convoy_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_convoy_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_convoy_status_label.add_theme_font_size_override("font_size", 12)
+	_convoy_status_label.add_theme_color_override("font_color", Color(0.78, 0.88, 0.86))
+	c_status_box.add_child(_convoy_status_label)
+
+	var act_row: HBoxContainer = HBoxContainer.new()
+	act_row.add_theme_constant_override("separation", 8)
+	_convoy_panel.add_child(act_row)
+
+	_btn_regroup = _make_menu_button("Regroup to Friend", false)
+	_btn_regroup.name = "BtnRegroup"
+	_btn_regroup.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_regroup.disabled = true
+	_btn_regroup.pressed.connect(_on_convoy_regroup_pressed)
+	act_row.add_child(_btn_regroup)
+
+	_btn_disconnect = _make_menu_button("Disconnect", false)
+	_btn_disconnect.name = "BtnDisconnect"
+	_btn_disconnect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_disconnect.disabled = true
+	_btn_disconnect.pressed.connect(_on_convoy_disconnect_pressed)
+	act_row.add_child(_btn_disconnect)
+
+	var btn_convoy_back: Button = _make_menu_button("Back", true)
+	btn_convoy_back.name = "BtnConvoyBack"
+	btn_convoy_back.pressed.connect(show_main_panel)
+	_convoy_panel.add_child(btn_convoy_back)
+
+	_convoy_timer = Timer.new()
+	_convoy_timer.wait_time = 0.5
+	_convoy_timer.process_mode = Node.PROCESS_MODE_ALWAYS
+	_convoy_timer.timeout.connect(_sync_convoy_panel)
+	add_child(_convoy_timer)
+
 
 func _on_slider_changed(val: float, key: String) -> void:
 	AudioManager.set_bus_volume(key, val, true)
@@ -601,3 +760,162 @@ func _on_graphics_preset_pressed(preset_id: String) -> void:
 	GRAPHICS_SETTINGS_SCRIPT.call("set_preset", preset_id, get_tree(), true)
 	_sync_graphics_panel()
 	AudioManager.play_sfx("radio_click", -10.0, 1.04)
+
+
+func _make_line_edit(node_name: String, default_text: String, placeholder: String) -> LineEdit:
+	var le: LineEdit = LineEdit.new()
+	le.name = node_name
+	le.text = default_text
+	le.placeholder_text = placeholder
+	le.custom_minimum_size = Vector2(0.0, 34.0)
+	le.add_theme_font_size_override("font_size", 14)
+	le.add_theme_color_override("font_color", Color(0.98, 0.94, 0.84))
+	le.add_theme_stylebox_override("normal", _make_button_style(Color(0.11, 0.12, 0.15, 0.96), Color(0.70, 0.62, 0.46, 0.50)))
+	le.add_theme_stylebox_override("focus", _make_button_style(Color(0.14, 0.15, 0.18, 0.98), Color(0.98, 0.80, 0.44, 0.92)))
+	return le
+
+
+func _get_convoy_manager(create_if_missing: bool = false) -> Node:
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return null
+	var existing: Node = tree.root.get_node_or_null("ConvoyNetManager")
+	if existing != null:
+		return existing
+	if not create_if_missing:
+		return null
+	var net_path: String = "res://scripts/net/convoy_net_manager.gd"
+	if not ResourceLoader.exists(net_path):
+		return null
+	var net_script: Script = load(net_path) as Script
+	if net_script == null:
+		return null
+	return net_script.call("get_or_create", tree) as Node
+
+
+func _load_convoy_prefs_into_fields() -> void:
+	_convoy_prefs_loaded = true
+	var prefs: Dictionary = {}
+	var mgr: Node = _get_convoy_manager(false)
+	if mgr != null and mgr.has_method("load_net_prefs"):
+		prefs = mgr.call("load_net_prefs") as Dictionary
+	elif FileAccess.file_exists("user://coastline94_net.json"):
+		var raw_txt: String = FileAccess.get_file_as_string("user://coastline94_net.json")
+		var parsed: Variant = JSON.parse_string(raw_txt)
+		if parsed is Dictionary:
+			prefs = parsed as Dictionary
+	if prefs.is_empty():
+		return
+	if _edit_player_name != null and not str(prefs.get("player_name", "")).is_empty():
+		_edit_player_name.text = str(prefs["player_name"])
+	if _edit_host_ip != null and not str(prefs.get("address", "")).is_empty():
+		_edit_host_ip.text = str(prefs["address"])
+	if _edit_port != null and int(prefs.get("port", 0)) > 0:
+		_edit_port.text = str(int(prefs["port"]))
+
+
+func _read_convoy_port() -> int:
+	if _edit_port == null:
+		return 24594
+	var p: int = int(_edit_port.text.strip_edges())
+	return clampi(p, 1024, 65535) if p > 0 else 24594
+
+
+func _on_convoy_host_pressed() -> void:
+	var mgr: Node = _get_convoy_manager(true)
+	if mgr == null:
+		_convoy_feedback = "Convoy networking module missing."
+		_sync_convoy_panel()
+		return
+	var p_name: String = _edit_player_name.text.strip_edges() if _edit_player_name != null else "Driver"
+	if p_name.is_empty():
+		p_name = "Driver"
+	var port: int = _read_convoy_port()
+	var res: Dictionary = mgr.call("host_convoy", p_name, port) as Dictionary
+	_convoy_feedback = str(res.get("msg", ""))
+	AudioManager.play_sfx("radio_click", -8.0, 1.12 if bool(res.get("ok", false)) else 0.72)
+	_sync_convoy_panel()
+
+
+func _on_convoy_join_pressed() -> void:
+	var mgr: Node = _get_convoy_manager(true)
+	if mgr == null:
+		_convoy_feedback = "Convoy networking module missing."
+		_sync_convoy_panel()
+		return
+	var p_name: String = _edit_player_name.text.strip_edges() if _edit_player_name != null else "Driver"
+	if p_name.is_empty():
+		p_name = "Driver"
+	var addr: String = _edit_host_ip.text.strip_edges() if _edit_host_ip != null else "127.0.0.1"
+	if addr.is_empty():
+		addr = "127.0.0.1"
+	var port: int = _read_convoy_port()
+	var res: Dictionary = mgr.call("join_convoy", p_name, addr, port) as Dictionary
+	_convoy_feedback = str(res.get("msg", ""))
+	AudioManager.play_sfx("radio_click", -8.0, 1.12 if bool(res.get("ok", false)) else 0.72)
+	_sync_convoy_panel()
+
+
+func _on_convoy_regroup_pressed() -> void:
+	var mgr: Node = _get_convoy_manager(false)
+	if mgr == null:
+		return
+	var ok: bool = bool(mgr.call("regroup_to_friend"))
+	_convoy_feedback = "Regrouped next to friend!" if ok else "No connected friend found yet."
+	AudioManager.play_sfx("radio_click", -8.0, 1.06 if ok else 0.75)
+	_sync_convoy_panel()
+	if ok:
+		close_menu()
+
+
+func _on_convoy_disconnect_pressed() -> void:
+	var mgr: Node = _get_convoy_manager(false)
+	if mgr != null and mgr.has_method("disconnect_convoy"):
+		mgr.call("disconnect_convoy")
+	_convoy_feedback = "Disconnected from convoy."
+	AudioManager.play_sfx("radio_click", -8.0, 0.88)
+	_sync_convoy_panel()
+
+
+func _sync_convoy_panel() -> void:
+	if _convoy_status_label == null:
+		return
+	var mgr: Node = _get_convoy_manager(false)
+	var online: bool = (mgr != null and mgr.has_method("is_online") and bool(mgr.call("is_online")))
+	if _btn_regroup != null:
+		_btn_regroup.disabled = not online
+	if _btn_disconnect != null:
+		_btn_disconnect.disabled = not online
+	if _btn_convoy_host != null:
+		_btn_convoy_host.disabled = online
+	if _btn_convoy_join != null:
+		_btn_convoy_join.disabled = online
+	if not online:
+		var base_txt: String = "Offline • Direct ENet UDP\n(Use LAN / Tailscale / Radmin VPN)"
+		_convoy_status_label.text = (base_txt + "\n" + _convoy_feedback) if not _convoy_feedback.is_empty() else base_txt
+		return
+	var st: Dictionary = mgr.call("get_status_summary") as Dictionary
+	var role_lbl: String = "HOST" if bool(st.get("is_host", false)) else "CLIENT"
+	var pc: int = int(st.get("peer_count", 1))
+	var max_p: int = int(st.get("max_players", 4))
+	var rtt: int = int(st.get("rtt_ms", 0))
+	var tx: float = float(st.get("tx_kbs", 0.0))
+	var rx: float = float(st.get("rx_kbs", 0.0))
+	var lines: Array[String] = [
+		"%s • %d/%d drivers • %d ms" % [role_lbl, pc, max_p, rtt],
+		"TX %.2f KB/s • RX %.2f KB/s" % [tx, rx]
+	]
+	var peers_arr: Array = st.get("peers", []) as Array
+	for pv: Variant in peers_arr:
+		if pv is Dictionary:
+			var pd: Dictionary = pv as Dictionary
+			var nm: String = str(pd.get("name", "Driver"))
+			var dm: float = float(pd.get("distance_m", 0.0))
+			var p_rtt: int = int(pd.get("rtt_ms", 0))
+			if p_rtt > 0:
+				lines.append("• %s — %.0f m (%d ms)" % [nm, dm, p_rtt])
+			else:
+				lines.append("• %s — %.0f m" % [nm, dm])
+	if not _convoy_feedback.is_empty():
+		lines.append(_convoy_feedback)
+	_convoy_status_label.text = "\n".join(lines)

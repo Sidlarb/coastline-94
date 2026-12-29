@@ -107,6 +107,7 @@ Araştırma temelli 5 teknik tek pakette:
 - Doğrulama (`Godot 4.8-stable D3D12`): `verify_safranbolu_road.gd` (`0–6.5 km` sürekli sürüş: **`avg_frame_ms=11.11`**, **`p95_frame_ms=15.87`**, **`max_frame_ms=42.60`**, `monotonic=true`, `ahead_missing=0`, ağaç tüneli `steady_fps=119.3`), `--audit=grand_tour` **`passed=23 failed=0`** (**`steady_fps=143.7 / 143.9`**, `draw_calls=1032 / 1471`, `0` hata).
 
 ## 5. Gelecek Deneme / Ar-Ge Notları
+- **Online Convoy MVP (2–4P ENet Co-op) *(Tamamlandı)*:** Bağımsız `scripts/net/` (`ConvoyTransport`, `ConvoyPacket`, `RemoteCarProxy`, `RemotePlayerProxy`, `ConvoyNetManager`) + `docs/ONLINE_ARCHITECTURE.md` + `PauseMenu → Online Convoy (Co-op)` paneli ve `GrandTourWorld.set_convoy_traffic_suppressed()` (`0` online → `4` offline). 2-örnek localhost ENet (`127.0.0.1:24594`) doğrulaması: **`32 B` sürüş / `46 B` yaya**, **`0.57–0.58 KB/s` TX / `0.21–0.22 KB/s` RX**, **`8–12 ms` RTT**, `regroup_ok=true`, katı `AnimatableBody3D` tampon teması, `--audit=grand_tour` **`passed=23 failed=0`** (`145.6 FPS`, `0` hata/uyarı).
 - **Eklenti Değerlendirmeleri:** `Sky3D` hibrit olarak entegre edildi; `SunshineClouds2` D3D12 compute hatası nedeniyle elendi.
 - **Yol Süsü & Altyapı Cilası (Kullanıcı Notu):** Yollara ekstra **tabelalar ve yol ışıkları** eklenmesi ilerleyen bir adıma bırakıldı.
 - **Diğer Gerçek Rotalar:** `py tools/import_real_road.py --name "..." --gpx route.gpx --out data/routes/yeni_rota.json` veya `--osrm "lon1,lat1;lon2,lat2"` ile yeni etaplar eklenebilir.

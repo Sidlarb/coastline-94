@@ -1,0 +1,906 @@
+class_name ConvoyNetManager
+extends Node
+
+## Persistent peer-to-peer Online Convoy manager (2-4 players, Host-relayed ENet UDP).
+## Attaches directly to SceneTree.root via ConvoyNetManager.get_or_create(tree) so it
+## survives route/seed scene reloads with zero project.godot autoload edits.
+
+const TRANSPORT_SCRIPT: Script = preload("res://scripts/net/convoy_transport.gd")
+const PACKET_SCRIPT: Script = preload("res://scripts/net/convoy_packet.gd")
+const REMOTE_CAR_SCRIPT: Script = preload("res://scripts/net/remote_car_proxy.gd")
+const REMOTE_PLAYER_SCRIPT: Script = preload("res://scripts/net/remote_player_proxy.gd")
+
+const PREFS_PATH: String = "user://coastline94_net.json"
+const DEFAULT_PORT: int = 24594
+const MAX_PLAYERS: int = 4
+const SEND_INTERVAL_MOVING: float = 0.05   # 20 Hz
+const SEND_INTERVAL_IDLE: float = 0.25     # 4 Hz
+const WORLD_SYNC_INTERVAL: float = 5.0
+const HUD_REFRESH_INTERVAL: float = 0.25
+const MAX_BUMP_IMPULSE: float = 1400.0
+const MAX_BUMP_DELTA_V: float = 2.6
+
+var _transport: RefCounted = null
+var _local_player_name: String = "Driver"
+var _last_address: String = "127.0.0.1"
+var _last_port: int = DEFAULT_PORT
+var _seq: int = 0
+var _send_accum: float = 0.0
+var _world_sync_accum: float = 0.0
+var _hud_accum: float = 0.0
+var _last_sync_tod: float = -999.0
+var _last_sync_weather: String = ""
+var _last_local_pos: Vector3 = Vector3.ZERO
+var _joining_in_progress: bool = false
+
+var _proxy_root: Node3D = null
+var _attached_world: Node = null
+var _peer_names: Dictionary = {}        # peer_id (int) -> String
+var _car_proxies: Dictionary = {}       # peer_id (int) -> RemoteCarProxy (AnimatableBody3D)
+var _player_proxies: Dictionary = {}    # peer_id (int) -> RemotePlayerProxy (Node3D)
+var _last_peer_states: Dictionary = {}  # peer_id (int) -> Dictionary
+var _tx_kbs: float = 0.0
+var _rx_kbs: float = 0.0
+
+var _hud_layer: CanvasLayer = null
+var _hud_panel: PanelContainer = null
+var _hud_title_lbl: Label = null
+var _hud_peers_lbl: Label = null
+
+
+static func get_or_create(tree: SceneTree) -> Node:
+	if tree == null or tree.root == null:
+		return null
+	var existing: Node = tree.root.get_node_or_null("ConvoyNetManager")
+	if existing != null and existing.has_method("host_convoy"):
+		return existing
+	var self_script: Script = load("res://scripts/net/convoy_net_manager.gd") as Script
+	var mgr: Node = self_script.new() as Node
+	mgr.name = "ConvoyNetManager"
+	mgr.process_mode = Node.PROCESS_MODE_ALWAYS
+	tree.root.add_child(mgr)
+	return mgr
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_transport = TRANSPORT_SCRIPT.new() as RefCounted
+	var prefs: Dictionary = load_net_prefs()
+	_local_player_name = str(prefs.get("player_name", "Driver"))
+	_last_address = str(prefs.get("address", "127.0.0.1"))
+	_last_port = int(prefs.get("port", DEFAULT_PORT))
+
+	_connect_multiplayer_signals()
+	_build_hud_pill()
+	_refresh_hud_pill()
+
+
+func _exit_tree() -> void:
+	_disconnect_multiplayer_signals()
+	disconnect_convoy()
+
+
+func _connect_multiplayer_signals() -> void:
+	var mp: MultiplayerAPI = multiplayer
+	if mp == null:
+		return
+	if not mp.peer_connected.is_connected(_on_peer_connected):
+		mp.peer_connected.connect(_on_peer_connected)
+	if not mp.peer_disconnected.is_connected(_on_peer_disconnected):
+		mp.peer_disconnected.connect(_on_peer_disconnected)
+	if not mp.connected_to_server.is_connected(_on_connected_to_server):
+		mp.connected_to_server.connect(_on_connected_to_server)
+	if not mp.connection_failed.is_connected(_on_connection_failed):
+		mp.connection_failed.connect(_on_connection_failed)
+	if not mp.server_disconnected.is_connected(_on_server_disconnected):
+		mp.server_disconnected.connect(_on_server_disconnected)
+
+
+func _disconnect_multiplayer_signals() -> void:
+	var mp: MultiplayerAPI = multiplayer
+	if mp == null:
+		return
+	if mp.peer_connected.is_connected(_on_peer_connected):
+		mp.peer_connected.disconnect(_on_peer_connected)
+	if mp.peer_disconnected.is_connected(_on_peer_disconnected):
+		mp.peer_disconnected.disconnect(_on_peer_disconnected)
+	if mp.connected_to_server.is_connected(_on_connected_to_server):
+		mp.connected_to_server.disconnect(_on_connected_to_server)
+	if mp.connection_failed.is_connected(_on_connection_failed):
+		mp.connection_failed.disconnect(_on_connection_failed)
+	if mp.server_disconnected.is_connected(_on_server_disconnected):
+		mp.server_disconnected.disconnect(_on_server_disconnected)
+
+
+func host_convoy(player_name: String, port: int = DEFAULT_PORT) -> Dictionary:
+	disconnect_convoy()
+	_local_player_name = _sanitize_name(player_name)
+	_last_port = clampi(port, 1024, 65535)
+	_last_address = "0.0.0.0"
+
+	var err: int = int(_transport.call("host", _last_port, MAX_PLAYERS - 1))
+	if err != OK:
+		return {"ok": false, "msg": "Host failed on port %d (err %d)" % [_last_port, err]}
+
+	multiplayer.multiplayer_peer = _transport.call("get_peer") as MultiplayerPeer
+	_joining_in_progress = false
+	_seq = 0
+	_send_accum = 0.0
+	_world_sync_accum = 0.0
+	_last_sync_tod = -999.0
+	_last_sync_weather = ""
+	save_net_prefs(_local_player_name, _last_address, _last_port)
+
+	_ensure_proxy_root()
+	_set_world_traffic_suppressed(true)
+	_refresh_hud_pill()
+	GameState.show_toast("Convoy hosted on UDP :%d (waiting for friends)" % _last_port)
+	return {"ok": true, "msg": "Hosting on UDP :%d" % _last_port}
+
+
+func join_convoy(player_name: String, address: String, port: int = DEFAULT_PORT) -> Dictionary:
+	disconnect_convoy()
+	_local_player_name = _sanitize_name(player_name)
+	_last_address = address.strip_edges()
+	if _last_address.is_empty():
+		_last_address = "127.0.0.1"
+	_last_port = clampi(port, 1024, 65535)
+
+	var err: int = int(_transport.call("join", _last_address, _last_port))
+	if err != OK:
+		return {"ok": false, "msg": "Join failed for %s:%d (err %d)" % [_last_address, _last_port, err]}
+
+	multiplayer.multiplayer_peer = _transport.call("get_peer") as MultiplayerPeer
+	_joining_in_progress = true
+	_seq = 0
+	_send_accum = 0.0
+	save_net_prefs(_local_player_name, _last_address, _last_port)
+
+	_ensure_proxy_root()
+	_refresh_hud_pill()
+	GameState.show_toast("Connecting to %s:%d..." % [_last_address, _last_port])
+	return {"ok": true, "msg": "Connecting to %s:%d" % [_last_address, _last_port]}
+
+
+func disconnect_convoy() -> void:
+	var was_active: bool = is_online()
+	_joining_in_progress = false
+	_clear_all_proxies()
+	_peer_names.clear()
+	_last_peer_states.clear()
+	_tx_kbs = 0.0
+	_rx_kbs = 0.0
+
+	if multiplayer != null:
+		multiplayer.multiplayer_peer = null
+	if _transport != null:
+		_transport.call("close")
+
+	if was_active:
+		_set_world_traffic_suppressed(false)
+		GameState.show_toast("Disconnected from convoy.")
+	_refresh_hud_pill()
+
+
+func is_online() -> bool:
+	return _transport != null and bool(_transport.call("is_active"))
+
+
+func is_host() -> bool:
+	return _transport != null and bool(_transport.call("is_host"))
+
+
+func get_status_summary() -> Dictionary:
+	var active: bool = is_online()
+	var host_flag: bool = is_host()
+	var peers_out: Array[Dictionary] = []
+	var avg_rtt: int = 0
+	var local_ref: Vector3 = _get_local_reference_pos()
+
+	if active:
+		var rtt_sum: int = 0
+		var rtt_count: int = 0
+		if not host_flag:
+			var host_rtt: int = int(_transport.call("get_peer_rtt_ms", 1))
+			if host_rtt > 0:
+				avg_rtt = host_rtt
+		for pid_var: Variant in _peer_names.keys():
+			var pid: int = int(pid_var)
+			var pname: String = str(_peer_names[pid])
+			var dist_m: int = 0
+			var on_foot: bool = false
+			if _last_peer_states.has(pid):
+				var st: Dictionary = _last_peer_states[pid] as Dictionary
+				on_foot = bool(st.get("on_foot", false))
+				var ref_target: Vector3 = (st.get("player_pos", st.get("pos", local_ref)) as Vector3) if on_foot else (st.get("pos", local_ref) as Vector3)
+				dist_m = int(round(local_ref.distance_to(ref_target)))
+			var prtt: int = int(_transport.call("get_peer_rtt_ms", pid))
+			if host_flag and prtt > 0:
+				rtt_sum += prtt
+				rtt_count += 1
+			peers_out.append({
+				"peer_id": pid,
+				"name": pname,
+				"distance_m": dist_m,
+				"rtt_ms": prtt,
+				"on_foot": on_foot
+			})
+		if host_flag and rtt_count > 0:
+			avg_rtt = int(round(float(rtt_sum) / float(rtt_count)))
+
+	var peer_count: int = (1 + _peer_names.size()) if active else 0
+	return {
+		"active": active,
+		"is_host": host_flag,
+		"peer_count": peer_count,
+		"max_players": MAX_PLAYERS,
+		"rtt_ms": avg_rtt,
+		"tx_kbs": _tx_kbs,
+		"rx_kbs": _rx_kbs,
+		"peers": peers_out,
+		"address": _last_address,
+		"port": _last_port
+	}
+
+
+func regroup_to_friend() -> bool:
+	if not is_online() or _car_proxies.is_empty():
+		return false
+	var target_pid: int = -1
+	if _car_proxies.has(1):
+		target_pid = 1
+	else:
+		for pid_var: Variant in _car_proxies.keys():
+			target_pid = int(pid_var)
+			break
+	if target_pid < 0:
+		return false
+
+	var proxy: Node3D = _car_proxies[target_pid] as Node3D
+	if not is_instance_valid(proxy):
+		return false
+	var target_origin: Vector3 = proxy.call("get_target_world_position") as Vector3
+	var p_basis: Basis = proxy.global_basis
+	var back_dir: Vector3 = p_basis.z
+	back_dir.y = 0.0
+	if back_dir.length_squared() < 0.001:
+		back_dir = Vector3(0.0, 0.0, 1.0)
+	back_dir = back_dir.normalized()
+	var right_dir: Vector3 = p_basis.x
+	right_dir.y = 0.0
+	if right_dir.length_squared() < 0.001:
+		right_dir = Vector3(1.0, 0.0, 0.0)
+	right_dir = right_dir.normalized()
+
+	var spawn_pos: Vector3 = target_origin + back_dir * 8.0 + right_dir * 3.4 + Vector3(0.0, 0.45, 0.0)
+	var spawn_yaw: float = atan2(-(-back_dir).x, -(-back_dir).z)
+
+	var world: Node = _get_current_world()
+	if world != null and world.has_method("force_stream_around"):
+		world.call("force_stream_around", spawn_pos)
+
+	var car: RigidBody3D = GameState.get_active_vehicle() as RigidBody3D
+	if is_instance_valid(car):
+		car.global_transform = Transform3D(Basis(Vector3.UP, spawn_yaw), spawn_pos)
+		car.linear_velocity = Vector3.ZERO
+		car.angular_velocity = Vector3.ZERO
+		car.sleeping = false
+		car.reset_physics_interpolation()
+		var chase: Node3D = car.get_node_or_null("ChaseCameraPivot") as Node3D
+		if chase != null:
+			chase.global_position = spawn_pos + Vector3(0.0, 1.35, 0.0)
+			chase.reset_physics_interpolation()
+
+	var player: Node = get_tree().get_first_node_in_group("player")
+	if player is CharacterBody3D:
+		var pnode: CharacterBody3D = player as CharacterBody3D
+		if not GameState.is_driving:
+			pnode.global_position = spawn_pos + right_dir * 2.2 + Vector3(0.0, 0.25, 0.0)
+			pnode.rotation.y = spawn_yaw
+			pnode.velocity = Vector3.ZERO
+			pnode.reset_physics_interpolation()
+
+	var friend_name: String = str(_peer_names.get(target_pid, "Friend"))
+	GameState.show_toast("Regrouped behind %s!" % friend_name)
+	return true
+
+
+func on_world_ready(world_node: Node) -> void:
+	_attached_world = world_node
+	_clear_proxy_nodes_only()
+	_proxy_root = null
+	if is_online():
+		_ensure_proxy_root()
+		for pid_var: Variant in _peer_names.keys():
+			var pid: int = int(pid_var)
+			_ensure_peer_proxies(pid, str(_peer_names[pid]))
+			if _last_peer_states.has(pid):
+				_apply_state_to_proxies(pid, _last_peer_states[pid] as Dictionary)
+		_set_world_traffic_suppressed(true)
+	else:
+		_set_world_traffic_suppressed(false)
+	_refresh_hud_pill()
+
+
+func load_net_prefs() -> Dictionary:
+	var defaults: Dictionary = {
+		"player_name": "Driver",
+		"address": "127.0.0.1",
+		"port": DEFAULT_PORT
+	}
+	if not FileAccess.file_exists(PREFS_PATH):
+		return defaults
+	var f: FileAccess = FileAccess.open(PREFS_PATH, FileAccess.READ)
+	if f == null:
+		return defaults
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if not (parsed is Dictionary):
+		return defaults
+	var d: Dictionary = parsed as Dictionary
+	return {
+		"player_name": _sanitize_name(str(d.get("player_name", "Driver"))),
+		"address": str(d.get("address", "127.0.0.1")).strip_edges(),
+		"port": clampi(int(d.get("port", DEFAULT_PORT)), 1024, 65535)
+	}
+
+
+func save_net_prefs(player_name: String, address: String, port: int) -> void:
+	if GameState._is_audit_mode():
+		return
+	var f: FileAccess = FileAccess.open(PREFS_PATH, FileAccess.WRITE)
+	if f == null:
+		return
+	var payload: Dictionary = {
+		"player_name": _sanitize_name(player_name),
+		"address": address.strip_edges(),
+		"port": clampi(port, 1024, 65535)
+	}
+	f.store_string(JSON.stringify(payload, "\t"))
+	f.close()
+
+
+func _process(delta: float) -> void:
+	if not is_online():
+		return
+
+	var bw: Vector2 = _transport.call("sample_bandwidth_kbps", delta) as Vector2
+	_tx_kbs = bw.x
+	_rx_kbs = bw.y
+
+	var mp: MultiplayerAPI = multiplayer
+	var connected_peers: PackedInt32Array = mp.get_peers() if mp != null else PackedInt32Array()
+
+	if not connected_peers.is_empty():
+		var state: Dictionary = _build_local_state_dict()
+		var moving: bool = _is_local_state_active(state)
+		var interval: float = SEND_INTERVAL_MOVING if moving else SEND_INTERVAL_IDLE
+		_send_accum += delta
+		if _send_accum >= interval:
+			_send_accum = 0.0
+			_seq = (_seq + 1) & 0xFFFF
+			state["seq"] = _seq
+			var raw: PackedByteArray = PACKET_SCRIPT.call("encode_state", state) as PackedByteArray
+			if not raw.is_empty():
+				var my_id: int = mp.get_unique_id()
+				if is_host():
+					for pid: int in connected_peers:
+						rx_state_packet.rpc_id(pid, my_id, raw)
+						_transport.call("record_tx", raw.size())
+				elif not _joining_in_progress:
+					rx_state_packet.rpc_id(1, my_id, raw)
+					_transport.call("record_tx", raw.size())
+
+		if is_host():
+			_world_sync_accum += delta
+			var tod_changed: bool = absf(GameState.time_of_day - _last_sync_tod) > 0.25
+			var w_changed: bool = GameState.weather_mode != _last_sync_weather
+			if _world_sync_accum >= WORLD_SYNC_INTERVAL or tod_changed or w_changed:
+				_world_sync_accum = 0.0
+				_broadcast_world_sync(0)
+
+	_hud_accum += delta
+	if _hud_accum >= HUD_REFRESH_INTERVAL:
+		_hud_accum = 0.0
+		_refresh_distance_labels()
+		_refresh_hud_pill()
+
+
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func rx_state_packet(sender_id: int, raw: PackedByteArray) -> void:
+	if not is_online() or raw.is_empty():
+		return
+	var rpc_sender: int = multiplayer.get_remote_sender_id()
+	var actual_sender: int = sender_id
+	if is_host():
+		actual_sender = rpc_sender
+	elif rpc_sender != 1:
+		return
+	if actual_sender <= 0 or actual_sender == multiplayer.get_unique_id():
+		return
+
+	_transport.call("record_rx", raw.size())
+	var state: Dictionary = PACKET_SCRIPT.call("decode_state", raw) as Dictionary
+	if state.is_empty():
+		return
+
+	if not _peer_names.has(actual_sender):
+		_peer_names[actual_sender] = "Driver %d" % actual_sender
+	_last_peer_states[actual_sender] = state
+	_apply_state_to_proxies(actual_sender, state)
+
+	# Host relays client snapshots to all other connected clients (3-4 player mesh)
+	if is_host():
+		for other_id: int in multiplayer.get_peers():
+			if other_id != actual_sender:
+				rx_state_packet.rpc_id(other_id, actual_sender, raw)
+				_transport.call("record_tx", raw.size())
+
+
+@rpc("authority", "call_remote", "reliable")
+func rx_world_sync(expedition_id: String, world_seed: int, time_of_day: float, weather_mode: String, _host_pos: Vector3) -> void:
+	if is_host():
+		return
+	var world: Node = _get_current_world()
+	var cur_exp_id: String = GameState.expedition_id
+	var cur_seed: int = GameState.world_seed
+	if world != null:
+		var rules: Variant = world.get("peninsula")
+		if rules != null:
+			cur_exp_id = str(rules.get("expedition_id"))
+			cur_seed = int(rules.get("world_seed"))
+
+	if cur_exp_id != expedition_id or cur_seed != world_seed:
+		GameState.time_of_day = time_of_day
+		GameState.weather_mode = weather_mode
+		GameState.start_expedition(expedition_id, world_seed)
+		return
+
+	GameState.time_of_day = time_of_day
+	GameState.weather_mode = weather_mode
+	var atm: Node = get_tree().get_first_node_in_group("atmosphere_controller")
+	if atm != null and atm.has_method("set_time_and_weather"):
+		atm.call("set_time_and_weather", time_of_day, weather_mode)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func rx_hello(sender_name: String) -> void:
+	var rpc_sender: int = multiplayer.get_remote_sender_id()
+	if rpc_sender <= 0:
+		return
+	var clean_name: String = _sanitize_name(sender_name)
+	_peer_names[rpc_sender] = clean_name
+	_ensure_peer_proxies(rpc_sender, clean_name)
+	if _car_proxies.has(rpc_sender):
+		(_car_proxies[rpc_sender] as Node3D).call("set_display_name", clean_name)
+	if _player_proxies.has(rpc_sender):
+		(_player_proxies[rpc_sender] as Node3D).call("set_display_name", clean_name)
+
+	if is_host():
+		for other_id: int in multiplayer.get_peers():
+			if other_id != rpc_sender:
+				rx_peer_name.rpc_id(other_id, rpc_sender, clean_name)
+				if _peer_names.has(other_id):
+					rx_peer_name.rpc_id(rpc_sender, other_id, str(_peer_names[other_id]))
+		_broadcast_world_sync(rpc_sender)
+	GameState.show_toast("%s joined the convoy!" % clean_name)
+	_refresh_hud_pill()
+
+
+@rpc("authority", "call_remote", "reliable")
+func rx_peer_name(target_peer_id: int, peer_name: String) -> void:
+	if is_host() or target_peer_id == multiplayer.get_unique_id():
+		return
+	var clean_name: String = _sanitize_name(peer_name)
+	_peer_names[target_peer_id] = clean_name
+	if _car_proxies.has(target_peer_id):
+		(_car_proxies[target_peer_id] as Node3D).call("set_display_name", clean_name)
+	if _player_proxies.has(target_peer_id):
+		(_player_proxies[target_peer_id] as Node3D).call("set_display_name", clean_name)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func rx_bump_impulse(impulse: Vector3) -> void:
+	if not is_online():
+		return
+	var car: RigidBody3D = GameState.get_active_vehicle() as RigidBody3D
+	if not is_instance_valid(car):
+		return
+	var safe_imp: Vector3 = impulse
+	safe_imp.y = clampf(safe_imp.y, -150.0, 220.0)
+	if safe_imp.length() > MAX_BUMP_IMPULSE:
+		safe_imp = safe_imp.normalized() * MAX_BUMP_IMPULSE
+	var safe_mass: float = maxf(car.mass, 500.0)
+	var dv: Vector3 = safe_imp / safe_mass
+	if dv.length() > MAX_BUMP_DELTA_V:
+		safe_imp = dv.normalized() * MAX_BUMP_DELTA_V * safe_mass
+	car.sleeping = false
+	car.apply_central_impulse(safe_imp)
+
+
+func _on_proxy_bump_detected(target_peer_id: int, impulse: Vector3) -> void:
+	if not is_online():
+		return
+	# Apply gentle local deflection away from the remote car
+	var local_car: RigidBody3D = GameState.get_active_vehicle() as RigidBody3D
+	if is_instance_valid(local_car):
+		var local_imp: Vector3 = impulse * 0.45
+		local_imp.y = clampf(local_imp.y, -120.0, 160.0)
+		var safe_mass: float = maxf(local_car.mass, 500.0)
+		if (local_imp / safe_mass).length() > MAX_BUMP_DELTA_V:
+			local_imp = local_imp.normalized() * MAX_BUMP_DELTA_V * safe_mass
+		local_car.sleeping = false
+		local_car.apply_central_impulse(local_imp)
+	# Notify the friend with opposite safe impulse
+	rx_bump_impulse.rpc_id(target_peer_id, -impulse * 0.65)
+
+
+func _on_peer_connected(peer_id: int) -> void:
+	if not is_online():
+		return
+	if not _peer_names.has(peer_id):
+		_peer_names[peer_id] = "Driver %d" % peer_id
+	_ensure_peer_proxies(peer_id, str(_peer_names[peer_id]))
+	rx_hello.rpc_id(peer_id, _local_player_name)
+	if is_host():
+		_broadcast_world_sync(peer_id)
+	_refresh_hud_pill()
+
+
+func _on_peer_disconnected(peer_id: int) -> void:
+	var old_name: String = str(_peer_names.get(peer_id, "Driver"))
+	_peer_names.erase(peer_id)
+	_last_peer_states.erase(peer_id)
+	_remove_peer_proxies(peer_id)
+	if is_online():
+		GameState.show_toast("%s left the convoy." % old_name)
+	_refresh_hud_pill()
+
+
+func _on_connected_to_server() -> void:
+	_joining_in_progress = false
+	_set_world_traffic_suppressed(true)
+	rx_hello.rpc_id(1, _local_player_name)
+	GameState.show_toast("Joined convoy at %s:%d!" % [_last_address, _last_port])
+	_refresh_hud_pill()
+
+
+func _on_connection_failed() -> void:
+	_joining_in_progress = false
+	disconnect_convoy()
+	GameState.show_toast("Could not connect to %s:%d." % [_last_address, _last_port])
+
+
+func _on_server_disconnected() -> void:
+	disconnect_convoy()
+	GameState.show_toast("Convoy host closed the session.")
+
+
+func _broadcast_world_sync(target_peer_id: int) -> void:
+	var exp_id: String = GameState.expedition_id
+	var seed_val: int = GameState.world_seed
+	var world: Node = _get_current_world()
+	if world != null:
+		var rules: Variant = world.get("peninsula")
+		if rules != null:
+			exp_id = str(rules.get("expedition_id"))
+			seed_val = int(rules.get("world_seed"))
+	var tod: float = GameState.time_of_day
+	var weather: String = GameState.weather_mode
+	var host_pos: Vector3 = _get_local_reference_pos()
+	_last_sync_tod = tod
+	_last_sync_weather = weather
+
+	if target_peer_id > 0:
+		rx_world_sync.rpc_id(target_peer_id, exp_id, seed_val, tod, weather, host_pos)
+	else:
+		rx_world_sync.rpc(exp_id, seed_val, tod, weather, host_pos)
+
+
+func _build_local_state_dict() -> Dictionary:
+	var car: RigidBody3D = GameState.get_active_vehicle() as RigidBody3D
+	var on_foot: bool = not GameState.is_driving
+	var pos: Vector3 = Vector3.ZERO
+	var vel: Vector3 = Vector3.ZERO
+	var rot: Vector3 = Vector3.ZERO
+	var steer: float = 0.0
+	var hl_mode: int = 0
+	var braking: bool = false
+	var hazards: bool = false
+	var door_l: bool = false
+	var door_r: bool = false
+	var hood: bool = false
+	var trunk: bool = false
+	var overheat_steam: bool = false
+	var horn: bool = false
+	var spec_id: String = "wagon"
+	var paint_color: Color = GameState.get_paint_color(GameState.car_paint_id)
+
+	if is_instance_valid(car):
+		pos = car.global_position
+		vel = car.linear_velocity
+		rot = car.global_rotation
+		steer = float(car.get("_steer_angle"))
+		hl_mode = int(car.get("headlight_mode"))
+		hazards = bool(car.get("hazards_on"))
+		door_l = bool(car.get("is_door_l_open"))
+		door_r = bool(car.get("is_door_r_open"))
+		hood = bool(car.get("is_hood_open"))
+		trunk = bool(car.get("is_trunk_open"))
+		spec_id = str(car.get("car_spec_id"))
+		var temp_c: float = float(car.get("engine_temp"))
+		overheat_steam = bool(car.get("engine_overheat_stalled")) or temp_c >= 105.0
+		braking = bool(car.get("_is_braking_lights"))
+		if bool(car.get("is_occupied")) and not GameState.is_map_editor_active:
+			var fwd_spd: float = vel.dot(-car.global_basis.z)
+			if Input.is_action_pressed("jump_handbrake") or (Input.is_action_pressed("move_backward") and fwd_spd > 0.35) or (Input.is_action_pressed("move_forward") and fwd_spd < -0.35):
+				braking = true
+			if DisplayServer.get_name() != "headless" and get_viewport().gui_get_focus_owner() == null and Input.is_physical_key_pressed(KEY_X):
+				horn = true
+		var paint_mats_var: Variant = car.get("_body_paint_mats")
+		if paint_mats_var is Array and not (paint_mats_var as Array).is_empty():
+			var first_mat: Variant = (paint_mats_var as Array)[0]
+			if first_mat is ShaderMaterial:
+				var col_var: Variant = (first_mat as ShaderMaterial).get_shader_parameter("paint_color")
+				if col_var is Color:
+					paint_color = col_var as Color
+
+	var p_pos: Vector3 = pos
+	var p_yaw: float = rot.y
+	var flashlight: bool = false
+	var player: Node = get_tree().get_first_node_in_group("player")
+	if player is Node3D:
+		var pn: Node3D = player as Node3D
+		p_pos = pn.global_position
+		p_yaw = pn.rotation.y
+	var rv: Node = get_tree().get_first_node_in_group("road_vices")
+	if rv != null:
+		flashlight = bool(rv.get("flashlight_on"))
+
+	return {
+		"pos": pos,
+		"vel": vel,
+		"rot_euler": rot,
+		"steer": steer,
+		"headlight_mode": hl_mode,
+		"braking": braking,
+		"hazards": hazards,
+		"door_l": door_l,
+		"door_r": door_r,
+		"hood": hood,
+		"trunk": trunk,
+		"on_foot": on_foot,
+		"overheat_steam": overheat_steam,
+		"horn": horn,
+		"flashlight": flashlight,
+		"spec_id": spec_id,
+		"paint_color": paint_color,
+		"player_pos": p_pos,
+		"player_yaw": p_yaw
+	}
+
+
+func _is_local_state_active(state: Dictionary) -> bool:
+	var vel: Vector3 = state.get("vel", Vector3.ZERO) as Vector3
+	var cur_ref: Vector3 = (state.get("player_pos", Vector3.ZERO) as Vector3) if bool(state.get("on_foot", false)) else (state.get("pos", Vector3.ZERO) as Vector3)
+	var moved: bool = cur_ref.distance_squared_to(_last_local_pos) > 0.0025
+	_last_local_pos = cur_ref
+	if vel.length() > 0.25 or moved:
+		return true
+	if absf(float(state.get("steer", 0.0))) > 0.03:
+		return true
+	if bool(state.get("horn", false)) or bool(state.get("braking", false)) or bool(state.get("hazards", false)):
+		return true
+	return false
+
+
+func _apply_state_to_proxies(peer_id: int, state: Dictionary) -> void:
+	var pname: String = str(_peer_names.get(peer_id, "Driver %d" % peer_id))
+	_ensure_peer_proxies(peer_id, pname)
+	var now_sec: float = float(Time.get_ticks_msec()) * 0.001
+	if _car_proxies.has(peer_id):
+		var cp: Node3D = _car_proxies[peer_id] as Node3D
+		if is_instance_valid(cp):
+			cp.call("apply_snapshot", state, now_sec)
+	if _player_proxies.has(peer_id):
+		var pp: Node3D = _player_proxies[peer_id] as Node3D
+		if is_instance_valid(pp):
+			pp.call(
+				"apply_snapshot",
+				bool(state.get("on_foot", false)),
+				state.get("player_pos", state.get("pos", Vector3.ZERO)) as Vector3,
+				float(state.get("player_yaw", 0.0)),
+				bool(state.get("flashlight", false))
+			)
+
+
+func _ensure_proxy_root() -> Node3D:
+	if is_instance_valid(_proxy_root):
+		return _proxy_root
+	var world: Node = _get_current_world()
+	if world == null:
+		return null
+	var existing: Node = world.get_node_or_null("ConvoyProxies")
+	if existing is Node3D:
+		_proxy_root = existing as Node3D
+		return _proxy_root
+	_proxy_root = Node3D.new()
+	_proxy_root.name = "ConvoyProxies"
+	world.add_child(_proxy_root)
+	return _proxy_root
+
+
+func _ensure_peer_proxies(peer_id: int, peer_name: String) -> void:
+	var root: Node3D = _ensure_proxy_root()
+	if root == null:
+		return
+	if not _car_proxies.has(peer_id) or not is_instance_valid(_car_proxies[peer_id] as Node):
+		var cp: AnimatableBody3D = REMOTE_CAR_SCRIPT.new() as AnimatableBody3D
+		cp.name = "RemoteCar_%d" % peer_id
+		cp.set("peer_id", peer_id)
+		cp.set("display_name", peer_name)
+		cp.connect("bump_detected", _on_proxy_bump_detected)
+		root.add_child(cp)
+		_car_proxies[peer_id] = cp
+	if not _player_proxies.has(peer_id) or not is_instance_valid(_player_proxies[peer_id] as Node):
+		var pp: Node3D = REMOTE_PLAYER_SCRIPT.new() as Node3D
+		pp.name = "RemotePlayer_%d" % peer_id
+		pp.set("peer_id", peer_id)
+		pp.set("display_name", peer_name)
+		root.add_child(pp)
+		_player_proxies[peer_id] = pp
+
+
+func _remove_peer_proxies(peer_id: int) -> void:
+	if _car_proxies.has(peer_id):
+		var cp: Node = _car_proxies[peer_id] as Node
+		if is_instance_valid(cp):
+			cp.queue_free()
+		_car_proxies.erase(peer_id)
+	if _player_proxies.has(peer_id):
+		var pp: Node = _player_proxies[peer_id] as Node
+		if is_instance_valid(pp):
+			pp.queue_free()
+		_player_proxies.erase(peer_id)
+
+
+func _clear_proxy_nodes_only() -> void:
+	_car_proxies.clear()
+	_player_proxies.clear()
+
+
+func _clear_all_proxies() -> void:
+	for pid_var: Variant in _car_proxies.keys():
+		var cp: Node = _car_proxies[pid_var] as Node
+		if is_instance_valid(cp):
+			cp.queue_free()
+	for pid_var: Variant in _player_proxies.keys():
+		var pp: Node = _player_proxies[pid_var] as Node
+		if is_instance_valid(pp):
+			pp.queue_free()
+	_car_proxies.clear()
+	_player_proxies.clear()
+	if is_instance_valid(_proxy_root):
+		_proxy_root.queue_free()
+	_proxy_root = null
+
+
+func _set_world_traffic_suppressed(suppressed: bool) -> void:
+	var world: Node = _get_current_world()
+	if world != null and world.has_method("set_convoy_traffic_suppressed"):
+		world.call("set_convoy_traffic_suppressed", suppressed)
+
+
+func _get_current_world() -> Node:
+	if is_instance_valid(_attached_world):
+		return _attached_world
+	var tree: SceneTree = get_tree()
+	if tree != null and tree.current_scene != null:
+		return tree.current_scene
+	return null
+
+
+func _get_local_reference_pos() -> Vector3:
+	if GameState.is_driving:
+		var car: Node3D = GameState.get_active_vehicle() as Node3D
+		if is_instance_valid(car):
+			return car.global_position
+	var player: Node3D = get_tree().get_first_node_in_group("player") as Node3D
+	if is_instance_valid(player):
+		return player.global_position
+	var car_fb: Node3D = GameState.get_active_vehicle() as Node3D
+	return car_fb.global_position if is_instance_valid(car_fb) else Vector3.ZERO
+
+
+func _refresh_distance_labels() -> void:
+	var local_ref: Vector3 = _get_local_reference_pos()
+	for pid_var: Variant in _car_proxies.keys():
+		var cp: Node = _car_proxies[pid_var] as Node
+		if is_instance_valid(cp):
+			cp.call("update_distance_label", local_ref)
+	for pid_var: Variant in _player_proxies.keys():
+		var pp: Node = _player_proxies[pid_var] as Node
+		if is_instance_valid(pp):
+			pp.call("update_distance_label", local_ref)
+
+
+func _build_hud_pill() -> void:
+	_hud_layer = CanvasLayer.new()
+	_hud_layer.name = "ConvoyHudLayer"
+	_hud_layer.layer = 12
+	_hud_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_hud_layer)
+
+	_hud_panel = PanelContainer.new()
+	_hud_panel.name = "ConvoyHudPill"
+	_hud_panel.anchor_left = 1.0
+	_hud_panel.anchor_right = 1.0
+	_hud_panel.anchor_top = 0.0
+	_hud_panel.anchor_bottom = 0.0
+	_hud_panel.offset_left = -316.0
+	_hud_panel.offset_right = -16.0
+	_hud_panel.offset_top = 14.0
+	_hud_panel.offset_bottom = 68.0
+	_hud_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_panel.visible = false
+
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = Color(0.08, 0.10, 0.13, 0.80)
+	style.border_color = Color(0.95, 0.68, 0.28, 0.72)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(6)
+	style.content_margin_left = 12.0
+	style.content_margin_right = 12.0
+	style.content_margin_top = 6.0
+	style.content_margin_bottom = 6.0
+	_hud_panel.add_theme_stylebox_override("panel", style)
+	_hud_layer.add_child(_hud_panel)
+
+	var vbox: VBoxContainer = VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 2)
+	_hud_panel.add_child(vbox)
+
+	_hud_title_lbl = Label.new()
+	_hud_title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_hud_title_lbl.add_theme_font_size_override("font_size", 13)
+	_hud_title_lbl.add_theme_color_override("font_color", Color(1.0, 0.82, 0.44))
+	vbox.add_child(_hud_title_lbl)
+
+	_hud_peers_lbl = Label.new()
+	_hud_peers_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_hud_peers_lbl.add_theme_font_size_override("font_size", 11)
+	_hud_peers_lbl.add_theme_color_override("font_color", Color(0.84, 0.88, 0.92, 0.92))
+	vbox.add_child(_hud_peers_lbl)
+
+
+func _refresh_hud_pill() -> void:
+	if _hud_panel == null:
+		return
+	var active: bool = is_online()
+	_hud_panel.visible = active
+	if not active:
+		return
+	var s: Dictionary = get_status_summary()
+	var total_kbs: float = float(s["tx_kbs"]) + float(s["rx_kbs"])
+	var rtt: int = int(s["rtt_ms"])
+	var peer_count: int = int(s["peer_count"])
+	var max_p: int = int(s["max_players"])
+	_hud_title_lbl.text = "CONVOY (%d/%d) • %d ms • %.1f KB/s" % [peer_count, max_p, rtt, total_kbs]
+
+	var peers_arr: Array = s["peers"] as Array
+	if peers_arr.is_empty():
+		_hud_peers_lbl.text = "Waiting for friends..." if bool(s["is_host"]) else "Connecting..."
+	else:
+		var parts: PackedStringArray = PackedStringArray()
+		for p_var: Variant in peers_arr:
+			var p: Dictionary = p_var as Dictionary
+			var mode_str: String = " (foot)" if bool(p["on_foot"]) else ""
+			parts.append("%s %d m%s" % [str(p["name"]), int(p["distance_m"]), mode_str])
+		_hud_peers_lbl.text = " • ".join(parts)
+
+
+func _sanitize_name(raw_name: String) -> String:
+	var clean: String = raw_name.strip_edges()
+	if clean.is_empty():
+		return "Driver"
+	return clean.left(20)

@@ -1,0 +1,596 @@
+class_name RemoteCarProxy
+extends AnimatableBody3D
+
+## Solid interpolated proxy representing a remote friend's vehicle in Online Convoy.
+## Builds real Blender meshes from CarSpec.create_spec(spec_id), syncs paint, lights,
+## doors/hood/trunk hinges, wheel steer/spin, overheat steam, procedural 3D dual-tone horn,
+## billboard nametag with live distance, and safe bumper-tap collision impulse reporting.
+
+signal bump_detected(peer_id: int, impulse: Vector3)
+
+const CAR_SPEC_SCRIPT: Script = preload("res://scripts/vehicle/car_spec.gd")
+const WAGON_WEAR_SHADER: Shader = preload("res://resources/shaders/wagon_paint_wear.gdshader")
+
+const INTERP_TAU: float = 0.085
+const SNAP_DISTANCE: float = 25.0
+const MAX_DEAD_RECKON_SEC: float = 0.25
+const BUMP_COOLDOWN_SEC: float = 0.25
+const MAX_BUMP_IMPULSE: float = 1400.0
+
+var peer_id: int = 0
+var display_name: String = "Driver"
+var current_spec_id: String = ""
+
+var _target_pos: Vector3 = Vector3.ZERO
+var _target_vel: Vector3 = Vector3.ZERO
+var _target_rot: Vector3 = Vector3.ZERO
+var _target_steer: float = 0.0
+var _target_paint: Color = Color(0.28, 0.56, 0.55)
+var _target_headlight_mode: int = 0
+var _target_braking: bool = false
+var _target_hazards: bool = false
+var _target_door_l: bool = false
+var _target_door_r: bool = false
+var _target_hood: bool = false
+var _target_trunk: bool = false
+var _target_steam: bool = false
+var _target_horn: bool = false
+
+var _has_snapshot: bool = false
+var _last_seq: int = -1
+var _last_snapshot_time: float = 0.0
+var _smoothed_steer: float = 0.0
+var _wheel_spin_angle: float = 0.0
+var _wheel_radius: float = 0.30
+var _hazard_timer: float = 0.0
+var _hazard_lit: bool = false
+var _bump_cooldown: float = 0.0
+var _horn_phase_a: float = 0.0
+var _horn_phase_b: float = 0.0
+
+var _visual_root: Node3D = null
+var _hood_pivot: Node3D = null
+var _trunk_pivot: Node3D = null
+var _door_l_pivot: Node3D = null
+var _door_r_pivot: Node3D = null
+var _wheel_pivots: Array[Node3D] = []
+var _wheel_spin_nodes: Array[Node3D] = []
+var _headlight_l: SpotLight3D = null
+var _headlight_r: SpotLight3D = null
+var _steam_particles: GPUParticles3D = null
+var _bump_area: Area3D = null
+var _nametag: Label3D = null
+var _horn_player: AudioStreamPlayer3D = null
+var _horn_playback: AudioStreamGeneratorPlayback = null
+
+var _body_paint_mats: Array[ShaderMaterial] = []
+var _fallback_body_mat: StandardMaterial3D = null
+var _headlight_mat: StandardMaterial3D = null
+var _taillight_mat: StandardMaterial3D = null
+var _amber_mat: StandardMaterial3D = null
+var _glass_mat: StandardMaterial3D = null
+var _trunk_open_angle_x: float = -2.35
+
+
+func _ready() -> void:
+	sync_to_physics = true
+	collision_layer = 1
+	collision_mask = 1
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+
+	_build_collision_and_bump_area()
+	_build_nametag()
+	_build_horn_audio()
+	_rebuild_visuals("wagon")
+	_apply_paint(_target_paint)
+
+
+func _build_collision_and_bump_area() -> void:
+	var col: CollisionShape3D = CollisionShape3D.new()
+	col.name = "ProxyCollision"
+	var box: BoxShape3D = BoxShape3D.new()
+	box.size = Vector3(1.82, 1.32, 4.45)
+	col.shape = box
+	col.position = Vector3(0.0, 0.58, 0.0)
+	add_child(col)
+
+	_bump_area = Area3D.new()
+	_bump_area.name = "BumpDetector"
+	_bump_area.monitoring = true
+	_bump_area.monitorable = false
+	_bump_area.collision_layer = 0
+	_bump_area.collision_mask = 4 # Layer 3: CarController
+	var bcol: CollisionShape3D = CollisionShape3D.new()
+	var bbox: BoxShape3D = BoxShape3D.new()
+	bbox.size = Vector3(2.04, 1.48, 4.72)
+	bcol.shape = bbox
+	bcol.position = Vector3(0.0, 0.62, 0.0)
+	_bump_area.add_child(bcol)
+	_bump_area.body_entered.connect(_on_bump_body_entered)
+	add_child(_bump_area)
+
+
+func _build_nametag() -> void:
+	_nametag = Label3D.new()
+	_nametag.name = "Nametag"
+	_nametag.position = Vector3(0.0, 1.95, 0.0)
+	_nametag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_nametag.no_depth_test = true
+	_nametag.fixed_size = false
+	_nametag.pixel_size = 0.0085
+	_nametag.font_size = 38
+	_nametag.outline_size = 8
+	_nametag.modulate = Color(1.0, 0.90, 0.68, 0.96)
+	_nametag.outline_modulate = Color(0.06, 0.08, 0.11, 0.92)
+	_nametag.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_nametag.render_priority = 2
+	_nametag.text = display_name
+	add_child(_nametag)
+
+
+func _build_horn_audio() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var gen: AudioStreamGenerator = AudioStreamGenerator.new()
+	gen.mix_rate = 22050.0
+	gen.buffer_length = 0.25
+	_horn_player = AudioStreamPlayer3D.new()
+	_horn_player.name = "HornPlayer3D"
+	_horn_player.stream = gen
+	_horn_player.unit_size = 10.0
+	_horn_player.max_distance = 160.0
+	_horn_player.volume_db = -8.0
+	add_child(_horn_player)
+
+
+func set_display_name(new_name: String) -> void:
+	var clean: String = new_name.strip_edges()
+	display_name = clean if not clean.is_empty() else "Driver"
+	if _nametag != null:
+		_nametag.text = display_name
+
+
+func set_nametag_visible(is_vis: bool) -> void:
+	if _nametag != null:
+		_nametag.visible = is_vis
+
+
+func apply_snapshot(state: Dictionary, now_sec: float) -> void:
+	if state.is_empty():
+		return
+	var seq: int = int(state.get("seq", 0))
+	if _has_snapshot and _last_seq >= 0 and not _is_newer_seq(seq, _last_seq):
+		return
+	_last_seq = seq
+	_last_snapshot_time = now_sec
+
+	var new_pos: Vector3 = state.get("pos", _target_pos) as Vector3
+	var new_vel: Vector3 = state.get("vel", Vector3.ZERO) as Vector3
+	var new_rot: Vector3 = state.get("rot_euler", Vector3.ZERO) as Vector3
+	_target_pos = new_pos
+	_target_vel = new_vel
+	_target_rot = new_rot
+	_target_steer = float(state.get("steer", 0.0))
+	_target_headlight_mode = clampi(int(state.get("headlight_mode", 0)), 0, 2)
+	_target_braking = bool(state.get("braking", false))
+	_target_hazards = bool(state.get("hazards", false))
+	_target_door_l = bool(state.get("door_l", false))
+	_target_door_r = bool(state.get("door_r", false))
+	_target_hood = bool(state.get("hood", false))
+	_target_trunk = bool(state.get("trunk", false))
+	_target_steam = bool(state.get("overheat_steam", false))
+	_target_horn = bool(state.get("horn", false))
+	set_nametag_visible(not bool(state.get("on_foot", false)))
+
+	var incoming_spec: String = str(state.get("spec_id", "wagon"))
+	if incoming_spec != current_spec_id:
+		_rebuild_visuals(incoming_spec)
+
+	var incoming_paint: Color = state.get("paint_color", _target_paint) as Color
+	if not incoming_paint.is_equal_approx(_target_paint):
+		_target_paint = incoming_paint
+		_apply_paint(_target_paint)
+
+	if not _has_snapshot or global_position.distance_to(new_pos) > SNAP_DISTANCE:
+		global_transform = Transform3D(Basis.from_euler(new_rot), new_pos)
+		_has_snapshot = true
+
+
+func get_target_world_position() -> Vector3:
+	return _target_pos if _has_snapshot else global_position
+
+
+func get_current_velocity() -> Vector3:
+	return _target_vel
+
+
+func update_distance_label(local_ref_pos: Vector3) -> void:
+	if _nametag == null:
+		return
+	var dist_m: int = int(round(global_position.distance_to(local_ref_pos)))
+	_nametag.text = "%s • %d m" % [display_name, dist_m]
+
+
+func _physics_process(delta: float) -> void:
+	if not _has_snapshot:
+		return
+	var now_sec: float = float(Time.get_ticks_msec()) * 0.001
+	var age: float = clampf(now_sec - _last_snapshot_time, 0.0, MAX_DEAD_RECKON_SEC)
+	var predicted_pos: Vector3 = _target_pos + _target_vel * age
+
+	if global_position.distance_to(predicted_pos) > SNAP_DISTANCE:
+		global_transform = Transform3D(Basis.from_euler(_target_rot), predicted_pos)
+	else:
+		var alpha: float = 1.0 - exp(-delta / INTERP_TAU)
+		var next_pos: Vector3 = global_position.lerp(predicted_pos, alpha)
+		var cur_q: Quaternion = global_basis.get_rotation_quaternion().normalized()
+		var tgt_q: Quaternion = Basis.from_euler(_target_rot).get_rotation_quaternion().normalized()
+		var next_q: Quaternion = cur_q.slerp(tgt_q, alpha).normalized()
+		global_transform = Transform3D(Basis(next_q), next_pos)
+
+	if _bump_cooldown > 0.0:
+		_bump_cooldown = maxf(0.0, _bump_cooldown - delta)
+
+
+func _process(delta: float) -> void:
+	if _bump_cooldown > 0.0:
+		_bump_cooldown = maxf(0.0, _bump_cooldown - delta)
+	_animate_hinges_and_wheels(delta)
+	_update_lights_and_steam(delta)
+	_update_horn_audio()
+
+
+func _animate_hinges_and_wheels(delta: float) -> void:
+	var target_trunk_x: float = _trunk_open_angle_x if _target_trunk else 0.0
+	var target_hood_x: float = 1.08 if _target_hood else 0.0
+	if _trunk_pivot != null:
+		_trunk_pivot.rotation.x = lerpf(_trunk_pivot.rotation.x, target_trunk_x, clampf(delta * 8.0, 0.0, 1.0))
+	if _hood_pivot != null:
+		_hood_pivot.rotation.x = lerpf(_hood_pivot.rotation.x, target_hood_x, clampf(delta * 8.0, 0.0, 1.0))
+	if _door_l_pivot != null:
+		_door_l_pivot.rotation.y = lerpf(_door_l_pivot.rotation.y, -1.15 if _target_door_l else 0.0, clampf(delta * 8.5, 0.0, 1.0))
+	if _door_r_pivot != null:
+		_door_r_pivot.rotation.y = lerpf(_door_r_pivot.rotation.y, 1.15 if _target_door_r else 0.0, clampf(delta * 8.5, 0.0, 1.0))
+
+	_smoothed_steer = lerpf(_smoothed_steer, _target_steer, clampf(delta * 10.0, 0.0, 1.0))
+	var fwd_speed: float = _target_vel.dot(-global_basis.z)
+	var omega: float = fwd_speed / maxf(_wheel_radius, 0.15)
+	_wheel_spin_angle = wrapf(_wheel_spin_angle + omega * delta, -TAU * 16.0, TAU * 16.0)
+
+	for i: int in range(_wheel_pivots.size()):
+		if i < 2:
+			_wheel_pivots[i].rotation.y = _smoothed_steer
+	for spin_node: Node3D in _wheel_spin_nodes:
+		spin_node.rotation.x = -_wheel_spin_angle
+
+
+func _update_lights_and_steam(delta: float) -> void:
+	var hl_on: bool = _target_headlight_mode > 0
+	var is_high: bool = _target_headlight_mode == 2
+	for hl: SpotLight3D in [_headlight_l, _headlight_r]:
+		if hl == null:
+			continue
+		hl.visible = hl_on
+		if hl_on:
+			hl.spot_range = 88.0 if is_high else 36.0
+			hl.spot_angle = 52.0 if is_high else 42.0
+			hl.light_energy = 7.6 if is_high else 5.8
+			hl.light_color = Color(1.0, 0.90, 0.72) if is_high else Color(1.0, 0.84, 0.58)
+			hl.rotation_degrees.x = -0.5 if is_high else -8.5
+
+	if _headlight_mat != null:
+		_headlight_mat.emission_energy_multiplier = 6.2 if is_high else (3.0 if hl_on else 0.18)
+
+	if _taillight_mat != null:
+		if _target_braking:
+			_taillight_mat.emission = Color(1.0, 0.10, 0.06)
+			_taillight_mat.emission_energy_multiplier = 6.0
+		elif hl_on:
+			_taillight_mat.emission = Color(1.0, 0.18, 0.12)
+			_taillight_mat.emission_energy_multiplier = 0.85
+		else:
+			_taillight_mat.emission = Color(1.0, 0.18, 0.12)
+			_taillight_mat.emission_energy_multiplier = 0.12
+
+	if _amber_mat != null:
+		if _target_hazards:
+			_hazard_timer += delta
+			if _hazard_timer >= 0.48:
+				_hazard_timer = 0.0
+				_hazard_lit = not _hazard_lit
+			_amber_mat.emission_energy_multiplier = 3.8 if _hazard_lit else 0.12
+		else:
+			_hazard_timer = 0.0
+			_hazard_lit = false
+			_amber_mat.emission_energy_multiplier = 0.12
+
+	if _steam_particles != null:
+		_steam_particles.emitting = _target_steam
+
+
+func _update_horn_audio() -> void:
+	if _horn_player == null:
+		return
+	if not _target_horn:
+		if _horn_player.playing:
+			_horn_player.stop()
+		_horn_playback = null
+		return
+	if not _horn_player.playing:
+		_horn_player.play()
+		_horn_playback = _horn_player.get_stream_playback() as AudioStreamGeneratorPlayback
+	if _horn_playback == null:
+		return
+	var mix_rate: float = 22050.0
+	var frames_avail: int = _horn_playback.get_frames_available()
+	var inc_a: float = 415.0 / mix_rate
+	var inc_b: float = 495.0 / mix_rate
+	for _i: int in range(frames_avail):
+		var s: float = (sin(_horn_phase_a * TAU) + sin(_horn_phase_b * TAU)) * 0.5
+		# Soft clip gives a classic warm 90s dual-tone diaphragm horn bite
+		s = clampf(s * 1.45, -1.0, 1.0) * 0.32
+		_horn_playback.push_frame(Vector2(s, s))
+		_horn_phase_a = fposmod(_horn_phase_a + inc_a, 1.0)
+		_horn_phase_b = fposmod(_horn_phase_b + inc_b, 1.0)
+
+
+func _on_bump_body_entered(body: Node) -> void:
+	if _bump_cooldown > 0.0:
+		return
+	if not (body is RigidBody3D) or not body.is_in_group("player_vehicle"):
+		return
+	var local_car: RigidBody3D = body as RigidBody3D
+	var diff: Vector3 = local_car.global_position - global_position
+	diff.y = 0.0
+	if diff.length_squared() < 0.001:
+		diff = -global_basis.z
+	var normal: Vector3 = diff.normalized()
+	var rel_vel: Vector3 = _target_vel - local_car.linear_velocity
+	var closing_speed: float = maxf(0.5, rel_vel.length())
+	var raw_mag: float = clampf(closing_speed * 260.0, 240.0, MAX_BUMP_IMPULSE)
+	var impulse: Vector3 = normal * raw_mag
+	_bump_cooldown = BUMP_COOLDOWN_SEC
+	bump_detected.emit(peer_id, impulse)
+
+
+func _rebuild_visuals(spec_id: String) -> void:
+	current_spec_id = spec_id
+	if _visual_root != null:
+		_visual_root.queue_free()
+		_visual_root = null
+	_wheel_pivots.clear()
+	_wheel_spin_nodes.clear()
+	_body_paint_mats.clear()
+	_hood_pivot = null
+	_trunk_pivot = null
+	_door_l_pivot = null
+	_door_r_pivot = null
+	_headlight_l = null
+	_headlight_r = null
+	_steam_particles = null
+
+	var spec: Resource = CAR_SPEC_SCRIPT.call("create_spec", spec_id) as Resource
+	if spec == null:
+		return
+	_wheel_radius = float(spec.get("wheel_radius"))
+	_trunk_open_angle_x = -float(spec.get("trunk_open_angle_x")) if spec_id == "touring_sedan" else -2.35
+
+	_visual_root = Node3D.new()
+	_visual_root.name = "RemoteCarVisuals"
+	add_child(_visual_root)
+
+	_spawn_model(_visual_root, str(spec.get("body_model_path")), "BodyModel")
+
+	_hood_pivot = Node3D.new()
+	_hood_pivot.name = "HoodPivot"
+	_hood_pivot.position = spec.get("hood_pivot_pos") as Vector3
+	_visual_root.add_child(_hood_pivot)
+	_spawn_model(_hood_pivot, str(spec.get("hood_model_path")), "HoodModel")
+
+	_trunk_pivot = Node3D.new()
+	_trunk_pivot.name = "TrunkPivot"
+	_trunk_pivot.position = spec.get("trunk_pivot_pos") as Vector3
+	_visual_root.add_child(_trunk_pivot)
+	_spawn_model(_trunk_pivot, str(spec.get("trunk_model_path")), "TrunkModel")
+
+	_door_l_pivot = Node3D.new()
+	_door_l_pivot.name = "DoorPivotL"
+	_door_l_pivot.position = spec.get("door_l_pivot_pos") as Vector3
+	_visual_root.add_child(_door_l_pivot)
+	_spawn_model(_door_l_pivot, str(spec.get("door_fl_model_path")), "DoorFLModel")
+
+	_door_r_pivot = Node3D.new()
+	_door_r_pivot.name = "DoorPivotR"
+	_door_r_pivot.position = spec.get("door_r_pivot_pos") as Vector3
+	_visual_root.add_child(_door_r_pivot)
+	_spawn_model(_door_r_pivot, str(spec.get("door_fr_model_path")), "DoorFRModel")
+
+	var wheel_path: String = str(spec.get("wheel_model_path"))
+	var wheel_positions: Array = spec.get("wheel_positions") as Array
+	for i: int in range(wheel_positions.size()):
+		var wp: Vector3 = wheel_positions[i] as Vector3
+		var wpivot: Node3D = Node3D.new()
+		wpivot.name = "WheelPivot_%d" % i
+		wpivot.position = wp
+		_visual_root.add_child(wpivot)
+		var spin_node: Node3D = Node3D.new()
+		spin_node.name = "SpinMesh"
+		wpivot.add_child(spin_node)
+		var wm: Node3D = _spawn_model(spin_node, wheel_path, "WheelModel")
+		# Right-side wheels (indices 1 and 3) are rotated 180 deg around Y in car.tscn
+		if wm != null and (i == 1 or i == 3):
+			wm.rotation.y = PI
+		_wheel_pivots.append(wpivot)
+		_wheel_spin_nodes.append(spin_node)
+
+	_headlight_l = _create_headlight_spot("HeadlightL", spec.get("headlight_l_pos") as Vector3)
+	_headlight_r = _create_headlight_spot("HeadlightR", spec.get("headlight_r_pos") as Vector3)
+	_visual_root.add_child(_headlight_l)
+	_visual_root.add_child(_headlight_r)
+
+	_steam_particles = _create_steam_particles(spec.get("steam_pos") as Vector3)
+	_visual_root.add_child(_steam_particles)
+
+	_bind_materials_and_disable_shadows(_visual_root)
+	_apply_paint(_target_paint)
+
+
+func _spawn_model(parent: Node3D, path: String, node_name: String) -> Node3D:
+	if path.is_empty() or not ResourceLoader.exists(path):
+		return null
+	var packed: PackedScene = load(path) as PackedScene
+	if packed == null:
+		return null
+	var inst: Node3D = packed.instantiate() as Node3D
+	if inst != null:
+		inst.name = node_name
+		parent.add_child(inst)
+	return inst
+
+
+func _create_headlight_spot(spot_name: String, pos: Vector3) -> SpotLight3D:
+	var sp: SpotLight3D = SpotLight3D.new()
+	sp.name = spot_name
+	sp.position = pos
+	sp.light_color = Color(1.0, 0.84, 0.58)
+	sp.light_energy = 5.8
+	sp.spot_range = 36.0
+	sp.spot_angle = 42.0
+	sp.shadow_enabled = false
+	sp.visible = false
+	return sp
+
+
+func _create_steam_particles(pos: Vector3) -> GPUParticles3D:
+	var gp: GPUParticles3D = GPUParticles3D.new()
+	gp.name = "RemoteEngineSteam"
+	gp.amount = 18
+	gp.lifetime = 1.45
+	gp.emitting = false
+	gp.position = pos
+	gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	gp.visibility_aabb = AABB(Vector3(-2.0, -0.5, -2.0), Vector3(4.0, 4.5, 4.0))
+
+	var proc: ParticleProcessMaterial = ParticleProcessMaterial.new()
+	proc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	proc.emission_box_extents = Vector3(0.26, 0.08, 0.22)
+	proc.direction = Vector3(0.0, 1.0, 0.0)
+	proc.spread = 22.0
+	proc.initial_velocity_min = 0.55
+	proc.initial_velocity_max = 1.15
+	proc.gravity = Vector3(0.10, 0.65, 0.0)
+	proc.scale_min = 0.7
+	proc.scale_max = 1.7
+	gp.process_material = proc
+
+	var puff_mesh: SphereMesh = SphereMesh.new()
+	puff_mesh.radius = 0.14
+	puff_mesh.height = 0.28
+	puff_mesh.radial_segments = 6
+	puff_mesh.rings = 3
+	var puff_mat: StandardMaterial3D = StandardMaterial3D.new()
+	puff_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	puff_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	puff_mat.albedo_color = Color(0.92, 0.94, 0.96, 0.36)
+	puff_mat.render_priority = 2
+	puff_mesh.material = puff_mat
+	gp.draw_pass_1 = puff_mesh
+	return gp
+
+
+func _bind_materials_and_disable_shadows(root: Node3D) -> void:
+	_body_paint_mats.clear()
+	var body_mat: ShaderMaterial = _make_paint_mat(_target_paint, 0.0)
+	var hood_mat: ShaderMaterial = _make_paint_mat(_target_paint, 0.56)
+	var gate_mat: ShaderMaterial = _make_paint_mat(_target_paint, 1.04)
+	var door_mat: ShaderMaterial = _make_paint_mat(_target_paint, 0.30)
+	_body_paint_mats = [body_mat, hood_mat, gate_mat, door_mat]
+
+	_fallback_body_mat = StandardMaterial3D.new()
+	_fallback_body_mat.albedo_color = _target_paint
+	_fallback_body_mat.roughness = 0.38
+
+	_headlight_mat = StandardMaterial3D.new()
+	_headlight_mat.albedo_color = Color(1.0, 0.78, 0.50)
+	_headlight_mat.roughness = 0.22
+	_headlight_mat.emission_enabled = true
+	_headlight_mat.emission = Color(1.0, 0.68, 0.30)
+	_headlight_mat.emission_energy_multiplier = 0.18
+
+	_taillight_mat = StandardMaterial3D.new()
+	_taillight_mat.albedo_color = Color(0.76, 0.14, 0.13)
+	_taillight_mat.roughness = 0.26
+	_taillight_mat.emission_enabled = true
+	_taillight_mat.emission = Color(1.0, 0.18, 0.12)
+	_taillight_mat.emission_energy_multiplier = 0.12
+
+	_amber_mat = StandardMaterial3D.new()
+	_amber_mat.albedo_color = Color(0.92, 0.50, 0.10)
+	_amber_mat.roughness = 0.28
+	_amber_mat.emission_enabled = true
+	_amber_mat.emission = Color(1.0, 0.52, 0.08)
+	_amber_mat.emission_energy_multiplier = 0.12
+
+	_glass_mat = StandardMaterial3D.new()
+	_glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_glass_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_glass_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_glass_mat.albedo_color = Color(0.28, 0.44, 0.52, 0.20)
+	_glass_mat.roughness = 0.38
+	_glass_mat.render_priority = 2
+
+	for node: Node in root.find_children("*", "GeometryInstance3D", true, false):
+		var gi: GeometryInstance3D = node as GeometryInstance3D
+		if gi == null:
+			continue
+		gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if not (gi is MeshInstance3D):
+			continue
+		var mi: MeshInstance3D = gi as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		var target_body: Material = body_mat if WAGON_WEAR_SHADER != null else _fallback_body_mat
+		if _hood_pivot != null and _hood_pivot.is_ancestor_of(mi):
+			target_body = hood_mat if WAGON_WEAR_SHADER != null else _fallback_body_mat
+		elif _trunk_pivot != null and _trunk_pivot.is_ancestor_of(mi):
+			target_body = gate_mat if WAGON_WEAR_SHADER != null else _fallback_body_mat
+		elif (_door_l_pivot != null and _door_l_pivot.is_ancestor_of(mi)) or (_door_r_pivot != null and _door_r_pivot.is_ancestor_of(mi)):
+			target_body = door_mat if WAGON_WEAR_SHADER != null else _fallback_body_mat
+
+		for surf_idx: int in range(mi.mesh.get_surface_count()):
+			var src_mat: Material = mi.get_active_material(surf_idx)
+			if src_mat == null:
+				continue
+			var mname: String = src_mat.resource_name
+			if mname.begins_with("Mat_Body"):
+				mi.set_surface_override_material(surf_idx, target_body)
+			elif mname.begins_with("Mat_Headlight"):
+				mi.set_surface_override_material(surf_idx, _headlight_mat)
+			elif mname.begins_with("Mat_Taillight"):
+				mi.set_surface_override_material(surf_idx, _taillight_mat)
+			elif mname.begins_with("Mat_Amber"):
+				mi.set_surface_override_material(surf_idx, _amber_mat)
+			elif mname.begins_with("Mat_Glass"):
+				mi.set_surface_override_material(surf_idx, _glass_mat)
+
+
+func _make_paint_mat(base_col: Color, y_offset: float) -> ShaderMaterial:
+	var sm: ShaderMaterial = ShaderMaterial.new()
+	sm.shader = WAGON_WEAR_SHADER
+	sm.set_shader_parameter("paint_color", base_col)
+	sm.set_shader_parameter("local_y_offset", y_offset)
+	sm.set_shader_parameter("wear_amount", 0.65)
+	sm.set_shader_parameter("dirt_level", 0.08)
+	return sm
+
+
+func _apply_paint(col: Color) -> void:
+	for sm: ShaderMaterial in _body_paint_mats:
+		sm.set_shader_parameter("paint_color", col)
+	if _fallback_body_mat != null:
+		_fallback_body_mat.albedo_color = col
+
+
+func _is_newer_seq(incoming: int, previous: int) -> bool:
+	var diff: int = (incoming - previous) & 0xFFFF
+	return diff > 0 and diff < 32768
