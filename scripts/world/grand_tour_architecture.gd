@@ -24,6 +24,7 @@ var _mat_brick: Material
 var _mat_win_glow: StandardMaterial3D
 var _mat_bougainvillea: Material
 var _mat_awning_stripe: Material
+var _arch_shader_mats: Array[ShaderMaterial] = []
 var _initialized: bool = false
 
 
@@ -63,7 +64,25 @@ func _make_arch_mat(style: int, col: Color, alt: Color, ao: float, rough: float)
 	m.set_shader_parameter("alt_color", alt)
 	m.set_shader_parameter("ao_strength", ao)
 	m.set_shader_parameter("rough_base", rough)
+	_arch_shader_mats.append(m)
 	return m
+
+
+func set_cloud_shadow(strength: float, coverage: float, tint: Color) -> void:
+	for sm: ShaderMaterial in _arch_shader_mats:
+		if sm != null:
+			sm.set_shader_parameter("cloud_shadow_strength", strength)
+			sm.set_shader_parameter("cloud_coverage", coverage)
+			sm.set_shader_parameter("cloud_shadow_tint", tint)
+
+
+func set_night_window_factor(night_t: float) -> void:
+	if _mat_win_glow == null:
+		return
+	var t: float = smoothstep(0.18, 0.72, night_t)
+	_mat_win_glow.albedo_color = Color(0.20, 0.30, 0.42).lerp(Color(1.0, 0.86, 0.52), t)
+	_mat_win_glow.roughness = lerpf(0.22, 0.55, t)
+	_mat_win_glow.emission_energy_multiplier = lerpf(0.04, 3.2, t)
 
 
 func _make_mat(col: Color, rough: float) -> StandardMaterial3D:

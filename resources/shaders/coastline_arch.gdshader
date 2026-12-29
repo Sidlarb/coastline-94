@@ -6,6 +6,9 @@ uniform vec3 base_color : source_color = vec3(0.92, 0.90, 0.85);
 uniform vec3 alt_color : source_color = vec3(0.76, 0.72, 0.65);
 uniform float ao_strength : hint_range(0.0, 0.55) = 0.24;
 uniform float rough_base : hint_range(0.15, 0.98) = 0.90;
+uniform float cloud_shadow_strength : hint_range(0.0, 0.50) = 0.0;
+uniform float cloud_coverage : hint_range(0.0, 1.0) = 0.44;
+uniform vec3 cloud_shadow_tint : source_color = vec3(0.76, 0.84, 0.96);
 
 varying vec3 v_world_pos;
 varying vec3 v_world_n;
@@ -42,6 +45,15 @@ float vnoise(vec2 p) {
 float fbm2(vec2 p) {
 	mat2 rot = mat2(vec2(0.80, 0.60), vec2(-0.60, 0.80));
 	return 0.62 * gnoise(p) + 0.38 * gnoise(rot * p * 2.15 + vec2(4.3, 7.1));
+}
+
+float sample_cloud_shadow(vec2 xz) {
+	vec2 p = xz * 0.0042 + vec2(TIME * 0.014, TIME * 0.0065);
+	float c1 = gnoise(p);
+	float c2 = gnoise(p * 2.15 + vec2(4.7, -3.1));
+	float cov = c1 * 0.68 + c2 * 0.32;
+	float thr = mix(0.68, 0.38, cloud_coverage);
+	return smoothstep(thr, thr + 0.22, cov);
 }
 
 void vertex() {
@@ -104,11 +116,15 @@ void fragment() {
 		col += vec3((macro_n - 0.5) * 0.08 + (fine_n - 0.5) * 0.03);
 	}
 
-	// Ground-contact weathering / soft base AO so structures feel physically seated (even with cast_shadow=OFF)
+	// Ground-contact weathering / crisp base AO so structures feel physically seated (even with cast_shadow=OFF)
 	if (ao_strength > 0.001 && mat_style != 3) {
-		float base_dirt = 1.0 - smoothstep(-0.2, 1.35, v_world_pos.y - floor(v_world_pos.y * 0.0 + (v_world_pos.y - v_local_y)));
-		float grad = smoothstep(-0.5, 1.6, v_local_y + 1.0);
-		col *= mix(1.0 - ao_strength, 1.0, clamp(mix(grad, 1.0 - base_dirt * 0.35, 0.2), 0.0, 1.0));
+		float grad = smoothstep(-0.45, 1.55, v_local_y + 0.85);
+		col *= mix(1.0 - ao_strength * 1.15, 1.0, clamp(grad, 0.0, 1.0));
+	}
+
+	if (cloud_shadow_strength > 0.005) {
+		float c_sh = sample_cloud_shadow(v_world_pos.xz) * cloud_shadow_strength * 0.85;
+		col = mix(col, col * cloud_shadow_tint * 0.80, c_sh);
 	}
 
 	ALBEDO = clamp(col, vec3(0.05), vec3(0.94));

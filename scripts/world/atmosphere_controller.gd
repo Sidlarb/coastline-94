@@ -1,12 +1,20 @@
 class_name AtmosphereController
 extends Node3D
 
+const COLOR_SCRIPT_LUT_SCRIPT: Script = preload("res://scripts/world/color_script_lut.gd")
+const FIREWATCH_FOG_SHADER: Shader = preload("res://resources/shaders/firewatch_depth_fog.gdshader")
+
 @export var hours_per_real_second: float = 1.0 / 150.0 # ~1 in-game hour per 2.5 real minutes
 
 var _world_env: WorldEnvironment = null
 var _sun_light: DirectionalLight3D = null
 var _rain_particles: GPUParticles3D = null
 var _leaf_particles: GPUParticles3D = null
+var _depth_fog_mesh: MeshInstance3D = null
+var _depth_fog_mat: ShaderMaterial = null
+var _lut_tex: ImageTexture3D = null
+var _cur_zone_blend: Dictionary = {}
+var _last_zone_cam_pos: Vector3 = Vector3.ZERO
 var _parent_world: Node = null
 var _hud_timer: float = 0.0
 var _atm_timer: float = 0.0
@@ -21,10 +29,142 @@ func _ready() -> void:
 	if _parent_world != null:
 		_world_env = _parent_world.get_node_or_null("WorldEnvironment") as WorldEnvironment
 		_sun_light = _parent_world.get_node_or_null("SunLight") as DirectionalLight3D
+	_build_lut_color_grading()
+	_build_firewatch_depth_fog()
 	_build_rain_particles()
 	_build_leaf_particles()
 	_apply_atmosphere()
 	_emit_hud_update()
+
+
+func _build_lut_color_grading() -> void:
+	if _world_env == null or _world_env.environment == null:
+		return
+	_lut_tex = COLOR_SCRIPT_LUT_SCRIPT.call("build_kodachrome_94_lut") as ImageTexture3D
+	if _lut_tex != null:
+		_world_env.environment.adjustment_enabled = true
+		_world_env.environment.adjustment_color_correction = _lut_tex
+
+
+func _build_firewatch_depth_fog() -> void:
+	_depth_fog_mesh = MeshInstance3D.new()
+	_depth_fog_mesh.name = "FirewatchDepthFog"
+	var quad: QuadMesh = QuadMesh.new()
+	quad.size = Vector2(2.0, 2.0)
+	_depth_fog_mesh.mesh = quad
+	_depth_fog_mesh.extra_cull_margin = 16384.0
+	_depth_fog_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_depth_fog_mesh.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	_depth_fog_mat = ShaderMaterial.new()
+	_depth_fog_mat.shader = FIREWATCH_FOG_SHADER
+	_depth_fog_mat.render_priority = -5
+	_depth_fog_mesh.material_override = _depth_fog_mat
+	add_child(_depth_fog_mesh)
+
+
+func _make_color_script(
+	sky_top: Color,
+	sky_hor: Color,
+	ground_bounce: Color,
+	sun_tint: Color,
+	fog_near: Color,
+	fog_mid: Color,
+	fog_far: Color,
+	fog_strength: float,
+	vol_density: float,
+	vol_energy: float,
+	height_top: float
+) -> Dictionary:
+	return {
+		"sky_top": sky_top,
+		"sky_hor": sky_hor,
+		"ground_bounce": ground_bounce,
+		"sun_tint": sun_tint,
+		"fog_near": fog_near,
+		"fog_mid": fog_mid,
+		"fog_far": fog_far,
+		"fog_strength": fog_strength,
+		"vol_density": vol_density,
+		"vol_energy": vol_energy,
+		"height_top": height_top
+	}
+
+
+func _get_sub_zone_color_script(cam_pos: Vector3) -> Dictionary:
+	var sub_zone_id: String = ""
+	var biome: String = "aegean_coast"
+	if _parent_world != null:
+		var pen: Variant = _parent_world.get("peninsula")
+		if pen != null and pen.has_method("get_chunk_index_near") and pen.has_method("get_chunk"):
+			var ci: int = int(pen.call("get_chunk_index_near", cam_pos))
+			var ch: Dictionary = pen.call("get_chunk", ci) as Dictionary
+			if not ch.is_empty():
+				biome = str(ch.get("biome", biome))
+				sub_zone_id = str(ch.get("sub_zone_id", ""))
+
+	# 15 sub-zone specific Color Script entries (Coast to Cape) with 6-biome fallbacks (Endless)
+	match sub_zone_id:
+		"aegean_olive_villages":
+			return _make_color_script(Color(0.05, 0.30, 0.78), Color(0.64, 0.78, 0.90), Color(0.42, 0.40, 0.28), Color(1.0, 0.93, 0.78), Color(0.84, 0.86, 0.78), Color(0.46, 0.66, 0.84), Color(0.28, 0.40, 0.64), 0.50, 0.0042, 2.4, 34.0)
+		"aegean_cliff_balcony":
+			return _make_color_script(Color(0.04, 0.28, 0.80), Color(0.58, 0.76, 0.92), Color(0.32, 0.42, 0.50), Color(1.0, 0.92, 0.76), Color(0.76, 0.84, 0.90), Color(0.38, 0.60, 0.84), Color(0.24, 0.36, 0.62), 0.54, 0.0046, 2.6, 38.0)
+		"aegean_limestone_creek":
+			return _make_color_script(Color(0.07, 0.32, 0.76), Color(0.74, 0.79, 0.82), Color(0.48, 0.44, 0.32), Color(1.0, 0.90, 0.72), Color(0.84, 0.80, 0.70), Color(0.54, 0.66, 0.78), Color(0.32, 0.40, 0.58), 0.52, 0.0048, 2.6, 42.0)
+		"canyon_desert_flats":
+			return _make_color_script(Color(0.10, 0.34, 0.76), Color(0.92, 0.72, 0.52), Color(0.60, 0.34, 0.20), Color(1.0, 0.86, 0.64), Color(0.90, 0.70, 0.50), Color(0.76, 0.52, 0.48), Color(0.42, 0.30, 0.48), 0.52, 0.0052, 2.8, 46.0)
+		"canyon_slot_narrows":
+			return _make_color_script(Color(0.08, 0.28, 0.72), Color(0.94, 0.66, 0.46), Color(0.62, 0.29, 0.17), Color(1.0, 0.80, 0.56), Color(0.88, 0.60, 0.42), Color(0.70, 0.42, 0.42), Color(0.38, 0.24, 0.44), 0.58, 0.0068, 3.2, 52.0)
+		"canyon_red_wash":
+			return _make_color_script(Color(0.12, 0.34, 0.72), Color(0.88, 0.72, 0.54), Color(0.54, 0.36, 0.24), Color(1.0, 0.88, 0.68), Color(0.86, 0.70, 0.54), Color(0.66, 0.54, 0.56), Color(0.38, 0.34, 0.52), 0.50, 0.0050, 2.7, 46.0)
+		"woods_autumn_foothills":
+			return _make_color_script(Color(0.10, 0.28, 0.56), Color(0.74, 0.74, 0.68), Color(0.46, 0.34, 0.20), Color(1.0, 0.86, 0.62), Color(0.76, 0.72, 0.60), Color(0.46, 0.52, 0.58), Color(0.26, 0.30, 0.46), 0.58, 0.0064, 3.1, 48.0)
+		"woods_deep_redwoods":
+			return _make_color_script(Color(0.06, 0.20, 0.38), Color(0.48, 0.58, 0.60), Color(0.18, 0.28, 0.19), Color(0.96, 0.88, 0.68), Color(0.52, 0.62, 0.58), Color(0.28, 0.40, 0.46), Color(0.16, 0.24, 0.36), 0.68, 0.0092, 3.8, 56.0)
+		"woods_misty_creek_climb":
+			return _make_color_script(Color(0.07, 0.22, 0.42), Color(0.54, 0.64, 0.68), Color(0.20, 0.30, 0.24), Color(0.95, 0.88, 0.72), Color(0.58, 0.68, 0.68), Color(0.32, 0.44, 0.52), Color(0.18, 0.26, 0.40), 0.70, 0.0096, 3.6, 62.0)
+		"alpine_timberline_climb":
+			return _make_color_script(Color(0.07, 0.26, 0.62), Color(0.66, 0.76, 0.84), Color(0.30, 0.34, 0.36), Color(0.96, 0.94, 0.88), Color(0.68, 0.76, 0.84), Color(0.38, 0.52, 0.70), Color(0.22, 0.30, 0.52), 0.54, 0.0052, 2.8, 72.0)
+		"alpine_slate_summit":
+			return _make_color_script(Color(0.05, 0.24, 0.66), Color(0.72, 0.80, 0.90), Color(0.36, 0.40, 0.48), Color(0.94, 0.95, 0.98), Color(0.74, 0.82, 0.90), Color(0.42, 0.56, 0.78), Color(0.24, 0.32, 0.56), 0.50, 0.0044, 2.6, 92.0)
+		"alpine_descent_gorge":
+			return _make_color_script(Color(0.08, 0.28, 0.62), Color(0.68, 0.76, 0.82), Color(0.28, 0.36, 0.38), Color(0.96, 0.92, 0.82), Color(0.66, 0.76, 0.82), Color(0.36, 0.52, 0.68), Color(0.20, 0.30, 0.50), 0.58, 0.0062, 3.0, 68.0)
+		"lagoon_reed_estuary":
+			return _make_color_script(Color(0.06, 0.36, 0.76), Color(0.72, 0.84, 0.86), Color(0.34, 0.42, 0.34), Color(1.0, 0.93, 0.80), Color(0.76, 0.86, 0.86), Color(0.42, 0.66, 0.78), Color(0.24, 0.40, 0.60), 0.54, 0.0048, 2.4, 26.0)
+		"lagoon_timber_causeway":
+			return _make_color_script(Color(0.06, 0.38, 0.80), Color(0.74, 0.86, 0.88), Color(0.24, 0.46, 0.52), Color(1.0, 0.94, 0.82), Color(0.74, 0.88, 0.90), Color(0.38, 0.64, 0.80), Color(0.22, 0.38, 0.62), 0.48, 0.0040, 2.3, 24.0)
+		"lagoon_cape_headland":
+			return _make_color_script(Color(0.05, 0.32, 0.78), Color(0.68, 0.80, 0.88), Color(0.30, 0.40, 0.46), Color(1.0, 0.90, 0.74), Color(0.74, 0.82, 0.88), Color(0.40, 0.60, 0.80), Color(0.24, 0.36, 0.58), 0.52, 0.0046, 2.6, 36.0)
+
+	# Fallback per biome for endless_highway mode
+	match biome:
+		"terracotta_canyon":
+			return _make_color_script(Color(0.10, 0.34, 0.76), Color(0.92, 0.70, 0.50), Color(0.60, 0.32, 0.19), Color(1.0, 0.84, 0.60), Color(0.88, 0.68, 0.48), Color(0.74, 0.48, 0.46), Color(0.40, 0.28, 0.46), 0.54, 0.0056, 2.9, 48.0)
+		"twin_peaks_woods":
+			return _make_color_script(Color(0.06, 0.20, 0.38), Color(0.50, 0.60, 0.64), Color(0.19, 0.29, 0.20), Color(0.96, 0.88, 0.68), Color(0.54, 0.64, 0.60), Color(0.30, 0.42, 0.48), Color(0.16, 0.24, 0.38), 0.66, 0.0086, 3.6, 56.0)
+		"autumn_orchard":
+			return _make_color_script(Color(0.10, 0.28, 0.56), Color(0.76, 0.74, 0.66), Color(0.48, 0.34, 0.19), Color(1.0, 0.85, 0.60), Color(0.78, 0.72, 0.58), Color(0.48, 0.52, 0.58), Color(0.28, 0.30, 0.46), 0.58, 0.0064, 3.0, 46.0)
+		"alpine_pass":
+			return _make_color_script(Color(0.06, 0.25, 0.64), Color(0.70, 0.78, 0.88), Color(0.34, 0.38, 0.46), Color(0.95, 0.94, 0.96), Color(0.72, 0.80, 0.88), Color(0.40, 0.54, 0.76), Color(0.24, 0.32, 0.56), 0.52, 0.0048, 2.7, 84.0)
+		"coastal_lagoon":
+			return _make_color_script(Color(0.06, 0.36, 0.78), Color(0.74, 0.86, 0.88), Color(0.28, 0.44, 0.46), Color(1.0, 0.93, 0.80), Color(0.76, 0.88, 0.90), Color(0.40, 0.64, 0.80), Color(0.22, 0.38, 0.62), 0.50, 0.0044, 2.4, 26.0)
+		_:
+			return _make_color_script(Color(0.05, 0.28, 0.78), Color(0.62, 0.76, 0.90), Color(0.38, 0.40, 0.30), Color(1.0, 0.93, 0.78), Color(0.80, 0.85, 0.84), Color(0.42, 0.62, 0.84), Color(0.26, 0.38, 0.64), 0.52, 0.0044, 2.5, 36.0)
+
+
+func _blend_color_script(target: Dictionary, instant: bool) -> Dictionary:
+	if _cur_zone_blend.is_empty() or instant:
+		_cur_zone_blend = target.duplicate()
+		return _cur_zone_blend
+	var w: float = 0.14
+	for k: String in target.keys():
+		var tv: Variant = target[k]
+		if tv is Color:
+			var cv: Color = _cur_zone_blend.get(k, tv) as Color
+			_cur_zone_blend[k] = cv.lerp(tv as Color, w)
+		elif tv is float:
+			var fv: float = float(_cur_zone_blend.get(k, tv))
+			_cur_zone_blend[k] = lerpf(fv, float(tv), w)
+	return _cur_zone_blend
 
 
 func _process(delta: float) -> void:
@@ -220,7 +360,12 @@ func _apply_atmosphere() -> void:
 		weather_dim = 0.78
 
 	var cam: Camera3D = get_viewport().get_camera_3d()
-	var alt: float = maxf(0.0, cam.global_position.y) if cam != null else 0.0
+	var cam_pos: Vector3 = cam.global_position if cam != null else Vector3.ZERO
+	var alt: float = maxf(0.0, cam_pos.y)
+	var teleported: bool = _cur_zone_blend.is_empty() or cam_pos.distance_squared_to(_last_zone_cam_pos) > 14400.0
+	_last_zone_cam_pos = cam_pos
+	var cs: Dictionary = _blend_color_script(_get_sub_zone_color_script(cam_pos), teleported)
+
 	var highland_t: float = smoothstep(14.0, 36.0, alt)
 	var clim_elev: float = highland_t
 	var clim_arid: float = 0.45
@@ -236,6 +381,10 @@ func _apply_atmosphere() -> void:
 			clim_canyon = float(clim.get("canyon", 0.0))
 			highland_t = smoothstep(0.26, 0.72, clim_elev)
 
+	var zone_sun_tint: Color = cs["sun_tint"] as Color
+	var zone_vol_density: float = float(cs["vol_density"])
+	var zone_vol_energy: float = float(cs["vol_energy"])
+
 	if _sun_light != null:
 		var is_night_moon: bool = elev < -0.10
 		if is_night_moon:
@@ -243,17 +392,16 @@ func _apply_atmosphere() -> void:
 			_sun_light.rotation_degrees = Vector3(-42.0, -34.0, 0.0)
 			_sun_light.light_color = Color(0.36, 0.50, 0.80).lerp(Color(0.86, 0.93, 1.0), _lightning_flash * 0.85)
 			_sun_light.light_energy = lerpf(0.28, 0.035, deep_night) * weather_dim + _lightning_flash * 2.2
+			_sun_light.light_volumetric_fog_energy = lerpf(0.9, 0.08, deep_night)
+			_sun_light.shadow_enabled = deep_night < 0.75
 		else:
 			var pitch_deg: float = lerpf(-14.0, -60.0, sun_up)
 			# Sunrise east inland (+78) -> Sunset west-northwest over Aegean cove (-108)
 			var yaw_deg: float = lerpf(78.0, -108.0, clampf((h - 6.0) / 12.0, 0.0, 1.0))
 			_sun_light.rotation_degrees = Vector3(pitch_deg, yaw_deg, 0.0)
-			var noon_col: Color = Color(1.0, 0.94, 0.80)
-			var sunset_col: Color = Color(1.0, 0.64, 0.32)
+			var sunset_col: Color = Color(1.0, 0.60, 0.28)
 			var dawn_moon: Color = Color(0.56, 0.68, 0.92)
-			var light_col: Color = dawn_moon.lerp(noon_col, sun_up).lerp(sunset_col, golden * 0.82)
-			if highland_t > 0.01:
-				light_col = light_col.lerp(Color(0.92, 0.88, 0.76), highland_t * 0.25)
+			var light_col: Color = dawn_moon.lerp(zone_sun_tint, sun_up).lerp(sunset_col, golden * 0.82)
 			if GameState.weather_mode == "rain":
 				light_col = light_col.lerp(Color(0.58, 0.68, 0.78), 0.42)
 			elif GameState.weather_mode == "storm":
@@ -261,14 +409,19 @@ func _apply_atmosphere() -> void:
 			if _lightning_flash > 0.01:
 				light_col = light_col.lerp(Color(0.88, 0.94, 1.0), _lightning_flash * 0.8)
 			_sun_light.light_color = light_col
-			_sun_light.light_energy = lerpf(0.62, 1.24, sun_up) * weather_dim + _lightning_flash * 2.2
+			_sun_light.light_energy = lerpf(0.88, 1.82, sun_up) * weather_dim + _lightning_flash * 2.2
+			_sun_light.light_volumetric_fog_energy = (zone_vol_energy + golden * 1.45) * weather_dim
+			_sun_light.shadow_enabled = true
 
-	# Smoothly scale dusk/night streetlamps, station lights & visible lighthouse beams
+	# Smoothly scale dusk/night streetlamps, station lights, town windows & visible lighthouse beams
+	var lamp_t: float = smoothstep(0.12, 0.72, night_factor)
 	for lnode: Node in get_tree().get_nodes_in_group("dusk_lights"):
 		var omni: Light3D = lnode as Light3D
 		if omni != null:
 			var base_e: float = float(omni.get_meta("base_energy", 2.6))
-			omni.light_energy = base_e * lerpf(0.14, 1.0, night_factor)
+			omni.light_energy = base_e * lerpf(0.0, 1.15, lamp_t)
+	if _parent_world != null and _parent_world.has_method("set_night_window_factor"):
+		_parent_world.call("set_night_window_factor", night_factor)
 	for bnode: Node in get_tree().get_nodes_in_group("lighthouse_beams"):
 		var bmi: MeshInstance3D = bnode as MeshInstance3D
 		if bmi != null and bmi.material_override is ShaderMaterial:
@@ -319,28 +472,14 @@ func _apply_atmosphere() -> void:
 	var sky_shader_mat: ShaderMaterial = sky.sky_material as ShaderMaterial if sky != null else null
 	var sky_mat: ProceduralSkyMaterial = sky.sky_material as ProceduralSkyMaterial if sky != null else null
 
-	# Warm Aegean Postcard (coast) <-> Soft Twin Peaks Haze (highlands & night)
-	var coast_top: Color = Color(0.10, 0.34, 0.70)
-	var pine_top: Color = Color(0.16, 0.28, 0.40)
-	var coast_hor: Color = Color(0.76, 0.81, 0.86)
-	var pine_hor: Color = Color(0.62, 0.69, 0.70)
-	var gold_hor: Color = Color(0.95, 0.62, 0.36)
+	# Pack 16B: 15 Sub-Zone Color Script blended smoothly across biomes & time of day
+	var gold_hor: Color = Color(0.98, 0.54, 0.22)
 	var night_top: Color = Color(0.055, 0.088, 0.18).lerp(Color(0.006, 0.009, 0.020), deep_night)
 	var night_hor: Color = Color(0.11, 0.16, 0.28).lerp(Color(0.012, 0.018, 0.032), deep_night)
 
-	var day_top: Color = coast_top.lerp(pine_top, highland_t * 0.78)
-	var day_hor: Color = coast_hor.lerp(pine_hor, highland_t * 0.72).lerp(gold_hor, golden * lerpf(0.46, 0.36, highland_t))
-	# Pack 11A 6-Climate atmosphere grading
-	if clim_canyon > 0.02:
-		day_top = day_top.lerp(Color(0.24, 0.48, 0.78), clim_canyon * 0.65)
-		day_hor = day_hor.lerp(Color(0.96, 0.70, 0.48), clim_canyon * 0.72)
-	if clim_lagoon > 0.02:
-		day_top = day_top.lerp(Color(0.20, 0.56, 0.82), clim_lagoon * 0.70)
-		day_hor = day_hor.lerp(Color(0.86, 0.91, 0.90), clim_lagoon * 0.55)
-	if clim_elev > 0.62:
-		var alp_t: float = smoothstep(0.62, 0.88, clim_elev)
-		day_top = day_top.lerp(Color(0.18, 0.38, 0.68), alp_t * 0.65)
-		day_hor = day_hor.lerp(Color(0.78, 0.80, 0.88), alp_t * 0.55)
+	var day_top: Color = cs["sky_top"] as Color
+	var day_hor: Color = (cs["sky_hor"] as Color).lerp(gold_hor, golden * lerpf(0.50, 0.38, highland_t))
+	var ground_bounce: Color = cs["ground_bounce"] as Color
 	var top_col: Color = night_top.lerp(day_top, sun_up)
 	var hor_col: Color = night_hor.lerp(day_hor, sun_up)
 	if GameState.weather_mode == "storm":
@@ -370,62 +509,118 @@ func _apply_atmosphere() -> void:
 	if sky_shader_mat != null:
 		sky_shader_mat.set_shader_parameter("sky_top_color", top_col)
 		sky_shader_mat.set_shader_parameter("sky_horizon_color", hor_col)
-		sky_shader_mat.set_shader_parameter("ground_bottom_color", night_top.lerp(Color(0.14, 0.26, 0.38), sun_up))
+		sky_shader_mat.set_shader_parameter("ground_bottom_color", night_top.lerp(ground_bounce, sun_up))
 		sky_shader_mat.set_shader_parameter("ground_horizon_color", hor_col.darkened(0.06))
 		sky_shader_mat.set_shader_parameter("sun_dir", sun_vec)
 		sky_shader_mat.set_shader_parameter("sun_color", sun_col_eff)
 		sky_shader_mat.set_shader_parameter("cloud_coverage", clampf(cloud_cov, 0.0, 1.0))
-		sky_shader_mat.set_shader_parameter("cloud_warmth", lerpf(0.28, 0.85, golden) * (1.0 - night_factor * 0.85))
+		sky_shader_mat.set_shader_parameter("cloud_warmth", lerpf(0.28, 0.88, golden) * (1.0 - night_factor * 0.85))
 		sky_shader_mat.set_shader_parameter("star_intensity", smoothstep(0.45, 0.95, night_factor) * (1.0 - (0.75 if GameState.weather_mode in ["rain", "storm"] else 0.0)))
-		sky_shader_mat.set_shader_parameter("haze_strength", lerpf(0.36, 0.62, maxf(highland_t, 0.65 if GameState.weather_mode == "mist" else 0.0)))
+		sky_shader_mat.set_shader_parameter("haze_strength", lerpf(0.32, 0.58, maxf(highland_t, 0.65 if GameState.weather_mode == "mist" else 0.0)))
 	elif sky_mat != null:
 		sky_mat.sky_top_color = top_col
 		sky_mat.sky_horizon_color = hor_col
-		sky_mat.ground_bottom_color = night_top.lerp(Color(0.14, 0.26, 0.38), sun_up)
+		sky_mat.ground_bottom_color = night_top.lerp(ground_bounce, sun_up)
 		sky_mat.ground_horizon_color = hor_col.darkened(0.06)
 
-	# Lifted sky-bounce ambient in day/twilight; near pitch-black at deep night so headlights shine!
+	# Lifted cool sky-bounce ambient in day/twilight (crisp Firewatch shadow contrast); near pitch-black at deep night!
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = lerpf(lerpf(0.30, 0.36, sun_up), 0.08, deep_night)
-	env.ambient_light_color = Color(0.20, 0.30, 0.48).lerp(Color(0.015, 0.022, 0.042), deep_night).lerp(Color(0.68, 0.76, 0.90), sun_up)
-	env.ambient_light_energy = lerpf(lerpf(0.42, 0.54, sun_up), 0.035, deep_night) * lerpf(0.80, 1.0, weather_dim) + _lightning_flash * 0.90
+	env.ambient_light_sky_contribution = lerpf(lerpf(0.38, 0.56, sun_up), 0.08, deep_night)
+	env.ambient_light_color = Color(0.20, 0.30, 0.48).lerp(Color(0.015, 0.022, 0.042), deep_night).lerp(Color(0.54, 0.70, 0.94), sun_up)
+	env.ambient_light_energy = lerpf(lerpf(0.32, 0.36, sun_up), 0.035, deep_night) * lerpf(0.80, 1.0, weather_dim) + _lightning_flash * 0.90
 
-	# Balanced 1990s Kodachrome film tone (rich colors, deep blacks at night, no blown highlights)
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = lerpf(lerpf(0.96, 0.90, sun_up), 0.88, deep_night)
+	# Pack 16A/16B: Stylized 90s postcard AgX tonemap + 3D Kodachrome LUT
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_exposure = lerpf(lerpf(1.06, 1.02, sun_up), 0.90, deep_night)
+	env.tonemap_white = 6.0
 	env.adjustment_enabled = true
-	env.adjustment_saturation = lerpf(1.18, 1.06, highland_t * 0.75) * (0.86 if GameState.weather_mode == "storm" else (0.90 if GameState.weather_mode == "rain" else 1.0))
-	env.adjustment_contrast = lerpf(1.05, 1.08, highland_t)
+	env.adjustment_saturation = lerpf(1.22, 1.12, highland_t * 0.75) * (0.86 if GameState.weather_mode == "storm" else (0.90 if GameState.weather_mode == "rain" else 1.0))
+	env.adjustment_contrast = lerpf(1.06, 1.09, highland_t)
 	env.adjustment_brightness = lerpf(1.00, 0.98, night_factor * 0.40)
+	if env.ssao_enabled:
+		env.ssao_intensity = lerpf(1.45, 0.65, deep_night)
+	if env.ssil_enabled:
+		env.ssil_intensity = lerpf(0.85, 0.15, deep_night)
 
-	# 6-Climate aerial perspective & exponential fog (crisp Aegean depth, misty Twin Peaks, dusty canyon)
-	var base_fog: float = lerpf(0.00088, 0.00185, highland_t)
+	# Synchronized drifting cloud shadows across terrain, road, architecture & foliage
+	if _parent_world != null and _parent_world.has_method("set_cloud_shadow_params"):
+		var cloud_sh_str: float = clampf(sun_up * weather_dim * sin(clampf(cloud_cov, 0.0, 1.0) * PI), 0.0, 1.0) * 0.36 * (1.0 - night_factor)
+		var cloud_sh_tint: Color = Color(0.72, 0.82, 0.98).lerp(Color(0.84, 0.78, 0.86), golden * 0.55)
+		var sun_back_scale: float = clampf(sun_up * (1.0 - night_factor), 0.0, 1.0)
+		_parent_world.call("set_cloud_shadow_params", cloud_sh_str, cloud_cov, cloud_sh_tint, sun_back_scale)
+
+	# Base exponential fog dialed down so Firewatch multi-color depth ramp shines without double-fog mud
+	# (Keep fog_aerial_perspective >= 0.48 per project contract!)
+	var base_fog: float = lerpf(0.00042, 0.00095, highland_t)
 	if clim_lagoon > 0.02:
-		base_fog = lerpf(base_fog, 0.00072, clim_lagoon)
+		base_fog = lerpf(base_fog, 0.00036, clim_lagoon)
 	if clim_canyon > 0.02:
-		base_fog = lerpf(base_fog, 0.00105, clim_canyon)
+		base_fog = lerpf(base_fog, 0.00055, clim_canyon)
 	if clim_elev > 0.62:
-		base_fog = lerpf(base_fog, 0.00125, smoothstep(0.62, 0.88, clim_elev))
+		base_fog = lerpf(base_fog, 0.00062, smoothstep(0.62, 0.88, clim_elev))
 	if GameState.weather_mode == "mist":
-		base_fog += 0.0036
+		base_fog += 0.0028
 	elif GameState.weather_mode == "rain":
-		base_fog += 0.0038
+		base_fog += 0.0030
 	elif GameState.weather_mode == "storm":
-		base_fog += 0.0048
+		base_fog += 0.0038
 
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	env.fog_aerial_perspective = lerpf(0.68, 0.84, highland_t)
-	env.fog_sky_affect = 0.34
+	env.fog_aerial_perspective = lerpf(0.48, 0.68, highland_t)
+	env.fog_sky_affect = 0.14
 	env.fog_height = lerpf(-1.0, 18.0, highland_t)
-	env.fog_height_density = lerpf(0.011, 0.022, highland_t) * (1.0 - clim_canyon * 0.80) * (1.0 if GameState.weather_mode != "mist" else 1.45)
+	env.fog_height_density = lerpf(0.009, 0.018, highland_t) * (1.0 - clim_canyon * 0.80) * (1.0 if GameState.weather_mode != "mist" else 1.40)
 	var fog_tint: Color = hor_col.lerp(Color(0.50, 0.62, 0.68), highland_t * 0.28 * (1.0 - clim_canyon * 0.8))
 	if clim_canyon > 0.02:
 		fog_tint = fog_tint.lerp(Color(0.84, 0.58, 0.42), clim_canyon * 0.40)
 	fog_tint = fog_tint.lerp(Color(0.008, 0.012, 0.022), deep_night)
 	env.fog_light_color = fog_tint
 	env.fog_density = base_fog
-	env.fog_sun_scatter = lerpf(0.34, 0.18, highland_t) * (1.0 - night_factor * 0.85)
+	env.fog_sun_scatter = lerpf(0.38, 0.22, highland_t) * (1.0 - night_factor * 0.85)
+
+	# Forward+ Volumetric Fog God Rays (modulated smoothly; minimal haze at deep_night for headlights!)
+	if env.volumetric_fog_enabled:
+		var vol_w_mult: float = 1.0
+		if GameState.weather_mode == "mist":
+			vol_w_mult = 1.85
+		elif GameState.weather_mode == "rain":
+			vol_w_mult = 1.45
+		elif GameState.weather_mode == "storm":
+			vol_w_mult = 1.70
+		env.volumetric_fog_density = lerpf(zone_vol_density * vol_w_mult, 0.0014, deep_night)
+		env.volumetric_fog_albedo = (cs["fog_near"] as Color).lerp(sun_col_eff, golden * 0.35).lerp(Color(0.28, 0.34, 0.46), night_factor * 0.65)
+		env.volumetric_fog_anisotropy = lerpf(0.68, 0.80, golden)
+		env.volumetric_fog_sky_affect = 0.0
+
+	# Pack 16B: Firewatch multi-color depth-gradient fog (vanishes at deep_night!)
+	if _depth_fog_mat != null:
+		var f_near: Color = (cs["fog_near"] as Color).lerp(Color(0.98, 0.68, 0.42), golden * 0.58)
+		var f_mid: Color = (cs["fog_mid"] as Color).lerp(Color(0.84, 0.44, 0.42), golden * 0.55)
+		var f_far: Color = (cs["fog_far"] as Color).lerp(Color(0.24, 0.18, 0.42), golden * 0.65)
+		if GameState.weather_mode == "mist":
+			f_near = f_near.lerp(Color(0.68, 0.75, 0.74), 0.50)
+			f_mid = f_mid.lerp(Color(0.52, 0.62, 0.64), 0.50)
+		elif GameState.weather_mode == "rain":
+			f_near = f_near.lerp(Color(0.42, 0.48, 0.56), 0.55)
+			f_mid = f_mid.lerp(Color(0.28, 0.36, 0.46), 0.55)
+			f_far = f_far.lerp(Color(0.18, 0.24, 0.34), 0.55)
+		elif GameState.weather_mode == "storm":
+			f_near = f_near.lerp(Color(0.26, 0.32, 0.42), 0.65)
+			f_mid = f_mid.lerp(Color(0.18, 0.24, 0.34), 0.65)
+			f_far = f_far.lerp(Color(0.10, 0.14, 0.24), 0.65)
+		var f_str: float = float(cs["fog_strength"]) * (1.0 - deep_night) * (1.18 if GameState.weather_mode == "mist" else 1.0)
+		_depth_fog_mat.set_shader_parameter("fog_near_color", f_near)
+		_depth_fog_mat.set_shader_parameter("fog_mid_color", f_mid)
+		_depth_fog_mat.set_shader_parameter("fog_far_color", f_far)
+		_depth_fog_mat.set_shader_parameter("sun_color", sun_col_eff)
+		_depth_fog_mat.set_shader_parameter("sun_dir", sun_vec)
+		_depth_fog_mat.set_shader_parameter("fog_start", 32.0 if GameState.weather_mode != "mist" else 20.0)
+		_depth_fog_mat.set_shader_parameter("fog_end", 920.0 if GameState.weather_mode != "mist" else 560.0)
+		_depth_fog_mat.set_shader_parameter("fog_strength", clampf(f_str, 0.0, 0.85))
+		_depth_fog_mat.set_shader_parameter("height_top", float(cs["height_top"]))
+		_depth_fog_mat.set_shader_parameter("height_falloff", 0.42 if GameState.weather_mode != "mist" else 0.26)
+		_depth_fog_mat.set_shader_parameter("sun_scatter", lerpf(0.38, 0.62, golden) * (1.0 - night_factor * 0.90))
 
 	# Harmonize layered distant mountain silhouette ranges with live sky/horizon shader palette
 	if _parent_world != null and "_horizon_mats" in _parent_world:

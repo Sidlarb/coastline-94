@@ -103,13 +103,32 @@ void sky() {
 		sky_col = mix(sky_col, cloud_col, clamp(cumulus * (0.72 + cloud_coverage * 0.16) * hor_fade, 0.0, 0.86));
 	}
 
-	// Subtle night stars on upper dome
-	if (star_intensity > 0.01 && up > 0.08) {
-		vec2 st_uv = (dir.xz / (up + 0.35)) * 115.0;
-		float st = hash21(floor(st_uv));
-		float star_dot = smoothstep(0.9965, 0.9998, st);
-		float twinkle = 0.75 + 0.25 * sin(TIME * 2.0 + st * 91.7);
-		sky_col += vec3(0.84, 0.90, 1.0) * star_dot * twinkle * star_intensity * smoothstep(0.08, 0.35, up);
+	// Organic jittered 2-layer pinpoint night starfield (zero diagonal grid rows!)
+	if (star_intensity > 0.01 && up > 0.06) {
+		float sky_fade = smoothstep(0.06, 0.30, up);
+		vec3 star_acc = vec3(0.0);
+		for (int layer = 0; layer < 2; layer++) {
+			float scale = (layer == 0) ? 74.0 : 128.0;
+			float seed_off = float(layer) * 53.7;
+			vec2 st_uv = (dir.xz / (up + 0.42)) * scale + vec2(seed_off, -seed_off * 0.7);
+			vec2 cell = floor(st_uv);
+			vec2 f = fract(st_uv);
+			float pick = hash21(cell + vec2(43.1, 19.7 + seed_off));
+			if (pick > 0.962) {
+				vec2 star_pos = vec2(
+					mix(0.18, 0.82, hash21(cell + vec2(11.3, 27.9 + seed_off))),
+					mix(0.18, 0.82, hash21(cell + vec2(37.1, 5.4 + seed_off)))
+				);
+				float d = length(f - star_pos);
+				float rad = (layer == 0) ? 0.14 : 0.10;
+				float dot_v = 1.0 - smoothstep(rad * 0.25, rad, d);
+				float bright = mix(0.45, 1.0, (pick - 0.962) / 0.038);
+				float twinkle = 0.78 + 0.22 * sin(TIME * (1.6 + float(layer) * 0.7) + pick * 197.3);
+				vec3 s_tint = mix(vec3(0.78, 0.86, 1.0), vec3(1.0, 0.93, 0.80), hash21(cell + vec2(71.2, 13.8)));
+				star_acc += s_tint * dot_v * bright * twinkle;
+			}
+		}
+		sky_col += star_acc * star_intensity * sky_fade;
 	}
 
 	if (up < 0.0) {

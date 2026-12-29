@@ -7,6 +7,9 @@ uniform vec3 edge_color : source_color = vec3(0.56, 0.49, 0.37);
 uniform float wetness : hint_range(0.0, 1.0) = 0.0;
 uniform float grain_strength : hint_range(0.0, 0.25) = 0.085;
 uniform float wear_strength : hint_range(0.0, 0.35) = 0.14;
+uniform float cloud_shadow_strength : hint_range(0.0, 0.50) = 0.0;
+uniform float cloud_coverage : hint_range(0.0, 1.0) = 0.44;
+uniform vec3 cloud_shadow_tint : source_color = vec3(0.76, 0.84, 0.96);
 
 varying vec3 v_world_pos;
 varying vec2 v_uv;
@@ -40,6 +43,15 @@ float fbm3(vec2 p) {
 	p = rot * p * 2.07 - vec2(4.1, 6.2);
 	v += 0.15 * gnoise(p);
 	return v;
+}
+
+float sample_cloud_shadow(vec2 xz) {
+	vec2 p = xz * 0.0042 + vec2(TIME * 0.014, TIME * 0.0065);
+	float c1 = gnoise(p);
+	float c2 = gnoise(p * 2.15 + vec2(4.7, -3.1));
+	float cov = c1 * 0.68 + c2 * 0.32;
+	float thr = mix(0.68, 0.38, cloud_coverage);
+	return smoothstep(thr, thr + 0.22, cov);
 }
 
 void vertex() {
@@ -139,6 +151,12 @@ void fragment() {
 		col = mix(col, col * 0.76, oil * 0.38);
 		rough = mix(0.88, 0.28, wetness);
 		spec = mix(0.34, 0.74, wetness);
+	}
+
+	// Synchronized drifting world-space cloud shadows (slightly gentler so lane markings pop)
+	if (cloud_shadow_strength > 0.005) {
+		float c_sh = sample_cloud_shadow(v_world_pos.xz) * cloud_shadow_strength;
+		col = mix(col, col * cloud_shadow_tint * 0.80, c_sh);
 	}
 
 	ALBEDO = clamp(col, vec3(0.06), vec3(0.94));

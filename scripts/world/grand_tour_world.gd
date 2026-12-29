@@ -63,6 +63,7 @@ const HORIZON_SHADER: Shader = preload("res://resources/shaders/coastline_horizo
 const VALLEY_MIST_SHADER: Shader = preload("res://resources/shaders/coastline_valley_mist.gdshader")
 const ROAD_SHADER: Shader = preload("res://resources/shaders/coastline_road.gdshader")
 const ARCH_SHADER: Shader = preload("res://resources/shaders/coastline_arch.gdshader")
+const FOLIAGE_SHADER: Shader = preload("res://resources/shaders/coastline_foliage.gdshader")
 const MUD_BOG_SHADER: Shader = preload("res://resources/shaders/road_mud_bog.gdshader")
 const WATER_FORD_SHADER: Shader = preload("res://resources/shaders/road_water_ford.gdshader")
 const SAND_DRIFT_SHADER: Shader = preload("res://resources/shaders/road_sand_drift.gdshader")
@@ -80,6 +81,10 @@ const TERRAIN_COL_HALF_X: float = 52.0
 const LOOKAHEAD_CHUNKS: int = 5
 const KEEP_BEHIND_CHUNKS: int = 2
 const TRAFFIC_COUNT: int = 4
+const SHADOW_CASTER_SPECIES: Array[String] = [
+	"umbrella_pine", "olive", "cypress", "desert_juniper",
+	"redwood", "pine", "birch_autumn", "autumn_gold", "autumn_rust"
+]
 
 var peninsula: GrandTourRules = null # Named 'peninsula' for CarController/AtmosphereController compatibility
 
@@ -139,6 +144,7 @@ var _stamp_models: Dictionary = {}
 var _stamp_mats: Dictionary = {}
 var _windmill_hubs: Array[Node3D] = []
 var _horizon_mats: Array[ShaderMaterial] = []
+var _foliage_shader_mats: Array[ShaderMaterial] = []
 var _last_leg_idx: int = -1
 var _finish_pos: Vector3 = Vector3.ZERO
 var _has_finish_pos: bool = false
@@ -390,7 +396,7 @@ func _setup_starter_trio() -> void:
 
 func _get_stream_anchor() -> Vector3:
 	var car: CarController = GameState.get_active_vehicle()
-	if car != null and car.is_occupied:
+	if car != null and (car.is_occupied or GameState._is_audit_mode()):
 		return car.global_position
 	var player: Node3D = get_tree().get_first_node_in_group("player") as Node3D
 	if player != null:
@@ -787,15 +793,27 @@ func _cache_foliage_meshes() -> void:
 		if mi != null and mi.mesh != null:
 			if k in tint_keys:
 				var dup_m: Mesh = mi.mesh.duplicate(true) as Mesh
+				var mesh_aabb: AABB = dup_m.get_aabb()
+				var c_mid_y: float = mesh_aabb.position.y + mesh_aabb.size.y * 0.56
+				var is_warm_tree: bool = k in ["autumn_gold", "autumn_rust", "birch_autumn", "olive", "bush_autumn"]
+				var back_tint: Color = Color(1.0, 0.74, 0.30) if k in ["autumn_gold", "autumn_rust", "birch_autumn", "bush_autumn"] else Color(0.92, 0.90, 0.44)
 				for si: int in range(dup_m.get_surface_count()):
 					var src_mat: Material = dup_m.surface_get_material(si)
 					if src_mat is StandardMaterial3D:
-						var mname: String = src_mat.resource_name.to_lower()
+						var src_std: StandardMaterial3D = src_mat as StandardMaterial3D
+						var mname: String = src_std.resource_name.to_lower()
 						if mname.contains("bark") or mname.contains("trunk") or mname.contains("wood") or mname.contains("stone") or mname.contains("iron"):
 							continue
-						var dup_mat: StandardMaterial3D = (src_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
-						dup_mat.vertex_color_use_as_albedo = true
-						dup_m.surface_set_material(si, dup_mat)
+						var f_mat: ShaderMaterial = ShaderMaterial.new()
+						f_mat.shader = FOLIAGE_SHADER
+						f_mat.set_shader_parameter("crown_color", src_std.albedo_color)
+						f_mat.set_shader_parameter("backlight_tint", back_tint)
+						f_mat.set_shader_parameter("crown_center_y", c_mid_y)
+						f_mat.set_shader_parameter("normal_soften", 0.50)
+						f_mat.set_shader_parameter("backlight_strength", 0.52 if is_warm_tree else 0.40)
+						f_mat.set_shader_parameter("rim_strength", 0.24)
+						_foliage_shader_mats.append(f_mat)
+						dup_m.surface_set_material(si, f_mat)
 				_prop_mesh_cache[k] = dup_m
 			else:
 				_prop_mesh_cache[k] = mi.mesh
@@ -2551,7 +2569,7 @@ func _build_roadside_infrastructure(parent: Node3D, chunk: Dictionary) -> void:
 		sroot.add_child(lbl)
 
 
-func _spawn_multimesh(parent: Node3D, node_name: String, mesh: Mesh, tfs: Array[Transform3D], colors: Array[Color] = []) -> void:
+func _spawn_multimesh(parent: Node3D, node_name: String, mesh: Mesh, tfs: Array[Transform3D], colors: Array[Color] = [], cast_shadows: bool = false) -> void:
 	var mm: MultiMesh = MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	var use_col: bool = (not colors.is_empty() and colors.size() == tfs.size())
@@ -2566,8 +2584,49 @@ func _spawn_multimesh(parent: Node3D, node_name: String, mesh: Mesh, tfs: Array[
 	var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
 	mmi.name = node_name
 	mmi.multimesh = mm
-	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if cast_shadows:
+		mmi.add_to_group("gt_tree_shadows")
 	parent.add_child(mmi)
+
+
+func set_cloud_shadow_params(strength: float, coverage: float, tint: Color, sun_backlight_scale: float = 1.0) -> void:
+	var mats: Array[ShaderMaterial] = []
+	if _mat_terrain_vcol != null:
+		mats.append(_mat_terrain_vcol)
+	if _mat_asphalt != null:
+		mats.append(_mat_asphalt)
+	if _mat_dirt != null:
+		mats.append(_mat_dirt)
+	if _mat_bridge != null:
+		mats.append(_mat_bridge)
+	if _mat_parking_lot != null:
+		mats.append(_mat_parking_lot)
+	for rm_var: Variant in _road_mats.values():
+		var rm: ShaderMaterial = rm_var as ShaderMaterial
+		if rm != null and not mats.has(rm):
+			mats.append(rm)
+	for sm_var: Variant in _shoulder_mats.values():
+		var sm: ShaderMaterial = sm_var as ShaderMaterial
+		if sm != null and not mats.has(sm):
+			mats.append(sm)
+	for mat: ShaderMaterial in mats:
+		mat.set_shader_parameter("cloud_shadow_strength", strength)
+		mat.set_shader_parameter("cloud_coverage", coverage)
+		mat.set_shader_parameter("cloud_shadow_tint", tint)
+	for fmat: ShaderMaterial in _foliage_shader_mats:
+		if fmat != null:
+			fmat.set_shader_parameter("cloud_shadow_strength", strength)
+			fmat.set_shader_parameter("cloud_coverage", coverage)
+			fmat.set_shader_parameter("cloud_shadow_tint", tint)
+			fmat.set_shader_parameter("sun_backlight_scale", sun_backlight_scale)
+	if _arch != null and _arch.has_method("set_cloud_shadow"):
+		_arch.call("set_cloud_shadow", strength, coverage, tint)
+
+
+func set_night_window_factor(night_t: float) -> void:
+	if _arch != null and _arch.has_method("set_night_window_factor"):
+		_arch.call("set_night_window_factor", night_t)
 
 
 func _ecology_density(wx: float, wz: float, seed_i: int) -> float:
@@ -3222,7 +3281,8 @@ func _populate_chunk_foliage(parent: Node3D, chunk: Dictionary) -> void:
 		if list.is_empty() or not _prop_mesh_cache.has(sp_name):
 			continue
 		var cols: Array[Color] = color_buckets[sp_name] as Array[Color]
-		_spawn_multimesh(parent, "MM_" + sp_name, _prop_mesh_cache[sp_name] as Mesh, list, cols)
+		var cast_sh: bool = sp_name in SHADOW_CASTER_SPECIES
+		_spawn_multimesh(parent, "MM_" + sp_name, _prop_mesh_cache[sp_name] as Mesh, list, cols, cast_sh)
 
 	if _ground_cover_mesh != null and not tuft_tfs.is_empty():
 		_spawn_multimesh(parent, "MM_GroundCover", _ground_cover_mesh, tuft_tfs, tuft_cols)

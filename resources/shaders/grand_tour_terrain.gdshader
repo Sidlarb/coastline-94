@@ -1,5 +1,9 @@
 shader_type spatial;
 
+uniform float cloud_shadow_strength : hint_range(0.0, 0.50) = 0.0;
+uniform float cloud_coverage : hint_range(0.0, 1.0) = 0.44;
+uniform vec3 cloud_shadow_tint : source_color = vec3(0.76, 0.84, 0.96);
+
 varying vec3 v_world_pos;
 varying vec2 v_climate;
 
@@ -32,6 +36,15 @@ float fbm3(vec2 p) {
 
 float terrain_micro_h(vec2 xz) {
 	return vnoise(xz * 0.10) * 0.65 + vnoise(xz * 0.36) * 0.35;
+}
+
+float sample_cloud_shadow(vec2 xz) {
+	vec2 p = xz * 0.0042 + vec2(TIME * 0.014, TIME * 0.0065);
+	float c1 = vnoise(p);
+	float c2 = vnoise(p * 2.15 + vec2(4.7, -3.1));
+	float cov = c1 * 0.68 + c2 * 0.32;
+	float thr = mix(0.68, 0.38, cloud_coverage);
+	return smoothstep(thr, thr + 0.22, cov);
 }
 
 void vertex() {
@@ -122,8 +135,14 @@ void fragment() {
 	col = mix(col, seabed_col, seabed_mask);
 
 	// Subtle macro shadow-side crevice variation (fake gentle AO on steep cuts)
-	float crevice_ao = mix(1.0, 0.88 + 0.12 * strata_t, rock_mask * 0.65);
+	float crevice_ao = mix(1.0, 0.84 + 0.16 * strata_t, rock_mask * 0.72);
 	col *= crevice_ao;
+
+	// Synchronized drifting world-space cloud shadows for Firewatch / postcard depth
+	if (cloud_shadow_strength > 0.005) {
+		float c_sh = sample_cloud_shadow(v_world_pos.xz) * cloud_shadow_strength;
+		col = mix(col, col * cloud_shadow_tint * 0.78, c_sh);
+	}
 
 	ALBEDO = clamp(col, vec3(0.05), vec3(0.90));
 	ROUGHNESS = mix(mix(0.93, 0.82, rock_mask), 0.44, wet_band * beach_mask);
