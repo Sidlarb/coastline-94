@@ -73,6 +73,7 @@ const ARCHITECTURE_SCRIPT: Script = preload("res://scripts/world/grand_tour_arch
 const TOWNS_SCRIPT: Script = preload("res://scripts/world/grand_tour_towns.gd")
 const SET_PIECES_SCRIPT: Script = preload("res://scripts/world/grand_tour_set_pieces.gd")
 const STAMPS_SCRIPT: Script = preload("res://scripts/world/grand_tour_stamps.gd")
+const ROAD_FURNITURE_SCRIPT: Script = preload("res://scripts/world/grand_tour_road_furniture.gd")
 
 const ROAD_SEGS: int = 54
 const GRID_STEP: float = 10.0
@@ -145,6 +146,7 @@ var _arch: RefCounted = null
 var _towns: RefCounted = null
 var _set_pieces: RefCounted = null
 var _stamps: RefCounted = null
+var _road_furniture: RefCounted = null
 var _vignette_models: Dictionary = {}
 var _town_models: Dictionary = {}
 var _set_piece_models: Dictionary = {}
@@ -173,6 +175,8 @@ func _ready() -> void:
 	_set_pieces.call("init_materials")
 	_stamps = STAMPS_SCRIPT.new() as RefCounted
 	_stamps.call("init_materials")
+	_road_furniture = ROAD_FURNITURE_SCRIPT.new() as RefCounted
+	_road_furniture.call("init_materials")
 	_vignette_models = {
 		"stone_cottage": STONE_COTTAGE_MODEL,
 		"tree_cypress": TREE_CYPRESS_MODEL,
@@ -1393,6 +1397,8 @@ func _build_chunk_node(chunk: Dictionary, synchronous: bool = true) -> Node3D:
 		if not skip_micro_s:
 			_populate_chunk_micro_landmarks(root, chunk)
 		_populate_hillside_forest_canopy(root, chunk)
+		if _road_furniture != null:
+			_road_furniture.call("populate_road_furniture", root, chunk, peninsula)
 
 	# 9. Service Stop (Start Station / Gas & Mini-Mart / Motel & Diner / Harbor Outpost)
 	if has_stop:
@@ -1432,6 +1438,8 @@ func _dress_chunk_stamps_and_micro(chunk_idx: int) -> void:
 	if not skip_micro:
 		_populate_chunk_micro_landmarks(root, chunk)
 	_populate_hillside_forest_canopy(root, chunk)
+	if _road_furniture != null:
+		_road_furniture.call("populate_road_furniture", root, chunk, peninsula)
 
 
 func _build_chunk_terrain_grid(parent: Node3D, chunk: Dictionary, min_road_x: float, max_road_x: float) -> void:
@@ -2981,6 +2989,11 @@ func set_cloud_shadow_params(strength: float, coverage: float, tint: Color, sun_
 func set_night_window_factor(night_t: float) -> void:
 	if _arch != null and _arch.has_method("set_night_window_factor"):
 		_arch.call("set_night_window_factor", night_t)
+
+
+func set_road_lamp_factor(lamp_t: float, mist_boost: float) -> void:
+	if _road_furniture != null and _road_furniture.has_method("set_night_lamp_factor"):
+		_road_furniture.call("set_night_lamp_factor", lamp_t, mist_boost)
 
 
 func _ecology_density(wx: float, wz: float, seed_i: int) -> float:

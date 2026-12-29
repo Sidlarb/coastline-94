@@ -485,6 +485,31 @@ func _apply_atmosphere() -> void:
 			omni.light_energy = base_e * lerpf(0.0, 1.15, lamp_t)
 	if _parent_world != null and _parent_world.has_method("set_night_window_factor"):
 		_parent_world.call("set_night_window_factor", night_factor)
+	if _parent_world != null and _parent_world.has_method("set_road_lamp_factor"):
+		var mist_boost: float = 1.35 if (GameState.weather_mode in ["mist", "rain", "storm"]) else 1.0
+		_parent_world.call("set_road_lamp_factor", lamp_t, mist_boost)
+	var t_now_s: float = float(Time.get_ticks_msec()) * 0.001
+	for rnode: Node in get_tree().get_nodes_in_group("road_spot_lights"):
+		var sl: SpotLight3D = rnode as SpotLight3D
+		if sl == null:
+			continue
+		if lamp_t <= 0.01:
+			sl.visible = false
+			sl.light_energy = 0.0
+			continue
+		var d_sq: float = cam_pos.distance_squared_to(sl.global_position)
+		if d_sq > 145.0 * 145.0:
+			sl.visible = false
+			sl.light_energy = 0.0
+			continue
+		var d_fade: float = 1.0 - smoothstep(95.0, 145.0, sqrt(d_sq))
+		var base_se: float = float(sl.get_meta("base_energy", 5.8))
+		var flk: float = 1.0
+		if sl.has_meta("flicker_seed"):
+			var fs: float = float(sl.get_meta("flicker_seed", 0.0))
+			flk = 0.88 + 0.12 * sin(t_now_s * 6.8 + fs) * cos(t_now_s * 17.3 + fs * 1.7)
+		sl.visible = true
+		sl.light_energy = base_se * lamp_t * d_fade * flk
 	for bnode: Node in get_tree().get_nodes_in_group("lighthouse_beams"):
 		var bmi: MeshInstance3D = bnode as MeshInstance3D
 		if bmi != null and bmi.material_override is ShaderMaterial:

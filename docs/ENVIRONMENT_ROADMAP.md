@@ -60,6 +60,14 @@ Araştırma temelli 5 teknik tek pakette:
 - **Zengin Yol Kenarı Mikro-Ekolojisi:** `tuft_attempts` `%30` artırıldı (`is_verge = 0.72`) ve mevcut `MultiMesh` havuzlarına `0` ek draw call'la `18` çalı/yosunlu taş geçişi eklendi (`total_mm: 5295 → 6227`).
 - Doğrulama (`Godot 4.8-stable D3D12`): `verify_safranbolu_road.gd` (`01`/`02`/`03`/`05`/`06`/`07` PNG onaylı, **`tree_tunnel steady_fps=121.6`**, `avg_frame_ms=11.41`, `p95=15.92`, **`max=39.26 ms`**), `--audit=grand_tour` **`passed=23 failed=0`** (**`steady_fps=144.8 / 145.5`**, `draw_calls=1038 / 1477`, `0` hata).
 
+### Yol Işıkları (`Tip A / B / C`) & Retro Yol Tabelaları *(Tamamlandı)*
+- **Konsept kararı:** `D` (kıyı çift feneri) çıkarıldı; `A` (Kobra Kafa, `2200K` sodyum), `B` (Beton elektrik direği kolu, `3000K` sıcak beyaz) ve `C` (Ahşap orman lambası, `2500K` + ışıklı ahşap babalar) şimdilik Godot içi prosedürel olarak [grand_tour_road_furniture.gd](../scripts/world/grand_tour_road_furniture.gd) içinde üretildi.
+- **Yumuşak hacimsel ışık konisi ([lamp_light_cone.gdshader](../resources/shaders/lamp_light_cone.gdshader)):** `blend_add`, `render_priority = 2`, Fresnel kenar eritmesi ve `UV.y` düşey sönümlemesi; gündüz tamamen kapalı (`intensity = 0`).
+- **Mesafe akıllı `SpotLight3D` havuzu (`atmosphere_controller.gd`):** Gölgesiz `SpotLight3D`'ler yalnızca `< 145 m` mesafede aktif (`95..145 m` yumuşak sönümleme, `40` ışıktan yalnızca `6` aktif!); ampul parlaması ve koni uzaktan görünür.
+- **Biyom & konuma duyarlı aralıklar:** İstasyon/kasaba/bitiş yaklaşımında (`±120 m`) `42 m`; `safranbolu_tree_tunnel` ve `twin_peaks_woods`'ta `96–112 m` Tip C + `28–38 m` ışıklı ahşap baba; dağ geçitlerinde keskin viraj apekslerinde tekil Tip A; açık kırsal/kıyı yollarında `145–152 m` seyrek Tip B/C (~%5–6 hafif 90'lar titremesi).
+- **Retro Yol Tabelaları (`%100` İngilizce, `shaded = true`):** Eğri yarıçapından otomatik sarı-siyah şevronlar (`>>>`/`<<<`), kırmızı-beyaz kedi gözü direkleri, `SHARP CURVE`/`STEEP GRADE` sarı eşkenar uyarılar, `50/70/90` hız tabelaları ve dinamik yeşil mesafe levhaları (`BARTIN 70 km`, `NORTH CAPE ... km`).
+- Doğrulama (`Godot 4.8-stable D3D12`): `verify_road_furniture.gd` 5/5 PNG onaylı (**`night_tree_tunnel steady_fps=118.2`**, `spots_total=40`, `spots_active=6`, `0` hata), `--audit=grand_tour` **`passed=23 failed=0`** (`0` hata; son audit koşusunda arka planda açık ayrı bir `Godot_v4.8-stable_win64` penceresi GPU'yu paylaştığından `6.6 FPS` ölçüldü).
+
 ### Pack 16C — Yaşayan Doğa & Zengin Çevre Detayı
 - Ağaç, ot ve kıyı sazlığı için hafif vertex rüzgar salınımı.
 - Gökyüzünde kuş/martı sürüleri (özellikle Ege kıyısı & lagün).
