@@ -357,6 +357,13 @@ func _ready() -> void:
 	_chase_pivot.top_level = true
 	_chase_pivot.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_chase_pivot.global_position = global_position + Vector3(0.0, 1.35, 0.0)
+	if not RenderingServer.frame_pre_draw.is_connected(_sync_mirror_cameras_interpolated):
+		RenderingServer.frame_pre_draw.connect(_sync_mirror_cameras_interpolated)
+
+
+func _exit_tree() -> void:
+	if RenderingServer.frame_pre_draw.is_connected(_sync_mirror_cameras_interpolated):
+		RenderingServer.frame_pre_draw.disconnect(_sync_mirror_cameras_interpolated)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -2170,7 +2177,7 @@ func apply_wheel_style(style_id: String) -> void:
 func _build_fuzzy_dice() -> void:
 	_dice_pivot = Node3D.new()
 	_dice_pivot.name = "FuzzyDicePivot"
-	_dice_pivot.position = Vector3(-0.07, 0.98, -0.48)
+	_dice_pivot.position = car_spec.dice_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(-0.07, 0.98, -0.48)
 	_dice_pivot.visible = false
 	add_child(_dice_pivot)
 
@@ -2269,7 +2276,7 @@ func _build_glovebox() -> void:
 		return
 	var cubby_root: Node3D = Node3D.new()
 	cubby_root.name = "GloveboxRoot"
-	cubby_root.position = Vector3(0.38, 0.43, -0.53)
+	cubby_root.position = car_spec.glovebox_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.38, 0.43, -0.53)
 	visuals.add_child(cubby_root)
 
 	var dark_mat: StandardMaterial3D = StandardMaterial3D.new()
@@ -2351,7 +2358,7 @@ func get_body_paint_color() -> Color:
 func _build_dashboard_charm() -> void:
 	_charm_pivot = Node3D.new()
 	_charm_pivot.name = "DashboardCharmPivot"
-	_charm_pivot.position = Vector3(0.0, 0.98, -0.48)
+	_charm_pivot.position = car_spec.charm_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.0, 0.98, -0.48)
 	add_child(_charm_pivot)
 
 	var cord: MeshInstance3D = MeshInstance3D.new()
@@ -2495,8 +2502,8 @@ func _build_dashboard_compass() -> void:
 		return
 	var housing: Node3D = Node3D.new()
 	housing.name = "DashboardCompass"
-	housing.position = Vector3(0.18, 0.62, -0.62)
-	housing.rotation.x = 0.34
+	housing.position = car_spec.compass_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.18, 0.62, -0.62)
+	housing.rotation.x = car_spec.compass_rot_x if (car_spec != null and car_spec_id != "wagon") else 0.34
 	visuals.add_child(housing)
 
 	var casing_mat: StandardMaterial3D = StandardMaterial3D.new()
@@ -2612,7 +2619,7 @@ func _build_handbrake_lever() -> void:
 	# Hinged handbrake lever pivot (0.0 = flat down/released, +0.62 rad = pulled ~35 deg up/locked)
 	_handbrake_pivot = Node3D.new()
 	_handbrake_pivot.name = "HandbrakeLeverPivot"
-	_handbrake_pivot.position = Vector3(0.0, 0.30, 0.06)
+	_handbrake_pivot.position = car_spec.handbrake_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.0, 0.30, 0.06)
 	visuals.add_child(_handbrake_pivot)
 
 	var boot: MeshInstance3D = MeshInstance3D.new()
@@ -2674,7 +2681,7 @@ func _build_handbrake_lever() -> void:
 	var lm: BoxMesh = BoxMesh.new()
 	lm.size = Vector3(0.026, 0.018, 0.012)
 	led.mesh = lm
-	led.position = Vector3(-0.205, 0.530, -0.495)
+	led.position = car_spec.pbrake_led_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(-0.205, 0.530, -0.495)
 	led.material_override = _dash_pbrake_led_mat
 	led.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	visuals.add_child(led)
@@ -2686,8 +2693,8 @@ func _build_dashboard_radio() -> void:
 		return
 	var deck: Node3D = Node3D.new()
 	deck.name = "DashboardRadioDeck"
-	deck.position = Vector3(0.0, 0.545, -0.515)
-	deck.rotation = Vector3(-0.18, 0.0, 0.0)
+	deck.position = car_spec.radio_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.0, 0.545, -0.515)
+	deck.rotation = Vector3(car_spec.radio_rot_x if (car_spec != null and car_spec_id != "wagon") else -0.18, 0.0, 0.0)
 	visuals.add_child(deck)
 
 	var bezel_mat: StandardMaterial3D = StandardMaterial3D.new()
@@ -3097,6 +3104,10 @@ func _build_working_mirrors() -> void:
 	_mirror_anchors.clear()
 	var chassis: Node3D = get_node_or_null("ChassisVisuals") as Node3D
 	var rear_mount: Node3D = chassis.get_node_or_null("RearviewMirrorMount") as Node3D if chassis != null else null
+	var rv_cam_pos: Vector3 = car_spec.rearview_cam_pos if car_spec != null else Vector3(0.0, 0.92, 2.28)
+	var out_yaw: float = car_spec.mirror_outward_yaw_deg if car_spec != null else 13.0
+	var ml_off: Vector3 = car_spec.mirror_l_cam_offset if car_spec != null else Vector3(-0.085, 0.01, 0.065)
+	var mr_off: Vector3 = car_spec.mirror_r_cam_offset if car_spec != null else Vector3(0.085, 0.01, 0.065)
 	if rear_mount != null and chassis != null:
 		_add_mirror_unit(
 			"RearviewMirror",
@@ -3105,10 +3116,10 @@ func _build_working_mirrors() -> void:
 			Vector3.ZERO,
 			Vector2(0.156, 0.044),
 			chassis,
-			Vector3(0.0, 0.92, 2.28),
+			rv_cam_pos,
 			Vector3(-3.0, 180.0, 0.0),
 			Vector2i(320, 128),
-			52.0,
+			54.0,
 			140.0
 		)
 	if _door_pivot_l != null:
@@ -3120,11 +3131,11 @@ func _build_working_mirrors() -> void:
 			Vector3(0.0, 2.0, 0.0),
 			Vector2(0.096, 0.068),
 			_door_pivot_l,
-			ml_pos + Vector3(-0.012, 0.0, 0.022),
-			Vector3(-2.0, 174.0, 0.0),
+			ml_pos + ml_off,
+			Vector3(-2.5, 180.0 - out_yaw, 0.0),
 			Vector2i(256, 160),
-			56.0,
-			130.0
+			58.0,
+			140.0
 		)
 	if _door_pivot_r != null:
 		var mr_pos: Vector3 = car_spec.mirror_r_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.108, 0.335, 0.198)
@@ -3135,11 +3146,11 @@ func _build_working_mirrors() -> void:
 			Vector3(0.0, -2.0, 0.0),
 			Vector2(0.096, 0.068),
 			_door_pivot_r,
-			mr_pos + Vector3(0.012, 0.0, 0.022),
-			Vector3(-2.0, -174.0, 0.0),
+			mr_pos + mr_off,
+			Vector3(-2.5, -(180.0 - out_yaw), 0.0),
 			Vector2i(256, 160),
-			56.0,
-			130.0
+			58.0,
+			140.0
 		)
 
 
@@ -3171,8 +3182,10 @@ func _add_mirror_unit(
 	var cam: Camera3D = Camera3D.new()
 	cam.name = unit_name + "Camera"
 	cam.fov = fov_deg
-	cam.near = 0.22
+	cam.near = 0.16
 	cam.far = far_dist
+	cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	cam.cull_mask &= ~(1 << 9) # Exclude layer 10 (mirror glass quads) from reflecting themselves
 	cam.current = true
 	vp.add_child(cam)
 
@@ -3189,6 +3202,7 @@ func _add_mirror_unit(
 	quad.mesh = qm
 	quad.position = glass_pos
 	quad.rotation_degrees = glass_rot_deg
+	quad.layers = 1 << 9 # Layer 10: visible to cockpit camera, excluded from mirror cameras
 	quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -3204,7 +3218,15 @@ func _add_mirror_unit(
 	_mirror_anchors.append(anchor)
 
 
-func _update_mirrors(delta: float) -> void:
+func _sync_mirror_cameras_interpolated() -> void:
+	if not is_occupied or use_third_person or _mirror_cameras.is_empty():
+		return
+	for i: int in range(_mirror_cameras.size()):
+		if is_instance_valid(_mirror_cameras[i]) and is_instance_valid(_mirror_anchors[i]):
+			_mirror_cameras[i].global_transform = _mirror_anchors[i].get_global_transform_interpolated()
+
+
+func _update_mirrors(_delta: float) -> void:
 	if _mirror_viewports.is_empty():
 		return
 	if not is_occupied or use_third_person:
@@ -3212,13 +3234,10 @@ func _update_mirrors(delta: float) -> void:
 			if vp.render_target_update_mode != SubViewport.UPDATE_DISABLED:
 				vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		return
-	_mirror_update_accum += delta
-	if _mirror_update_accum < 0.04:
-		return
-	_mirror_update_accum = 0.0
-	for i: int in range(_mirror_viewports.size()):
-		_mirror_cameras[i].global_transform = _mirror_anchors[i].global_transform
-		_mirror_viewports[i].render_target_update_mode = SubViewport.UPDATE_ONCE
+	for vp_on: SubViewport in _mirror_viewports:
+		if vp_on.render_target_update_mode != SubViewport.UPDATE_ALWAYS:
+			vp_on.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_sync_mirror_cameras_interpolated()
 
 
 func _build_dome_light() -> void:
@@ -3227,7 +3246,7 @@ func _build_dome_light() -> void:
 		return
 	var fixture: Node3D = Node3D.new()
 	fixture.name = "InteriorDomeLight"
-	fixture.position = Vector3(0.0, 1.005, 0.14)
+	fixture.position = car_spec.dome_light_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.0, 1.005, 0.14)
 	visuals.add_child(fixture)
 
 	var bezel_mat: StandardMaterial3D = StandardMaterial3D.new()

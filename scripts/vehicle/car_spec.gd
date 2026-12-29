@@ -73,12 +73,16 @@ extends Resource
 @export var cockpit_cam_pos: Vector3 = Vector3(-0.36, 0.84, -0.02)
 @export var steering_wheel_pos: Vector3 = Vector3(-0.36, 0.555, -0.35)
 @export var dashboard_cluster_pos: Vector3 = Vector3(-0.36, 0.625, -0.64)
-@export var radio_pos: Vector3 = Vector3(0.06, 0.50, -0.62)
-@export var handbrake_pos: Vector3 = Vector3(0.0, 0.28, -0.10)
-@export var glovebox_pos: Vector3 = Vector3(0.38, 0.45, -0.58)
-@export var charm_pos: Vector3 = Vector3(0.02, 0.96, -0.52)
-@export var dice_pos: Vector3 = Vector3(-0.08, 0.96, -0.52)
-@export var compass_pos: Vector3 = Vector3(-0.02, 0.72, -0.66)
+@export var radio_pos: Vector3 = Vector3(0.0, 0.545, -0.515)
+@export var radio_rot_x: float = -0.18
+@export var handbrake_pos: Vector3 = Vector3(0.0, 0.30, 0.06)
+@export var pbrake_led_pos: Vector3 = Vector3(-0.205, 0.530, -0.495)
+@export var glovebox_pos: Vector3 = Vector3(0.38, 0.43, -0.53)
+@export var charm_pos: Vector3 = Vector3(0.0, 0.98, -0.48)
+@export var dice_pos: Vector3 = Vector3(-0.07, 0.98, -0.48)
+@export var compass_pos: Vector3 = Vector3(0.18, 0.62, -0.62)
+@export var compass_rot_x: float = 0.34
+@export var dome_light_pos: Vector3 = Vector3(0.0, 1.005, 0.14)
 
 @export var seat_l_pos: Vector3 = Vector3(-0.42, 0.48, 0.08)
 @export var seat_r_pos: Vector3 = Vector3(0.54, 0.44, -0.26)
@@ -103,9 +107,13 @@ extends Resource
 
 @export var mirror_l_pos: Vector3 = Vector3(-0.18, 0.31, 0.14)
 @export var mirror_r_pos: Vector3 = Vector3(0.18, 0.31, 0.14)
+@export var mirror_l_cam_offset: Vector3 = Vector3(-0.085, 0.01, 0.065)
+@export var mirror_r_cam_offset: Vector3 = Vector3(0.085, 0.01, 0.065)
+@export var mirror_outward_yaw_deg: float = 13.0
 @export var mirror_l_rot_deg: Vector3 = Vector3(0.0, 12.0, 0.0)
 @export var mirror_r_rot_deg: Vector3 = Vector3(0.0, -12.0, 0.0)
 @export var rearview_mirror_pos: Vector3 = Vector3(0.0, 0.995, -0.50)
+@export var rearview_cam_pos: Vector3 = Vector3(0.0, 0.92, 2.28)
 
 @export var wiper_l_pos: Vector3 = Vector3(-0.34, 0.58, -0.84)
 @export var wiper_r_pos: Vector3 = Vector3(0.24, 0.58, -0.84)
@@ -190,12 +198,16 @@ static func create_spec(id: String) -> CarSpec:
 			s.cockpit_cam_pos = Vector3(-0.35, 0.78, -0.02)
 			s.steering_wheel_pos = Vector3(-0.35, 0.515, -0.34)
 			s.dashboard_cluster_pos = Vector3(-0.35, 0.535, -0.44)
-			s.radio_pos = Vector3(0.05, 0.46, -0.60)
-			s.handbrake_pos = Vector3(0.0, 0.24, -0.08)
-			s.glovebox_pos = Vector3(0.36, 0.41, -0.56)
+			s.radio_pos = Vector3(0.02, 0.596, -0.50)
+			s.radio_rot_x = 0.0
+			s.handbrake_pos = Vector3(0.0, 0.28, 0.06)
+			s.pbrake_led_pos = Vector3(-0.19, 0.50, -0.43)
+			s.glovebox_pos = Vector3(0.36, 0.43, -0.44)
 			s.charm_pos = Vector3(0.02, 0.89, -0.49)
 			s.dice_pos = Vector3(-0.08, 0.89, -0.49)
-			s.compass_pos = Vector3(-0.02, 0.67, -0.64)
+			s.compass_pos = Vector3(0.22, 0.578, -0.55)
+			s.compass_rot_x = 0.0
+			s.dome_light_pos = Vector3(0.0, 0.94, 0.12)
 
 			s.seat_l_pos = Vector3(-0.40, 0.42, 0.08)
 			s.seat_r_pos = Vector3(0.50, 0.40, -0.22)
@@ -220,9 +232,13 @@ static func create_spec(id: String) -> CarSpec:
 
 			s.mirror_l_pos = Vector3(-0.18, 0.31, 0.182)
 			s.mirror_r_pos = Vector3(0.18, 0.31, 0.182)
+			s.mirror_l_cam_offset = Vector3(-0.075, 0.01, 0.065)
+			s.mirror_r_cam_offset = Vector3(0.075, 0.01, 0.065)
+			s.mirror_outward_yaw_deg = 13.0
 			s.mirror_l_rot_deg = Vector3(0.0, 12.0, 0.0)
 			s.mirror_r_rot_deg = Vector3(0.0, -12.0, 0.0)
 			s.rearview_mirror_pos = Vector3(0.0, 0.92, -0.47)
+			s.rearview_cam_pos = Vector3(0.0, 0.86, 2.24)
 
 			s.wiper_l_pos = Vector3(-0.33, 0.53, -0.80)
 			s.wiper_r_pos = Vector3(0.23, 0.53, -0.80)
@@ -303,12 +319,16 @@ static func create_spec(id: String) -> CarSpec:
 			s.cockpit_cam_pos = Vector3(-0.33, 0.96, 0.06)
 			s.steering_wheel_pos = Vector3(-0.33, 0.66, -0.26)
 			s.dashboard_cluster_pos = Vector3(-0.33, 0.665, -0.35)
-			s.radio_pos = Vector3(0.04, 0.60, -0.50)
-			s.handbrake_pos = Vector3(0.0, 0.34, -0.02)
-			s.glovebox_pos = Vector3(0.34, 0.56, -0.47)
+			s.radio_pos = Vector3(0.02, 0.726, -0.43)
+			s.radio_rot_x = 0.0
+			s.handbrake_pos = Vector3(0.0, 0.36, 0.04)
+			s.pbrake_led_pos = Vector3(-0.18, 0.63, -0.34)
+			s.glovebox_pos = Vector3(0.34, 0.57, -0.35)
 			s.charm_pos = Vector3(0.02, 1.12, -0.38)
 			s.dice_pos = Vector3(-0.08, 1.12, -0.38)
-			s.compass_pos = Vector3(-0.02, 0.82, -0.53)
+			s.compass_pos = Vector3(0.22, 0.708, -0.46)
+			s.compass_rot_x = 0.0
+			s.dome_light_pos = Vector3(0.0, 1.16, 0.14)
 
 			s.seat_l_pos = Vector3(-0.38, 0.56, 0.14)
 			s.seat_r_pos = Vector3(0.48, 0.52, -0.14)
@@ -333,7 +353,11 @@ static func create_spec(id: String) -> CarSpec:
 
 			s.mirror_l_pos = Vector3(-0.18, 0.38, 0.182)
 			s.mirror_r_pos = Vector3(0.18, 0.38, 0.182)
+			s.mirror_l_cam_offset = Vector3(-0.075, 0.01, 0.065)
+			s.mirror_r_cam_offset = Vector3(0.075, 0.01, 0.065)
+			s.mirror_outward_yaw_deg = 13.0
 			s.rearview_mirror_pos = Vector3(0.0, 1.14, -0.36)
+			s.rearview_cam_pos = Vector3(0.0, 1.08, 1.86)
 
 			s.wiper_l_pos = Vector3(-0.30, 0.68, -0.66)
 			s.wiper_r_pos = Vector3(0.22, 0.68, -0.66)
