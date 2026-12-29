@@ -8,10 +8,47 @@ const AUDIO_OVERRIDE_RES_DIR: String = "res://assets/audio"
 const AUDIO_OVERRIDE_USER_DIR: String = "user://audio_overrides"
 const CUSTOM_TAPE_BASE_ID: int = 100
 const MIXTAPE94_TRACK_ID: int = 10
-const MIXTAPE94_TRACKS: Array[Dictionary] = [
-	{"path": "res://assets/audio/radio_custom/custom_01.mp3", "title": "Dönsen Bile - Ferdi Özbeğen"},
-	{"path": "res://assets/audio/radio_custom/custom_02.mp3", "title": "Küllenen Aşk - Cengiz Kurtoğlu"},
-	{"path": "res://assets/audio/radio_custom/custom_03.mp3", "title": "Müslüm Gürses - Seni Yazdım"}
+const FM_STATIONS: Array[Dictionary] = [
+	{
+		"id": 1,
+		"slug": "old_fm",
+		"name": "Old FM",
+		"tracks": [
+			{"path": "res://assets/audio/radio_custom/old_fm/01_donsen_bile.mp3", "title": "Dönsen Bile - Ferdi Özbeğen"},
+			{"path": "res://assets/audio/radio_custom/old_fm/02_kullenen_ask.mp3", "title": "Küllenen Aşk - Cengiz Kurtoğlu"},
+			{"path": "res://assets/audio/radio_custom/old_fm/03_seni_yazdim.mp3", "title": "Müslüm Gürses - Seni Yazdım"}
+		]
+	},
+	{
+		"id": 2,
+		"slug": "piyasa_fm",
+		"name": "Piyasa FM",
+		"tracks": [
+			{"path": "res://assets/audio/radio_custom/piyasa_fm/01_kavak_bakan_tss.mp3", "title": "KAVAK, BAKAN - TSS"},
+			{"path": "res://assets/audio/radio_custom/piyasa_fm/02_sacim_bozulur.mp3", "title": "SAÇIM BOZULUR - KAVAK"},
+			{"path": "res://assets/audio/radio_custom/piyasa_fm/03_sorma.mp3", "title": "Sorma - KAVAK"}
+		]
+	},
+	{
+		"id": 3,
+		"slug": "world_fm",
+		"name": "World FM",
+		"tracks": [
+			{"path": "res://assets/audio/radio_custom/world_fm/01_go_easy.mp3", "title": "Go Easy - Dua Lipa"},
+			{"path": "res://assets/audio/radio_custom/world_fm/02_despacito.mp3", "title": "Luis Fonsi - Despacito ft. Daddy Yankee"},
+			{"path": "res://assets/audio/radio_custom/world_fm/03_stressed_out.mp3", "title": "twenty one pilots - Stressed Out"}
+		]
+	},
+	{
+		"id": 4,
+		"slug": "yeni_fm",
+		"name": "Yeni FM",
+		"tracks": [
+			{"path": "res://assets/audio/radio_custom/yeni_fm/01_yaptiricaz_tirnaklarini.mp3", "title": "BLOK3 - YAPTIRICAZ TIRNAKLARINI"},
+			{"path": "res://assets/audio/radio_custom/yeni_fm/02_a_la_carte.mp3", "title": "Kleo & Segah & Motive - A La Carte"},
+			{"path": "res://assets/audio/radio_custom/yeni_fm/03_vurdum.mp3", "title": "Vurdum - Ati242"}
+		]
+	}
 ]
 
 signal radio_changed(label: String)
@@ -25,7 +62,7 @@ const DEFAULT_BUS_VOLUMES: Dictionary = {
 }
 
 var streams_ready: bool = false
-var radio_track: int = 0 # 0 = Off, 1..3 = custom Mixtape '94 tracks
+var radio_track: int = 0 # 0 = Off, 1..4 = FM stations (Old FM, Piyasa FM, World FM, Yeni FM)
 
 var _bus_volumes: Dictionary = {
 	"master": 0.85,
@@ -38,8 +75,9 @@ var _bus_volumes: Dictionary = {
 var _sfx_streams: Dictionary = {}
 var _radio_streams: Array[AudioStream] = []
 var _custom_tapes: Array[Dictionary] = [] # {"name": String, "stream": AudioStream}
+var _fm_stations: Array[Dictionary] = [] # [{"id": int, "name": String, "slug": String, "tracks": Array[Dictionary]}]
+var _station_track_indices: Array[int] = []
 var mixtape94_index: int = 0
-var _mixtape94_streams: Array[Dictionary] = [] # {"title": String, "stream": AudioStream}
 var _suppress_radio_finished: bool = false
 
 # Engine multi-layer continuous players (Vehicle bus)
@@ -151,7 +189,7 @@ func _ready() -> void:
 		_amb_oneshot_players.append(_make_player(-14.0, "Ambience"))
 
 	_build_all_streams()
-	_load_mixtape94_tracks()
+	_load_fm_stations()
 	reload_custom_tapes()
 	streams_ready = true
 
@@ -794,116 +832,90 @@ func update_weather_audio(weather_or_raining: Variant, is_occupied: bool) -> voi
 			_storm_wind_floor_db = -80.0
 
 
-func _load_mixtape94_tracks() -> int:
-	_mixtape94_streams.clear()
-	for entry: Dictionary in MIXTAPE94_TRACKS:
-		var path: String = str(entry["path"])
-		if not ResourceLoader.exists(path):
-			push_warning("Mixtape '94 track missing: %s" % path)
-			continue
-		var res: Resource = ResourceLoader.load(path)
-		if res is AudioStream:
-			var stream: AudioStream = (res as AudioStream).duplicate() as AudioStream
-			if stream is AudioStreamMP3:
-				(stream as AudioStreamMP3).loop = false
-			elif stream is AudioStreamOggVorbis:
-				(stream as AudioStreamOggVorbis).loop = false
-			_mixtape94_streams.append({
-				"title": str(entry["title"]),
-				"path": path,
-				"stream": stream
+func _load_fm_stations() -> int:
+	_fm_stations.clear()
+	_station_track_indices.clear()
+	var total_loaded: int = 0
+	for st: Dictionary in FM_STATIONS:
+		var loaded_tracks: Array[Dictionary] = []
+		var raw_tracks: Array = st["tracks"] as Array
+		for entry_v: Variant in raw_tracks:
+			var entry: Dictionary = entry_v as Dictionary
+			var path: String = str(entry["path"])
+			if not ResourceLoader.exists(path):
+				push_warning("FM station track missing: %s" % path)
+				continue
+			var res: Resource = ResourceLoader.load(path)
+			if res is AudioStream:
+				var stream: AudioStream = (res as AudioStream).duplicate() as AudioStream
+				if stream is AudioStreamMP3:
+					(stream as AudioStreamMP3).loop = false
+				elif stream is AudioStreamOggVorbis:
+					(stream as AudioStreamOggVorbis).loop = false
+				loaded_tracks.append({
+					"title": str(entry["title"]),
+					"path": path,
+					"stream": stream
+				})
+				total_loaded += 1
+		if not loaded_tracks.is_empty():
+			_fm_stations.append({
+				"id": _fm_stations.size() + 1,
+				"slug": str(st["slug"]),
+				"name": str(st["name"]),
+				"tracks": loaded_tracks
 			})
-	return _mixtape94_streams.size()
+			_station_track_indices.append(0)
+	return total_loaded
+
+
+func get_fm_station_count() -> int:
+	return _fm_stations.size()
+
+
+func get_current_station_name() -> String:
+	if radio_track < 1 or radio_track > _fm_stations.size():
+		return ""
+	return str((_fm_stations[radio_track - 1] as Dictionary)["name"])
+
+
+func get_current_track_title() -> String:
+	if radio_track < 1 or radio_track > _fm_stations.size():
+		return ""
+	var st_idx: int = radio_track - 1
+	var tracks: Array = (_fm_stations[st_idx] as Dictionary)["tracks"] as Array
+	if tracks.is_empty():
+		return ""
+	var t_idx: int = clampi(_station_track_indices[st_idx], 0, tracks.size() - 1)
+	return str((tracks[t_idx] as Dictionary)["title"])
+
+
+func get_station_track_count(station_id: int) -> int:
+	if station_id < 1 or station_id > _fm_stations.size():
+		return 0
+	return ((_fm_stations[station_id - 1] as Dictionary)["tracks"] as Array).size()
+
+
+func get_station_track_index(station_id: int) -> int:
+	if station_id < 1 or station_id > _fm_stations.size():
+		return 0
+	return _station_track_indices[station_id - 1]
 
 
 func is_mixtape94_active() -> bool:
-	return radio_track >= 1 and radio_track <= _mixtape94_streams.size()
+	return radio_track >= 1 and radio_track <= _fm_stations.size()
 
 
 func get_mixtape94_track_count() -> int:
-	return _mixtape94_streams.size()
+	return get_station_track_count(radio_track) if radio_track >= 1 else (get_station_track_count(1) if not _fm_stations.is_empty() else 0)
 
 
 func get_mixtape94_current_title() -> String:
-	if _mixtape94_streams.is_empty():
-		return ""
-	var idx: int = clampi(radio_track - 1 if radio_track >= 1 else mixtape94_index, 0, _mixtape94_streams.size() - 1)
-	return str((_mixtape94_streams[idx] as Dictionary)["title"])
+	return get_current_track_title()
 
 
-func _on_radio_stream_finished() -> void:
-	if _suppress_radio_finished or radio_track <= 0 or _mixtape94_streams.is_empty():
-		return
-	var next_id: int = (radio_track % _mixtape94_streams.size()) + 1
-	set_radio_track(next_id, false)
-	GameState.show_toast("♪ %s" % get_current_radio_label())
-
-
-func advance_mixtape94_track(play_click: bool = false) -> String:
-	if _mixtape94_streams.is_empty():
-		return "Off"
-	var next_id: int = 1 if radio_track <= 0 else (radio_track % _mixtape94_streams.size()) + 1
-	if play_click:
-		play_sfx("radio_click", -8.0, 1.06)
-	var lbl: String = set_radio_track(next_id, false)
-	if not play_click:
-		GameState.show_toast("♪ %s" % lbl)
-	return lbl
-
-
-func next_radio_track() -> String:
-	if _mixtape94_streams.is_empty():
-		return "Off"
-	if radio_track <= 0:
-		return set_radio_track(1, true)
-	var next_id: int = (radio_track % _mixtape94_streams.size()) + 1
-	return set_radio_track(next_id, true)
-
-
-func _get_playlist() -> Array[int]:
-	var playlist: Array[int] = [0]
-	var max_tracks: int = mini(_mixtape94_streams.size(), 2) if _is_audit_mode() else _mixtape94_streams.size()
-	for i: int in range(max_tracks):
-		playlist.append(i + 1)
-	return playlist
-
-
-func _get_stream_for_track(track_id: int) -> AudioStream:
-	if track_id >= 1 and track_id <= _mixtape94_streams.size():
-		return (_mixtape94_streams[track_id - 1] as Dictionary)["stream"] as AudioStream
-	return null
-
-
-func get_current_radio_label() -> String:
-	if radio_track >= 1 and radio_track <= _mixtape94_streams.size():
-		return "Mixtape '94 — %s" % str((_mixtape94_streams[radio_track - 1] as Dictionary)["title"])
-	return "Off"
-
-
-func set_radio_track(track_id: int, play_sfx_clicks: bool = false) -> String:
-	if track_id == MIXTAPE94_TRACK_ID:
-		track_id = 1
-	var prev_track: int = radio_track
-	if track_id <= 0 or _get_stream_for_track(track_id) == null:
-		radio_track = 0
-		_suppress_radio_finished = true
-		_radio_player.stop()
-		if _car_radio_3d != null and is_instance_valid(_car_radio_3d):
-			_car_radio_3d.stop()
-		_suppress_radio_finished = false
-		if play_sfx_clicks and prev_track != 0:
-			play_sfx("cassette_eject", -7.5, 1.0)
-		radio_changed.emit("Off")
-		return "Radio Off"
-
-	radio_track = track_id
-	mixtape94_index = track_id - 1
+func _start_active_radio_stream(stream: AudioStream) -> void:
 	_target_radio_db = -7.0
-	var stream: AudioStream = _get_stream_for_track(radio_track)
-	if play_sfx_clicks:
-		play_sfx("cassette_insert", -7.5, 1.0)
-		play_sfx("radio_tune_static", -12.0, randf_range(0.92, 1.08))
-
 	_suppress_radio_finished = true
 	_radio_player.stop()
 	if _car_radio_3d != null and is_instance_valid(_car_radio_3d):
@@ -923,6 +935,100 @@ func set_radio_track(track_id: int, play_sfx_clicks: bool = false) -> String:
 		_radio_player.stream = stream
 		_radio_player.volume_db = _target_radio_db
 		_radio_player.play()
+
+
+func _on_radio_stream_finished() -> void:
+	if _suppress_radio_finished or radio_track < 1 or radio_track > _fm_stations.size():
+		return
+	var st_idx: int = radio_track - 1
+	var tracks: Array = (_fm_stations[st_idx] as Dictionary)["tracks"] as Array
+	if tracks.is_empty():
+		return
+	_station_track_indices[st_idx] = (_station_track_indices[st_idx] + 1) % tracks.size()
+	mixtape94_index = _station_track_indices[st_idx]
+	var stream: AudioStream = _get_stream_for_track(radio_track)
+	if stream != null:
+		_start_active_radio_stream(stream)
+	var lbl: String = get_current_radio_label()
+	radio_changed.emit(lbl)
+	GameState.show_toast("♪ %s" % lbl)
+
+
+func advance_mixtape94_track(play_click: bool = false) -> String:
+	if radio_track < 1 or radio_track > _fm_stations.size():
+		return ""
+	var st_idx: int = radio_track - 1
+	var tracks: Array = (_fm_stations[st_idx] as Dictionary)["tracks"] as Array
+	if tracks.is_empty():
+		return ""
+	_station_track_indices[st_idx] = (_station_track_indices[st_idx] + 1) % tracks.size()
+	mixtape94_index = _station_track_indices[st_idx]
+	if play_click:
+		play_sfx("radio_click", -8.5, 1.12)
+	var stream: AudioStream = _get_stream_for_track(radio_track)
+	if stream != null:
+		_start_active_radio_stream(stream)
+	var lbl: String = get_current_radio_label()
+	radio_changed.emit(lbl)
+	if not play_click:
+		GameState.show_toast("♪ %s" % lbl)
+	return lbl
+
+
+func next_radio_track() -> String:
+	if radio_track <= 0 or radio_track > _fm_stations.size():
+		return ""
+	return advance_mixtape94_track(true)
+
+
+func _get_playlist() -> Array[int]:
+	var playlist: Array[int] = [0]
+	var max_stations: int = mini(_fm_stations.size(), 2) if _is_audit_mode() else _fm_stations.size()
+	for i: int in range(max_stations):
+		playlist.append(i + 1)
+	return playlist
+
+
+func _get_stream_for_track(station_id: int) -> AudioStream:
+	if station_id >= 1 and station_id <= _fm_stations.size():
+		var st_idx: int = station_id - 1
+		var tracks: Array = (_fm_stations[st_idx] as Dictionary)["tracks"] as Array
+		if tracks.is_empty():
+			return null
+		var t_idx: int = clampi(_station_track_indices[st_idx], 0, tracks.size() - 1)
+		return (tracks[t_idx] as Dictionary)["stream"] as AudioStream
+	return null
+
+
+func get_current_radio_label() -> String:
+	if radio_track >= 1 and radio_track <= _fm_stations.size():
+		return "%s — %s" % [get_current_station_name(), get_current_track_title()]
+	return "Off"
+
+
+func set_radio_track(station_id: int, play_sfx_clicks: bool = false) -> String:
+	if station_id == MIXTAPE94_TRACK_ID:
+		station_id = 1
+	var prev_track: int = radio_track
+	if station_id <= 0 or _get_stream_for_track(station_id) == null:
+		radio_track = 0
+		_suppress_radio_finished = true
+		_radio_player.stop()
+		if _car_radio_3d != null and is_instance_valid(_car_radio_3d):
+			_car_radio_3d.stop()
+		_suppress_radio_finished = false
+		if play_sfx_clicks and prev_track != 0:
+			play_sfx("radio_click", -8.0, 0.86)
+		radio_changed.emit("Off")
+		return "Radio Off"
+
+	radio_track = station_id
+	mixtape94_index = _station_track_indices[station_id - 1]
+	var stream: AudioStream = _get_stream_for_track(radio_track)
+	if play_sfx_clicks:
+		play_sfx("radio_click", -7.5, 1.04)
+
+	_start_active_radio_stream(stream)
 	var lbl: String = get_current_radio_label()
 	radio_changed.emit(lbl)
 	return lbl

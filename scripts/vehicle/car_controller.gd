@@ -249,6 +249,7 @@ var _cockpit_highlight_mat: StandardMaterial3D = null
 var _pbrake_warn_cd: float = 0.0
 var _offroad_hint_cd: float = 0.0
 var _radio_lcd_mat: StandardMaterial3D = null
+var _radio_lcd_label: Label3D = null
 var _interact_radio: InteractablePart = null
 var _radio_shape: CollisionShape3D = null
 var _car_radio_3d: AudioStreamPlayer3D = null
@@ -352,6 +353,9 @@ func _ready() -> void:
 		GameState.sticker_pack_changed.connect(_apply_sticker_pack)
 	if not GameState.car_dirt_changed.is_connected(set_dirt_level):
 		GameState.car_dirt_changed.connect(set_dirt_level)
+	if not AudioManager.radio_changed.is_connected(_update_radio_lcd):
+		AudioManager.radio_changed.connect(_update_radio_lcd)
+	_update_radio_lcd(AudioManager.get_current_radio_label())
 	_apply_headlights()
 	_recalculate_cargo_load()
 	_chase_pivot.top_level = true
@@ -364,6 +368,8 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if RenderingServer.frame_pre_draw.is_connected(_sync_mirror_cameras_interpolated):
 		RenderingServer.frame_pre_draw.disconnect(_sync_mirror_cameras_interpolated)
+	if AudioManager.radio_changed.is_connected(_update_radio_lcd):
+		AudioManager.radio_changed.disconnect(_update_radio_lcd)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -398,8 +404,10 @@ func _unhandled_input(event: InputEvent) -> void:
 					get_viewport().set_input_as_handled()
 					return
 			if mb.pressed and mb.button_index == MOUSE_BUTTON_RIGHT and _cockpit_target != null and _cockpit_target.part_action == "cycle_radio":
-				var next_lbl: String = AudioManager.next_radio_track()
-				GameState.show_toast("♪ %s" % next_lbl)
+				if AudioManager.radio_track != 0:
+					var next_lbl: String = AudioManager.next_radio_track()
+					if not next_lbl.is_empty():
+						GameState.show_toast("♪ %s" % next_lbl)
 				get_viewport().set_input_as_handled()
 				return
 			if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and _cockpit_target != null:
@@ -438,8 +446,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		GameState.show_toast(track_label)
 		get_viewport().set_input_as_handled()
 	elif event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo and (event as InputEventKey).keycode == KEY_PERIOD:
-		var next_track_label: String = AudioManager.next_radio_track()
-		GameState.show_toast("♪ %s" % next_track_label)
+		if AudioManager.radio_track != 0:
+			var next_track_label: String = AudioManager.next_radio_track()
+			if not next_track_label.is_empty():
+				GameState.show_toast("♪ %s" % next_track_label)
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("toggle_wipers"):
 		wipers_on = not wipers_on
@@ -1604,13 +1614,9 @@ func get_part_prompt(action: String) -> String:
 				return "[Left Click] Release Handbrake (ON)" if parking_brake_engaged else "[Left Click] Pull Handbrake (OFF)"
 			return "[E / LMB] Release Handbrake (ON)" if parking_brake_engaged else "[E / LMB] Pull Handbrake (OFF)"
 		"cycle_radio":
-			if AudioManager.radio_track != 0:
-				if is_occupied:
-					return "[LMB / M] Radio: %s | [RMB / .] Next Track" % AudioManager.get_current_radio_label()
-				return "[E / LMB] Radio: %s | [.] Next Track" % AudioManager.get_current_radio_label()
-			if is_occupied:
-				return "[LMB / M] Radio: Off"
-			return "[E / LMB] Radio: Off"
+			if AudioManager.radio_track == 0:
+				return "[LMB] Turn On Radio"
+			return "[LMB] Switch FM Station | [RMB] Next Track"
 		"driver_window_switch":
 			return "Driver Window [LMB: Down | RMB: Up]"
 		"install_upgrade":
@@ -2770,6 +2776,20 @@ func _build_dashboard_radio() -> void:
 	lcd.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	deck.add_child(lcd)
 
+	_radio_lcd_label = Label3D.new()
+	_radio_lcd_label.name = "RadioLCDText"
+	_radio_lcd_label.position = Vector3(0.0, 0.016, 0.0305)
+	_radio_lcd_label.pixel_size = 0.00042
+	_radio_lcd_label.font_size = 15
+	_radio_lcd_label.line_spacing = -2.0
+	_radio_lcd_label.outline_size = 0
+	_radio_lcd_label.shaded = false
+	_radio_lcd_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_radio_lcd_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_radio_lcd_label.modulate = Color(0.12, 0.09, 0.03, 0.35)
+	_radio_lcd_label.text = "RADIO OFF"
+	deck.add_child(_radio_lcd_label)
+
 	for kx: float in [-0.076, 0.076]:
 		var knob: MeshInstance3D = MeshInstance3D.new()
 		var km: CylinderMesh = CylinderMesh.new()
@@ -2814,6 +2834,21 @@ func _setup_vehicle_3d_audio() -> void:
 	add_child(_car_engine_3d)
 	if car_spec_id == "wagon" or GameState.get_active_vehicle() == self:
 		_bind_vehicle_audio_to_manager()
+
+
+func _update_radio_lcd(_label_text: String = "") -> void:
+	if _radio_lcd_label == null:
+		return
+	if AudioManager.radio_track <= 0:
+		_radio_lcd_label.text = "RADIO OFF"
+		_radio_lcd_label.modulate = Color(0.12, 0.09, 0.03, 0.35)
+		return
+	var st_name: String = AudioManager.get_current_station_name().to_upper()
+	var tr_title: String = AudioManager.get_current_track_title()
+	if tr_title.length() > 18:
+		tr_title = tr_title.substr(0, 17) + "…"
+	_radio_lcd_label.text = "%s\n%s" % [st_name, tr_title]
+	_radio_lcd_label.modulate = Color(0.08, 0.06, 0.02, 0.96)
 
 
 func _bind_vehicle_audio_to_manager() -> void:
