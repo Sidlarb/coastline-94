@@ -1,7 +1,9 @@
 class_name ConvoyNetManager
 extends Node
 
-## Persistent peer-to-peer Online Convoy manager (2-4 players, Host-relayed ENet UDP).
+## Persistent Online Convoy manager (2-4 players) supporting BOTH:
+##   1. Direct ENet UDP (LAN / Tailscale / Radmin VPN)
+##   2. Steam Lobby + Valve SDR via GodotSteam 4.24 SteamMultiplayerPeer (AppID 480 Spacewar)
 ## Attaches directly to SceneTree.root via ConvoyNetManager.get_or_create(tree) so it
 ## survives route/seed scene reloads with zero project.godot autoload edits.
 
@@ -12,6 +14,7 @@ const REMOTE_PLAYER_SCRIPT: Script = preload("res://scripts/net/remote_player_pr
 
 const PREFS_PATH: String = "user://coastline94_net.json"
 const DEFAULT_PORT: int = 24594
+const STEAM_APP_ID: int = 480
 const MAX_PLAYERS: int = 4
 const SEND_INTERVAL_MOVING: float = 0.05   # 20 Hz
 const SEND_INTERVAL_IDLE: float = 0.25     # 4 Hz
@@ -32,6 +35,17 @@ var _last_sync_tod: float = -999.0
 var _last_sync_weather: String = ""
 var _last_local_pos: Vector3 = Vector3.ZERO
 var _joining_in_progress: bool = false
+
+var _steam_initialized: bool = false
+var _steam_running: bool = false
+var _steam_id: int = 0
+var _steam_persona_name: String = ""
+var _steam_error_msg: String = ""
+var _steam_lobby_id: int = 0
+var _steam_signals_connected: bool = false
+var _steam_pending_action: String = "" # "", "host", "join"
+var _steam_pending_lobby_id: int = 0
+var _pending_cli_lobby_id: int = 0
 
 var _proxy_root: Node3D = null
 var _attached_world: Node = null
@@ -72,12 +86,14 @@ func _ready() -> void:
 
 	_connect_multiplayer_signals()
 	_build_hud_pill()
+	_check_cli_lobby_arg()
 	_refresh_hud_pill()
 
 
 func _exit_tree() -> void:
 	_disconnect_multiplayer_signals()
 	disconnect_convoy()
+	_disconnect_steam_signals()
 
 
 func _connect_multiplayer_signals() -> void:
@@ -110,6 +126,251 @@ func _disconnect_multiplayer_signals() -> void:
 		mp.connection_failed.disconnect(_on_connection_failed)
 	if mp.server_disconnected.is_connected(_on_server_disconnected):
 		mp.server_disconnected.disconnect(_on_server_disconnected)
+
+
+func _check_cli_lobby_arg() -> void:
+	if GameState._is_audit_mode():
+		return
+	var all_args: PackedStringArray = PackedStringArray()
+	all_args.append_array(OS.get_cmdline_args())
+	all_args.append_array(OS.get_cmdline_user_args())
+	for i: int in range(all_args.size() - 1):
+		if all_args[i] == "+connect_lobby" and all_args[i + 1].is_valid_int():
+			var lid: int = int(all_args[i + 1])
+			if lid > 0:
+				_pending_cli_lobby_id = lid
+				_ensure_steam_initialized()
+				return
+
+
+func _ensure_steam_initialized() -> bool:
+	if GameState._is_audit_mode():
+		_steam_error_msg = "Disabled in audit mode."
+		return false
+	if not Engine.has_singleton("Steam") or not ClassDB.class_exists("SteamMultiplayerPeer"):
+		_steam_running = false
+		_steam_error_msg = "GodotSteam extension not installed."
+		return false
+	if _steam_initialized:
+		return true
+
+	var st: Object = Engine.get_singleton("Steam")
+	var running_now: bool = bool(st.call("isSteamRunning"))
+	_steam_running = running_now
+	if not running_now:
+		_steam_error_msg = "Steam client is not running."
+		return false
+
+	# Never call restartAppIfNecessary — allow launching directly from Godot/desktop.
+	var res: Dictionary = st.call("steamInitEx", STEAM_APP_ID, false) as Dictionary
+	var status: int = int(res.get("status", -1))
+	if status != 0:
+		_steam_error_msg = str(res.get("verbal", "Steam init failed (%d)" % status))
+		return false
+
+	_steam_initialized = true
+	_steam_running = true
+	_steam_error_msg = ""
+	_steam_id = int(st.call("getSteamID"))
+	_steam_persona_name = _sanitize_name(str(st.call("getPersonaName")))
+	if st.has_method("initRelayNetworkAccess"):
+		st.call("initRelayNetworkAccess")
+	_connect_steam_signals()
+
+	if _pending_cli_lobby_id > 0:
+		var auto_lid: int = _pending_cli_lobby_id
+		_pending_cli_lobby_id = 0
+		call_deferred("join_steam_lobby", _steam_persona_name, str(auto_lid))
+	return true
+
+
+func _connect_steam_signals() -> void:
+	if _steam_signals_connected or not Engine.has_singleton("Steam"):
+		return
+	var st: Object = Engine.get_singleton("Steam")
+	if st.has_signal("lobby_created") and not st.is_connected("lobby_created", _on_steam_lobby_created):
+		st.connect("lobby_created", _on_steam_lobby_created)
+	if st.has_signal("lobby_joined") and not st.is_connected("lobby_joined", _on_steam_lobby_joined):
+		st.connect("lobby_joined", _on_steam_lobby_joined)
+	if st.has_signal("lobby_chat_update") and not st.is_connected("lobby_chat_update", _on_steam_lobby_chat_update):
+		st.connect("lobby_chat_update", _on_steam_lobby_chat_update)
+	if st.has_signal("join_requested") and not st.is_connected("join_requested", _on_steam_join_requested):
+		st.connect("join_requested", _on_steam_join_requested)
+	_steam_signals_connected = true
+
+
+func _disconnect_steam_signals() -> void:
+	if not _steam_signals_connected or not Engine.has_singleton("Steam"):
+		return
+	var st: Object = Engine.get_singleton("Steam")
+	if st.has_signal("lobby_created") and st.is_connected("lobby_created", _on_steam_lobby_created):
+		st.disconnect("lobby_created", _on_steam_lobby_created)
+	if st.has_signal("lobby_joined") and st.is_connected("lobby_joined", _on_steam_lobby_joined):
+		st.disconnect("lobby_joined", _on_steam_lobby_joined)
+	if st.has_signal("lobby_chat_update") and st.is_connected("lobby_chat_update", _on_steam_lobby_chat_update):
+		st.disconnect("lobby_chat_update", _on_steam_lobby_chat_update)
+	if st.has_signal("join_requested") and st.is_connected("join_requested", _on_steam_join_requested):
+		st.disconnect("join_requested", _on_steam_join_requested)
+	_steam_signals_connected = false
+
+
+func get_steam_status() -> Dictionary:
+	var installed: bool = Engine.has_singleton("Steam") and ClassDB.class_exists("SteamMultiplayerPeer")
+	var running: bool = _steam_running
+	var err_msg: String = _steam_error_msg
+	if not installed:
+		running = false
+		err_msg = "GodotSteam extension not installed."
+	elif not GameState._is_audit_mode() and not _steam_initialized:
+		var st: Object = Engine.get_singleton("Steam")
+		running = bool(st.call("isSteamRunning"))
+		err_msg = "" if running else "Steam client is not running."
+	elif GameState._is_audit_mode():
+		running = false
+		err_msg = "Disabled in audit mode."
+	return {
+		"installed": installed,
+		"running": running,
+		"app_id": STEAM_APP_ID,
+		"steam_id": _steam_id,
+		"persona_name": _steam_persona_name,
+		"error_msg": err_msg
+	}
+
+
+func host_steam_lobby(player_name: String) -> Dictionary:
+	disconnect_convoy()
+	if not _ensure_steam_initialized():
+		return {"ok": false, "msg": _steam_error_msg, "lobby_id": ""}
+	var clean_name: String = _sanitize_name(player_name)
+	if clean_name == "Driver" and not _steam_persona_name.is_empty():
+		clean_name = _steam_persona_name
+	_local_player_name = clean_name
+	save_net_prefs(_local_player_name, _last_address, _last_port)
+
+	var st: Object = Engine.get_singleton("Steam")
+	var lobby_type: int = int(st.get("LOBBY_TYPE_FRIENDS_ONLY"))
+	_steam_pending_action = "host"
+	_steam_pending_lobby_id = 0
+	st.call("createLobby", lobby_type, MAX_PLAYERS)
+	GameState.show_toast("Creating Steam Friends lobby (AppID %d)..." % STEAM_APP_ID)
+	return {"ok": true, "msg": "Creating Steam lobby...", "lobby_id": ""}
+
+
+func join_steam_lobby(player_name: String, lobby_id_str: String) -> Dictionary:
+	var clean_id: String = lobby_id_str.strip_edges()
+	if not clean_id.is_valid_int():
+		return {"ok": false, "msg": "Enter a valid numeric Steam Lobby ID.", "lobby_id": ""}
+	var lobby_id: int = int(clean_id)
+	if lobby_id <= 0:
+		return {"ok": false, "msg": "Invalid Steam Lobby ID.", "lobby_id": ""}
+
+	disconnect_convoy()
+	if not _ensure_steam_initialized():
+		return {"ok": false, "msg": _steam_error_msg, "lobby_id": ""}
+	var clean_name: String = _sanitize_name(player_name)
+	if clean_name == "Driver" and not _steam_persona_name.is_empty():
+		clean_name = _steam_persona_name
+	_local_player_name = clean_name
+	save_net_prefs(_local_player_name, _last_address, _last_port)
+
+	_steam_pending_action = "join"
+	_steam_pending_lobby_id = lobby_id
+	_joining_in_progress = true
+	Engine.get_singleton("Steam").call("joinLobby", lobby_id)
+	GameState.show_toast("Joining Steam lobby %d..." % lobby_id)
+	return {"ok": true, "msg": "Joining Steam lobby %d..." % lobby_id, "lobby_id": str(lobby_id)}
+
+
+func invite_steam_friend() -> bool:
+	if not _steam_initialized or _steam_lobby_id <= 0 or not Engine.has_singleton("Steam"):
+		return false
+	Engine.get_singleton("Steam").call("activateGameOverlayInviteDialog", _steam_lobby_id)
+	return true
+
+
+func get_steam_lobby_id() -> String:
+	return str(_steam_lobby_id) if _steam_lobby_id > 0 else ""
+
+
+func _on_steam_lobby_created(connect_result: int, lobby_id: int) -> void:
+	if _steam_pending_action != "host":
+		return
+	_steam_pending_action = ""
+	if connect_result != 1 or lobby_id <= 0:
+		GameState.show_toast("Steam lobby creation failed (code %d)." % connect_result)
+		_refresh_hud_pill()
+		return
+
+	var st: Object = Engine.get_singleton("Steam")
+	_steam_lobby_id = lobby_id
+	st.call("setLobbyData", lobby_id, "game", "coastline94")
+	st.call("setLobbyData", lobby_id, "host_name", _local_player_name)
+	st.call("setLobbyData", lobby_id, "expedition_id", GameState.expedition_id)
+	st.call("setLobbyData", lobby_id, "world_seed", str(GameState.world_seed))
+
+	var err: int = int(_transport.call("host_steam_lobby_peer", lobby_id))
+	if err != OK:
+		st.call("leaveLobby", lobby_id)
+		_steam_lobby_id = 0
+		GameState.show_toast("SteamMultiplayerPeer host failed (err %d)." % err)
+		return
+
+	multiplayer.multiplayer_peer = _transport.call("get_peer") as MultiplayerPeer
+	_joining_in_progress = false
+	_seq = 0
+	_send_accum = 0.0
+	_world_sync_accum = 0.0
+	_last_sync_tod = -999.0
+	_last_sync_weather = ""
+	_ensure_proxy_root()
+	_set_world_traffic_suppressed(true)
+	_refresh_hud_pill()
+	GameState.show_toast("Steam lobby ready! ID: %d (Invite via Steam Overlay)" % lobby_id)
+
+
+func _on_steam_lobby_joined(lobby_id: int, _permissions: int, _locked: bool, response: int) -> void:
+	# Steam also fires lobby_joined for the host immediately after createLobby.
+	if is_host() and _steam_lobby_id == lobby_id:
+		return
+	_steam_pending_action = ""
+	_steam_pending_lobby_id = 0
+
+	var st: Object = Engine.get_singleton("Steam")
+	var ok_code: int = int(st.get("CHAT_ROOM_ENTER_RESPONSE_SUCCESS"))
+	if response != ok_code or lobby_id <= 0:
+		_joining_in_progress = false
+		GameState.show_toast("Could not join Steam lobby (code %d)." % response)
+		_refresh_hud_pill()
+		return
+
+	_steam_lobby_id = lobby_id
+	var err: int = int(_transport.call("join_steam_lobby_peer", lobby_id))
+	if err != OK:
+		st.call("leaveLobby", lobby_id)
+		_steam_lobby_id = 0
+		_joining_in_progress = false
+		GameState.show_toast("SteamMultiplayerPeer connect failed (err %d)." % err)
+		return
+
+	multiplayer.multiplayer_peer = _transport.call("get_peer") as MultiplayerPeer
+	_joining_in_progress = true
+	_seq = 0
+	_send_accum = 0.0
+	_ensure_proxy_root()
+	_refresh_hud_pill()
+	GameState.show_toast("Connecting to Steam lobby %d via Valve SDR..." % lobby_id)
+
+
+func _on_steam_lobby_chat_update(_lobby_id: int, _changed_id: int, _making_change_id: int, _chat_state: int) -> void:
+	_refresh_hud_pill()
+
+
+func _on_steam_join_requested(lobby_id: int, _steam_id_from: int) -> void:
+	if lobby_id <= 0:
+		return
+	var name_to_use: String = _steam_persona_name if not _steam_persona_name.is_empty() else _local_player_name
+	join_steam_lobby(name_to_use, str(lobby_id))
 
 
 func host_convoy(player_name: String, port: int = DEFAULT_PORT) -> Dictionary:
@@ -165,6 +426,10 @@ func join_convoy(player_name: String, address: String, port: int = DEFAULT_PORT)
 func disconnect_convoy() -> void:
 	var was_active: bool = is_online()
 	_joining_in_progress = false
+	_steam_pending_action = ""
+	_steam_pending_lobby_id = 0
+	var old_lobby: int = _steam_lobby_id
+	_steam_lobby_id = 0
 	_clear_all_proxies()
 	_peer_names.clear()
 	_last_peer_states.clear()
@@ -175,6 +440,8 @@ func disconnect_convoy() -> void:
 		multiplayer.multiplayer_peer = null
 	if _transport != null:
 		_transport.call("close")
+	if old_lobby > 0 and _steam_initialized and Engine.has_singleton("Steam"):
+		Engine.get_singleton("Steam").call("leaveLobby", old_lobby)
 
 	if was_active:
 		_set_world_traffic_suppressed(false)
@@ -193,6 +460,7 @@ func is_host() -> bool:
 func get_status_summary() -> Dictionary:
 	var active: bool = is_online()
 	var host_flag: bool = is_host()
+	var mode_str: String = str(_transport.call("get_mode")) if _transport != null else "enet"
 	var peers_out: Array[Dictionary] = []
 	var avg_rtt: int = 0
 	var local_ref: Vector3 = _get_local_reference_pos()
@@ -232,6 +500,8 @@ func get_status_summary() -> Dictionary:
 	return {
 		"active": active,
 		"is_host": host_flag,
+		"transport_mode": mode_str,
+		"lobby_id": get_steam_lobby_id(),
 		"peer_count": peer_count,
 		"max_players": MAX_PLAYERS,
 		"rtt_ms": avg_rtt,
@@ -361,6 +631,9 @@ func save_net_prefs(player_name: String, address: String, port: int) -> void:
 
 
 func _process(delta: float) -> void:
+	if _steam_initialized and Engine.has_singleton("Steam"):
+		Engine.get_singleton("Steam").call("run_callbacks")
+
 	if not is_online():
 		return
 
@@ -521,7 +794,6 @@ func rx_bump_impulse(impulse: Vector3) -> void:
 func _on_proxy_bump_detected(target_peer_id: int, impulse: Vector3) -> void:
 	if not is_online():
 		return
-	# Apply gentle local deflection away from the remote car
 	var local_car: RigidBody3D = GameState.get_active_vehicle() as RigidBody3D
 	if is_instance_valid(local_car):
 		var local_imp: Vector3 = impulse * 0.45
@@ -531,7 +803,6 @@ func _on_proxy_bump_detected(target_peer_id: int, impulse: Vector3) -> void:
 			local_imp = local_imp.normalized() * MAX_BUMP_DELTA_V * safe_mass
 		local_car.sleeping = false
 		local_car.apply_central_impulse(local_imp)
-	# Notify the friend with opposite safe impulse
 	rx_bump_impulse.rpc_id(target_peer_id, -impulse * 0.65)
 
 
@@ -561,14 +832,21 @@ func _on_connected_to_server() -> void:
 	_joining_in_progress = false
 	_set_world_traffic_suppressed(true)
 	rx_hello.rpc_id(1, _local_player_name)
-	GameState.show_toast("Joined convoy at %s:%d!" % [_last_address, _last_port])
+	if _steam_lobby_id > 0:
+		GameState.show_toast("Joined Steam convoy (Valve SDR)!")
+	else:
+		GameState.show_toast("Joined convoy at %s:%d!" % [_last_address, _last_port])
 	_refresh_hud_pill()
 
 
 func _on_connection_failed() -> void:
 	_joining_in_progress = false
+	var was_steam: bool = _steam_lobby_id > 0
 	disconnect_convoy()
-	GameState.show_toast("Could not connect to %s:%d." % [_last_address, _last_port])
+	if was_steam:
+		GameState.show_toast("Could not connect to Steam lobby host.")
+	else:
+		GameState.show_toast("Could not connect to %s:%d." % [_last_address, _last_port])
 
 
 func _on_server_disconnected() -> void:
@@ -837,7 +1115,7 @@ func _build_hud_pill() -> void:
 	_hud_panel.anchor_right = 1.0
 	_hud_panel.anchor_top = 0.0
 	_hud_panel.anchor_bottom = 0.0
-	_hud_panel.offset_left = -316.0
+	_hud_panel.offset_left = -336.0
 	_hud_panel.offset_right = -16.0
 	_hud_panel.offset_top = 14.0
 	_hud_panel.offset_bottom = 68.0
@@ -885,7 +1163,10 @@ func _refresh_hud_pill() -> void:
 	var rtt: int = int(s["rtt_ms"])
 	var peer_count: int = int(s["peer_count"])
 	var max_p: int = int(s["max_players"])
-	_hud_title_lbl.text = "CONVOY (%d/%d) • %d ms • %.1f KB/s" % [peer_count, max_p, rtt, total_kbs]
+	var is_steam: bool = str(s["transport_mode"]) == "steam"
+	var tag: String = "STEAM CONVOY" if is_steam else "CONVOY"
+	var ping_str: String = ("SDR" if (is_steam and rtt == 0) else ("%d ms" % rtt))
+	_hud_title_lbl.text = "%s (%d/%d) • %s • %.1f KB/s" % [tag, peer_count, max_p, ping_str, total_kbs]
 
 	var peers_arr: Array = s["peers"] as Array
 	if peers_arr.is_empty():

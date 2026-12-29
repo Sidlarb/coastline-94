@@ -22,6 +22,18 @@ var _btn_disconnect: Button = null
 var _convoy_timer: Timer = null
 var _convoy_feedback: String = ""
 var _convoy_prefs_loaded: bool = false
+var _convoy_mode: String = "steam"
+var _convoy_mode_init: bool = false
+var _btn_mode_steam: Button = null
+var _btn_mode_enet: Button = null
+var _steam_box: VBoxContainer = null
+var _enet_box: VBoxContainer = null
+var _steam_state_label: Label = null
+var _btn_host_steam: Button = null
+var _btn_invite_steam: Button = null
+var _edit_lobby_id: LineEdit = null
+var _btn_copy_lobby: Button = null
+var _btn_join_steam: Button = null
 var _subtitle_label: Label = null
 var _status_label: Label = null
 var _btn_load: Button = null
@@ -178,6 +190,14 @@ func show_convoy_panel() -> void:
 	if _convoy_panel != null:
 		_convoy_panel.visible = true
 	_convoy_feedback = ""
+	var mgr: Node = _get_convoy_manager(not GameState._is_audit_mode())
+	if not _convoy_mode_init:
+		_convoy_mode_init = true
+		if mgr != null and mgr.has_method("get_steam_status"):
+			var st_s: Dictionary = mgr.call("get_steam_status") as Dictionary
+			_convoy_mode = "steam" if bool(st_s.get("installed", false)) else "enet"
+		else:
+			_convoy_mode = "enet"
 	if not _convoy_prefs_loaded:
 		_load_convoy_prefs_into_fields()
 	_sync_convoy_panel()
@@ -533,6 +553,26 @@ func _build_ui() -> void:
 	convoy_hdr.add_theme_color_override("font_color", Color(0.96, 0.86, 0.62))
 	_convoy_panel.add_child(convoy_hdr)
 
+	var mode_row: HBoxContainer = HBoxContainer.new()
+	mode_row.add_theme_constant_override("separation", 8)
+	_convoy_panel.add_child(mode_row)
+
+	_btn_mode_steam = _make_menu_button("Steam Lobby (No VPN)", true)
+	_btn_mode_steam.name = "BtnModeSteam"
+	_btn_mode_steam.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_mode_steam.custom_minimum_size = Vector2(0.0, 34.0)
+	_btn_mode_steam.add_theme_font_size_override("font_size", 13)
+	_btn_mode_steam.pressed.connect(_set_convoy_mode.bind("steam"))
+	mode_row.add_child(_btn_mode_steam)
+
+	_btn_mode_enet = _make_menu_button("Direct IP / LAN", false)
+	_btn_mode_enet.name = "BtnModeEnet"
+	_btn_mode_enet.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_mode_enet.custom_minimum_size = Vector2(0.0, 34.0)
+	_btn_mode_enet.add_theme_font_size_override("font_size", 13)
+	_btn_mode_enet.pressed.connect(_set_convoy_mode.bind("enet"))
+	mode_row.add_child(_btn_mode_enet)
+
 	var name_lbl: Label = Label.new()
 	name_lbl.text = "Player Name"
 	name_lbl.add_theme_font_size_override("font_size", 12)
@@ -542,9 +582,81 @@ func _build_ui() -> void:
 	_edit_player_name = _make_line_edit("EditPlayerName", "Driver", "Driver")
 	_convoy_panel.add_child(_edit_player_name)
 
+	# --- STEAM LOBBY TAB (AppID 480, Valve SDR) ---
+	_steam_box = VBoxContainer.new()
+	_steam_box.name = "SteamConvoyBox"
+	_steam_box.add_theme_constant_override("separation", 7)
+	_convoy_panel.add_child(_steam_box)
+
+	_steam_state_label = Label.new()
+	_steam_state_label.name = "SteamStateLabel"
+	_steam_state_label.text = "Steam Offline — Open Steam client to host/join (AppID 480)"
+	_steam_state_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_steam_state_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_steam_state_label.add_theme_font_size_override("font_size", 12)
+	_steam_state_label.add_theme_color_override("font_color", Color(0.84, 0.90, 0.96))
+	_steam_box.add_child(_steam_state_label)
+
+	var steam_hj_row: HBoxContainer = HBoxContainer.new()
+	steam_hj_row.add_theme_constant_override("separation", 8)
+	_steam_box.add_child(steam_hj_row)
+
+	_btn_host_steam = _make_menu_button("Host Steam Lobby", true)
+	_btn_host_steam.name = "BtnHostSteam"
+	_btn_host_steam.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_host_steam.custom_minimum_size = Vector2(0.0, 36.0)
+	_btn_host_steam.add_theme_font_size_override("font_size", 14)
+	_btn_host_steam.pressed.connect(_on_steam_host_pressed)
+	steam_hj_row.add_child(_btn_host_steam)
+
+	_btn_invite_steam = _make_menu_button("Invite Friend", false)
+	_btn_invite_steam.name = "BtnInviteSteam"
+	_btn_invite_steam.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_invite_steam.custom_minimum_size = Vector2(0.0, 36.0)
+	_btn_invite_steam.add_theme_font_size_override("font_size", 14)
+	_btn_invite_steam.disabled = true
+	_btn_invite_steam.pressed.connect(_on_steam_invite_pressed)
+	steam_hj_row.add_child(_btn_invite_steam)
+
+	var lobby_lbl: Label = Label.new()
+	lobby_lbl.text = "Steam Lobby ID"
+	lobby_lbl.add_theme_font_size_override("font_size", 12)
+	lobby_lbl.add_theme_color_override("font_color", Color(0.88, 0.85, 0.78))
+	_steam_box.add_child(lobby_lbl)
+
+	var lobby_row: HBoxContainer = HBoxContainer.new()
+	lobby_row.add_theme_constant_override("separation", 6)
+	_steam_box.add_child(lobby_row)
+
+	_edit_lobby_id = _make_line_edit("EditLobbyID", "", "Paste Steam Lobby ID...")
+	_edit_lobby_id.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_edit_lobby_id.size_flags_stretch_ratio = 2.1
+	lobby_row.add_child(_edit_lobby_id)
+
+	_btn_copy_lobby = _make_menu_button("Copy ID", false)
+	_btn_copy_lobby.name = "BtnCopyLobbyID"
+	_btn_copy_lobby.custom_minimum_size = Vector2(72.0, 34.0)
+	_btn_copy_lobby.add_theme_font_size_override("font_size", 12)
+	_btn_copy_lobby.pressed.connect(_on_steam_copy_lobby_pressed)
+	lobby_row.add_child(_btn_copy_lobby)
+
+	_btn_join_steam = _make_menu_button("Join Lobby", false)
+	_btn_join_steam.name = "BtnJoinSteam"
+	_btn_join_steam.custom_minimum_size = Vector2(88.0, 34.0)
+	_btn_join_steam.add_theme_font_size_override("font_size", 12)
+	_btn_join_steam.pressed.connect(_on_steam_join_pressed)
+	lobby_row.add_child(_btn_join_steam)
+
+	# --- DIRECT ENET UDP TAB (LAN / Tailscale / Radmin VPN) ---
+	_enet_box = VBoxContainer.new()
+	_enet_box.name = "EnetConvoyBox"
+	_enet_box.visible = false
+	_enet_box.add_theme_constant_override("separation", 7)
+	_convoy_panel.add_child(_enet_box)
+
 	var addr_row: HBoxContainer = HBoxContainer.new()
 	addr_row.add_theme_constant_override("separation", 8)
-	_convoy_panel.add_child(addr_row)
+	_enet_box.add_child(addr_row)
 
 	var ip_col: VBoxContainer = VBoxContainer.new()
 	ip_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -574,7 +686,7 @@ func _build_ui() -> void:
 
 	var hj_row: HBoxContainer = HBoxContainer.new()
 	hj_row.add_theme_constant_override("separation", 8)
-	_convoy_panel.add_child(hj_row)
+	_enet_box.add_child(hj_row)
 
 	_btn_convoy_host = _make_menu_button("Host Convoy", true)
 	_btn_convoy_host.name = "BtnHostConvoy"
@@ -877,11 +989,125 @@ func _on_convoy_disconnect_pressed() -> void:
 	_sync_convoy_panel()
 
 
+func _set_convoy_mode(mode_id: String) -> void:
+	_convoy_mode = "steam" if mode_id == "steam" else "enet"
+	_convoy_feedback = ""
+	AudioManager.play_sfx("radio_click", -10.0, 1.04)
+	_sync_convoy_panel()
+
+
+func _on_steam_host_pressed() -> void:
+	var mgr: Node = _get_convoy_manager(true)
+	if mgr == null or not mgr.has_method("host_steam_lobby"):
+		_convoy_feedback = "Steam convoy module unavailable."
+		_sync_convoy_panel()
+		return
+	var p_name: String = _edit_player_name.text.strip_edges() if _edit_player_name != null else "Driver"
+	if p_name.is_empty():
+		p_name = "Driver"
+	var res: Dictionary = mgr.call("host_steam_lobby", p_name) as Dictionary
+	_convoy_feedback = str(res.get("msg", ""))
+	var lid: String = str(res.get("lobby_id", ""))
+	if _edit_lobby_id != null and not lid.is_empty():
+		_edit_lobby_id.text = lid
+	AudioManager.play_sfx("radio_click", -8.0, 1.12 if bool(res.get("ok", false)) else 0.72)
+	_sync_convoy_panel()
+
+
+func _on_steam_join_pressed() -> void:
+	var mgr: Node = _get_convoy_manager(true)
+	if mgr == null or not mgr.has_method("join_steam_lobby"):
+		_convoy_feedback = "Steam convoy module unavailable."
+		_sync_convoy_panel()
+		return
+	var p_name: String = _edit_player_name.text.strip_edges() if _edit_player_name != null else "Driver"
+	if p_name.is_empty():
+		p_name = "Driver"
+	var lid_in: String = _edit_lobby_id.text.strip_edges() if _edit_lobby_id != null else ""
+	if lid_in.is_empty():
+		_convoy_feedback = "Paste a Steam Lobby ID first."
+		_sync_convoy_panel()
+		return
+	var res: Dictionary = mgr.call("join_steam_lobby", p_name, lid_in) as Dictionary
+	_convoy_feedback = str(res.get("msg", ""))
+	AudioManager.play_sfx("radio_click", -8.0, 1.12 if bool(res.get("ok", false)) else 0.72)
+	_sync_convoy_panel()
+
+
+func _on_steam_invite_pressed() -> void:
+	var mgr: Node = _get_convoy_manager(false)
+	if mgr == null or not mgr.has_method("invite_steam_friend"):
+		return
+	var ok: bool = bool(mgr.call("invite_steam_friend"))
+	_convoy_feedback = "Opened Steam invite overlay." if ok else "Steam invite overlay unavailable."
+	AudioManager.play_sfx("radio_click", -8.0, 1.06 if ok else 0.75)
+	_sync_convoy_panel()
+
+
+func _on_steam_copy_lobby_pressed() -> void:
+	var lid: String = _edit_lobby_id.text.strip_edges() if _edit_lobby_id != null else ""
+	if lid.is_empty():
+		var mgr: Node = _get_convoy_manager(false)
+		if mgr != null and mgr.has_method("get_steam_lobby_id"):
+			lid = str(mgr.call("get_steam_lobby_id"))
+	if lid.is_empty():
+		_convoy_feedback = "No Lobby ID to copy yet."
+		_sync_convoy_panel()
+		return
+	DisplayServer.clipboard_set(lid)
+	_convoy_feedback = "Lobby ID copied to clipboard!"
+	AudioManager.play_sfx("radio_click", -10.0, 1.12)
+	_sync_convoy_panel()
+
+
 func _sync_convoy_panel() -> void:
 	if _convoy_status_label == null:
 		return
 	var mgr: Node = _get_convoy_manager(false)
 	var online: bool = (mgr != null and mgr.has_method("is_online") and bool(mgr.call("is_online")))
+	var st: Dictionary = (mgr.call("get_status_summary") as Dictionary) if (mgr != null and mgr.has_method("get_status_summary")) else {}
+	var active_tmode: String = str(st.get("transport_mode", "enet"))
+	var active_lid: String = str(st.get("lobby_id", ""))
+	if online and active_tmode in ["steam", "enet"]:
+		_convoy_mode = active_tmode
+
+	var is_steam_tab: bool = (_convoy_mode == "steam")
+	if _btn_mode_steam != null:
+		_apply_button_highlight(_btn_mode_steam, is_steam_tab)
+	if _btn_mode_enet != null:
+		_apply_button_highlight(_btn_mode_enet, not is_steam_tab)
+	if _steam_box != null:
+		_steam_box.visible = is_steam_tab
+	if _enet_box != null:
+		_enet_box.visible = not is_steam_tab
+
+	var steam_running: bool = false
+	var steam_name: String = ""
+	if mgr != null and mgr.has_method("get_steam_status"):
+		var s_info: Dictionary = mgr.call("get_steam_status") as Dictionary
+		steam_running = bool(s_info.get("running", false))
+		steam_name = str(s_info.get("persona_name", ""))
+	if _steam_state_label != null:
+		if steam_running:
+			var disp_n: String = steam_name if not steam_name.is_empty() else "Steam User"
+			_steam_state_label.text = "Steam Ready • %s (AppID 480)" % disp_n
+			_steam_state_label.add_theme_color_override("font_color", Color(0.72, 0.96, 0.76))
+		else:
+			_steam_state_label.text = "Steam Offline — Open Steam client to host/join (AppID 480)"
+			_steam_state_label.add_theme_color_override("font_color", Color(0.96, 0.78, 0.56))
+
+	if online and active_tmode == "steam" and not active_lid.is_empty() and _edit_lobby_id != null and not _edit_lobby_id.has_focus():
+		_edit_lobby_id.text = active_lid
+
+	if _btn_host_steam != null:
+		_btn_host_steam.disabled = (not steam_running or online)
+	if _btn_join_steam != null:
+		_btn_join_steam.disabled = (not steam_running or online)
+	if _btn_invite_steam != null:
+		_btn_invite_steam.disabled = not (online and active_tmode == "steam" and not active_lid.is_empty())
+	if _btn_copy_lobby != null:
+		var has_any_lid: bool = (not active_lid.is_empty()) or (_edit_lobby_id != null and not _edit_lobby_id.text.strip_edges().is_empty())
+		_btn_copy_lobby.disabled = not has_any_lid
 	if _btn_regroup != null:
 		_btn_regroup.disabled = not online
 	if _btn_disconnect != null:
@@ -890,20 +1116,22 @@ func _sync_convoy_panel() -> void:
 		_btn_convoy_host.disabled = online
 	if _btn_convoy_join != null:
 		_btn_convoy_join.disabled = online
+
 	if not online:
-		var base_txt: String = "Offline • Direct ENet UDP\n(Use LAN / Tailscale / Radmin VPN)"
+		var base_txt: String = "Offline • Steam Lobby (Valve SDR)\n(No VPN or port forwarding needed)" if is_steam_tab else "Offline • Direct ENet UDP\n(Use LAN / Tailscale / Radmin VPN)"
 		_convoy_status_label.text = (base_txt + "\n" + _convoy_feedback) if not _convoy_feedback.is_empty() else base_txt
 		return
-	var st: Dictionary = mgr.call("get_status_summary") as Dictionary
-	var role_lbl: String = "HOST" if bool(st.get("is_host", false)) else "CLIENT"
+
+	var role_raw: String = "HOST" if bool(st.get("is_host", false)) else "CLIENT"
+	var role_lbl: String = ("STEAM " + role_raw + ((" • LOBBY " + active_lid) if not active_lid.is_empty() else "")) if active_tmode == "steam" else role_raw
 	var pc: int = int(st.get("peer_count", 1))
 	var max_p: int = int(st.get("max_players", 4))
 	var rtt: int = int(st.get("rtt_ms", 0))
+	var ping_txt: String = ("%d ms" % rtt) if rtt > 0 else ("SDR" if active_tmode == "steam" else "0 ms")
 	var tx: float = float(st.get("tx_kbs", 0.0))
 	var rx: float = float(st.get("rx_kbs", 0.0))
 	var lines: Array[String] = [
-		"%s • %d/%d drivers • %d ms" % [role_lbl, pc, max_p, rtt],
-		"TX %.2f KB/s • RX %.2f KB/s" % [tx, rx]
+		"%s\n%d/%d drivers • %s • TX %.2f / RX %.2f KB/s" % [role_lbl, pc, max_p, ping_txt, tx, rx]
 	]
 	var peers_arr: Array = st.get("peers", []) as Array
 	for pv: Variant in peers_arr:
