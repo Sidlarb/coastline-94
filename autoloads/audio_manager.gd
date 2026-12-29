@@ -7,6 +7,14 @@ const CUSTOM_MUSIC_DIR: String = "user://music"
 const AUDIO_OVERRIDE_RES_DIR: String = "res://assets/audio"
 const AUDIO_OVERRIDE_USER_DIR: String = "user://audio_overrides"
 const CUSTOM_TAPE_BASE_ID: int = 100
+const MIXTAPE94_TRACK_ID: int = 10
+const MIXTAPE94_TRACKS: Array[Dictionary] = [
+	{"path": "res://assets/audio/radio_custom/custom_01.mp3", "title": "Dönsen Bile - Ferdi Özbeğen"},
+	{"path": "res://assets/audio/radio_custom/custom_02.mp3", "title": "Küllenen Aşk - Cengiz Kurtoğlu"},
+	{"path": "res://assets/audio/radio_custom/custom_03.mp3", "title": "Müslüm Gürses - Seni Yazdım"}
+]
+
+signal radio_changed(label: String)
 
 const DEFAULT_BUS_VOLUMES: Dictionary = {
 	"master": 0.85,
@@ -30,6 +38,9 @@ var _bus_volumes: Dictionary = {
 var _sfx_streams: Dictionary = {}
 var _radio_streams: Array[AudioStream] = []
 var _custom_tapes: Array[Dictionary] = [] # {"name": String, "stream": AudioStream}
+var mixtape94_index: int = 0
+var _mixtape94_streams: Array[Dictionary] = [] # {"title": String, "stream": AudioStream}
+var _suppress_radio_finished: bool = false
 
 # Engine multi-layer continuous players (Vehicle bus)
 var _engine_idle_player: AudioStreamPlayer
@@ -132,6 +143,7 @@ func _ready() -> void:
 	_amb_crickets_player = _make_player(-80.0, "Ambience")
 
 	_radio_player = _make_player(_target_radio_db, "Radio")
+	_radio_player.finished.connect(_on_radio_stream_finished)
 
 	for _i: int in range(8):
 		_sfx_players.append(_make_player(-6.0, "SFX"))
@@ -139,6 +151,7 @@ func _ready() -> void:
 		_amb_oneshot_players.append(_make_player(-14.0, "Ambience"))
 
 	_build_all_streams()
+	_load_mixtape94_tracks()
 	reload_custom_tapes()
 	streams_ready = true
 
@@ -470,9 +483,20 @@ func _build_all_streams() -> void:
 
 
 func register_car_radio_player(p3d: AudioStreamPlayer3D) -> void:
+	if _car_radio_3d == p3d:
+		return
+	if _car_radio_3d != null and is_instance_valid(_car_radio_3d):
+		if _car_radio_3d.finished.is_connected(_on_radio_stream_finished):
+			_car_radio_3d.finished.disconnect(_on_radio_stream_finished)
+		if _car_radio_3d.playing:
+			_suppress_radio_finished = true
+			_car_radio_3d.stop()
+			_suppress_radio_finished = false
 	_car_radio_3d = p3d
 	if _car_radio_3d != null:
 		_car_radio_3d.bus = "Radio"
+		if not _car_radio_3d.finished.is_connected(_on_radio_stream_finished):
+			_car_radio_3d.finished.connect(_on_radio_stream_finished)
 
 
 func register_car_engine_player(p3d: AudioStreamPlayer3D) -> void:
@@ -512,7 +536,7 @@ func update_vehicle_audio(
 		_target_wet_db = -80.0
 		_target_skid_db = -80.0
 		_target_wind_db = -80.0
-		_target_radio_db = -8.5
+		_target_radio_db = -7.0 if radio_track == MIXTAPE94_TRACK_ID else -8.5
 		if _car_engine_3d != null and is_instance_valid(_car_engine_3d):
 			if has_fuel:
 				if _car_engine_3d.stream == null:
@@ -529,7 +553,7 @@ func update_vehicle_audio(
 	if _car_engine_3d != null and is_instance_valid(_car_engine_3d) and _car_engine_3d.playing:
 		_car_engine_3d.stop()
 
-	_target_radio_db = -8.5
+	_target_radio_db = -7.0 if radio_track == MIXTAPE94_TRACK_ID else -8.5
 
 	if _exhaust_pop_timer > 0.0:
 		_exhaust_pop_timer = maxf(0.0, _exhaust_pop_timer - get_process_delta_time())
@@ -681,12 +705,14 @@ func update_radio_acoustics(is_occupied: bool, door_openness: float) -> void:
 
 	if is_occupied != _last_radio_occupied:
 		var pos_sec: float = 0.0
+		_suppress_radio_finished = true
 		if _last_radio_occupied and _radio_player.playing:
 			pos_sec = _radio_player.get_playback_position()
 			_radio_player.stop()
 		elif not _last_radio_occupied and _car_radio_3d != null and is_instance_valid(_car_radio_3d) and _car_radio_3d.playing:
 			pos_sec = _car_radio_3d.get_playback_position()
 			_car_radio_3d.stop()
+		_suppress_radio_finished = false
 		_last_radio_occupied = is_occupied
 		if is_occupied:
 			_radio_player.stream = active_stream
@@ -694,7 +720,7 @@ func update_radio_acoustics(is_occupied: bool, door_openness: float) -> void:
 			_radio_player.play(pos_sec)
 		elif _car_radio_3d != null and is_instance_valid(_car_radio_3d):
 			_car_radio_3d.stream = active_stream
-			_car_radio_3d.volume_db = -3.5
+			_car_radio_3d.volume_db = -3.0 if radio_track == MIXTAPE94_TRACK_ID else -3.5
 			_car_radio_3d.play(pos_sec)
 	else:
 		if is_occupied:
@@ -704,7 +730,7 @@ func update_radio_acoustics(is_occupied: bool, door_openness: float) -> void:
 				_radio_player.play()
 		elif _car_radio_3d != null and is_instance_valid(_car_radio_3d) and not _car_radio_3d.playing:
 			_car_radio_3d.stream = active_stream
-			_car_radio_3d.volume_db = -3.5
+			_car_radio_3d.volume_db = -3.0 if radio_track == MIXTAPE94_TRACK_ID else -3.5
 			_car_radio_3d.play()
 
 
@@ -774,8 +800,88 @@ func update_weather_audio(weather_or_raining: Variant, is_occupied: bool) -> voi
 			_storm_wind_floor_db = -80.0
 
 
+func _load_mixtape94_tracks() -> int:
+	_mixtape94_streams.clear()
+	for entry: Dictionary in MIXTAPE94_TRACKS:
+		var path: String = str(entry["path"])
+		if not ResourceLoader.exists(path):
+			push_warning("Mixtape '94 track missing: %s" % path)
+			continue
+		var res: Resource = ResourceLoader.load(path)
+		if res is AudioStream:
+			var stream: AudioStream = (res as AudioStream).duplicate() as AudioStream
+			if stream is AudioStreamMP3:
+				(stream as AudioStreamMP3).loop = false
+			elif stream is AudioStreamOggVorbis:
+				(stream as AudioStreamOggVorbis).loop = false
+			_mixtape94_streams.append({
+				"title": str(entry["title"]),
+				"path": path,
+				"stream": stream
+			})
+	return _mixtape94_streams.size()
+
+
+func is_mixtape94_active() -> bool:
+	return radio_track == MIXTAPE94_TRACK_ID and not _mixtape94_streams.is_empty()
+
+
+func get_mixtape94_track_count() -> int:
+	return _mixtape94_streams.size()
+
+
+func get_mixtape94_current_title() -> String:
+	if _mixtape94_streams.is_empty():
+		return ""
+	var idx: int = clampi(mixtape94_index, 0, _mixtape94_streams.size() - 1)
+	return str((_mixtape94_streams[idx] as Dictionary)["title"])
+
+
+func _on_radio_stream_finished() -> void:
+	if _suppress_radio_finished or radio_track != MIXTAPE94_TRACK_ID or _mixtape94_streams.is_empty():
+		return
+	advance_mixtape94_track(false)
+
+
+func advance_mixtape94_track(play_click: bool = false) -> String:
+	if _mixtape94_streams.is_empty():
+		return get_current_radio_label()
+	mixtape94_index = (mixtape94_index + 1) % _mixtape94_streams.size()
+	if play_click:
+		play_sfx("radio_click", -8.0, 1.06)
+	var stream: AudioStream = _get_stream_for_track(MIXTAPE94_TRACK_ID)
+	_suppress_radio_finished = true
+	_radio_player.stop()
+	if _car_radio_3d != null and is_instance_valid(_car_radio_3d):
+		_car_radio_3d.stop()
+	_suppress_radio_finished = false
+	_target_radio_db = -7.0
+	_last_radio_occupied = GameState.is_driving
+	if GameState.is_driving or _car_radio_3d == null or not is_instance_valid(_car_radio_3d):
+		_radio_player.stream = stream
+		_radio_player.volume_db = _target_radio_db
+		_radio_player.play()
+	else:
+		_car_radio_3d.stream = stream
+		_car_radio_3d.volume_db = -3.0
+		_car_radio_3d.play()
+	var lbl: String = get_current_radio_label()
+	radio_changed.emit(lbl)
+	if not play_click:
+		GameState.show_toast("♪ %s" % lbl)
+	return lbl
+
+
+func next_radio_track() -> String:
+	if is_mixtape94_active():
+		return advance_mixtape94_track(true)
+	return cycle_radio()
+
+
 func _get_playlist() -> Array[int]:
 	var playlist: Array[int] = [0]
+	if not _mixtape94_streams.is_empty() and not _is_audit_mode():
+		playlist.append(MIXTAPE94_TRACK_ID)
 	for t_id: int in GameState.unlocked_cassettes:
 		if t_id >= 1 and t_id <= _radio_streams.size():
 			playlist.append(t_id)
@@ -785,6 +891,11 @@ func _get_playlist() -> Array[int]:
 
 
 func _get_stream_for_track(track_id: int) -> AudioStream:
+	if track_id == MIXTAPE94_TRACK_ID:
+		if _mixtape94_streams.is_empty():
+			return null
+		var idx: int = clampi(mixtape94_index, 0, _mixtape94_streams.size() - 1)
+		return (_mixtape94_streams[idx] as Dictionary)["stream"] as AudioStream
 	if track_id >= 1 and track_id <= _radio_streams.size():
 		return _radio_streams[track_id - 1]
 	var ci: int = track_id - CUSTOM_TAPE_BASE_ID
@@ -796,6 +907,8 @@ func _get_stream_for_track(track_id: int) -> AudioStream:
 func get_current_radio_label() -> String:
 	if radio_track == 0:
 		return "Off"
+	if radio_track == MIXTAPE94_TRACK_ID:
+		return "Mixtape '94 — %s" % get_mixtape94_current_title()
 	match radio_track:
 		1:
 			return "Tape 1: Aegean Sunset"
@@ -818,22 +931,28 @@ func set_radio_track(track_id: int, play_sfx_clicks: bool = false) -> String:
 	var prev_track: int = radio_track
 	if track_id == 0 or _get_stream_for_track(track_id) == null:
 		radio_track = 0
+		_suppress_radio_finished = true
 		_radio_player.stop()
 		if _car_radio_3d != null and is_instance_valid(_car_radio_3d):
 			_car_radio_3d.stop()
+		_suppress_radio_finished = false
 		if play_sfx_clicks and prev_track != 0:
 			play_sfx("cassette_eject", -7.5, 1.0)
+		radio_changed.emit("Off")
 		return "Radio Off"
 
 	radio_track = track_id
+	_target_radio_db = -7.0 if radio_track == MIXTAPE94_TRACK_ID else -8.5
 	var stream: AudioStream = _get_stream_for_track(radio_track)
 	if play_sfx_clicks:
 		play_sfx("cassette_insert", -7.5, 1.0)
 		play_sfx("radio_tune_static", -12.0, randf_range(0.92, 1.08))
 
+	_suppress_radio_finished = true
 	_radio_player.stop()
 	if _car_radio_3d != null and is_instance_valid(_car_radio_3d):
 		_car_radio_3d.stop()
+	_suppress_radio_finished = false
 
 	_last_radio_occupied = GameState.is_driving
 	if GameState.is_driving:
@@ -842,13 +961,15 @@ func set_radio_track(track_id: int, play_sfx_clicks: bool = false) -> String:
 		_radio_player.play()
 	elif _car_radio_3d != null and is_instance_valid(_car_radio_3d):
 		_car_radio_3d.stream = stream
-		_car_radio_3d.volume_db = -3.5
+		_car_radio_3d.volume_db = -3.0 if radio_track == MIXTAPE94_TRACK_ID else -3.5
 		_car_radio_3d.play()
 	else:
 		_radio_player.stream = stream
 		_radio_player.volume_db = _target_radio_db
 		_radio_player.play()
-	return get_current_radio_label()
+	var lbl: String = get_current_radio_label()
+	radio_changed.emit(lbl)
+	return lbl
 
 
 func cycle_radio() -> String:

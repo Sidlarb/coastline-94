@@ -12,6 +12,7 @@ var _is_grand_tour: bool = false
 var _pause_menu: PauseMenu = null
 var _scorecard: Control = null
 var _nav_label: Label = null
+var _radio_label: Label = null
 var _pocket_label: Label = null
 var _fatigue_label: Label = null
 var _leg_label: Label = null
@@ -117,6 +118,17 @@ func _ready() -> void:
 		_nav_label.add_theme_font_size_override("font_size", 13)
 		_nav_label.add_theme_color_override("font_color", Color(0.76, 0.88, 0.90, 0.95))
 		vbox.add_child(_nav_label)
+
+		_radio_label = Label.new()
+		_radio_label.name = "RadioLabel"
+		_radio_label.add_theme_font_size_override("font_size", 12)
+		_radio_label.add_theme_color_override("font_color", Color(1.0, 0.84, 0.46, 0.96))
+		_radio_label.visible = false
+		vbox.add_child(_radio_label)
+
+	if not AudioManager.radio_changed.is_connected(_update_radio_label):
+		AudioManager.radio_changed.connect(_update_radio_label)
+	_update_radio_label(AudioManager.get_current_radio_label())
 
 	var cur_scene: Node = get_tree().current_scene
 	_is_grand_tour = cur_scene != null and cur_scene.has_method("get_loaded_chunk_indices")
@@ -368,6 +380,15 @@ func _update_atmosphere(time_str: String, weather_label: String, stage_label: St
 func _update_navigation(heading_deg: float, cardinal: String, trip_km: float) -> void:
 	if _nav_label != null:
 		_nav_label.text = "Compass: %s (%03d°) • Trip: %.1f km" % [cardinal, roundi(heading_deg) % 360, trip_km]
+
+
+func _update_radio_label(label_text: String) -> void:
+	if _radio_label == null:
+		return
+	var active: bool = AudioManager.radio_track != 0 and not label_text.is_empty() and label_text != "Off" and label_text != "Radio Off"
+	_radio_label.visible = active
+	if active:
+		_radio_label.text = "♪ %s" % label_text
 
 
 func _update_pocket_ui() -> void:

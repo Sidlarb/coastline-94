@@ -390,6 +390,11 @@ func _unhandled_input(event: InputEvent) -> void:
 					_on_window_switch_released(-1)
 					get_viewport().set_input_as_handled()
 					return
+			if mb.pressed and mb.button_index == MOUSE_BUTTON_RIGHT and _cockpit_target != null and _cockpit_target.part_action == "cycle_radio":
+				var next_lbl: String = AudioManager.next_radio_track()
+				GameState.show_toast("♪ %s" % next_lbl)
+				get_viewport().set_input_as_handled()
+				return
 			if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and _cockpit_target != null:
 				if _cockpit_target.part_action != "toggle_door_l_latch":
 					interact_part(_cockpit_target.part_action, null)
@@ -424,6 +429,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("toggle_radio"):
 		var track_label: String = AudioManager.cycle_radio()
 		GameState.show_toast(track_label)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo and (event as InputEventKey).keycode == KEY_PERIOD:
+		var next_track_label: String = AudioManager.next_radio_track()
+		GameState.show_toast("♪ %s" % next_track_label)
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("toggle_wipers"):
 		wipers_on = not wipers_on
@@ -506,8 +515,9 @@ func _process(delta: float) -> void:
 	var open_t_r: float = clampf(absf(_trunk_lid_pivot.rotation.x) / 1.2, 0.0, 1.0) * 0.65 if _trunk_lid_pivot != null else 0.0
 	var door_openness: float = clampf(maxf(maxf(open_l_r, open_r_r), maxf(open_t_r, driver_window_open * 0.72)), 0.0, 1.0)
 	var cabin_openness: float = door_openness if is_occupied else 1.0
-	AudioManager.update_cabin_acoustics(cabin_openness)
-	AudioManager.update_radio_acoustics(is_occupied, door_openness)
+	if is_occupied or GameState.get_active_vehicle() == self:
+		AudioManager.update_cabin_acoustics(cabin_openness)
+		AudioManager.update_radio_acoustics(is_occupied, door_openness)
 
 	# Enable driver seat entry ONLY when driver door is swung open (passenger seat stays disabled)
 	var l_ready: bool = is_door_l_open and _door_pivot_l != null and absf(_door_pivot_l.rotation.y) > 0.35
@@ -1289,20 +1299,21 @@ func _physics_process(delta: float) -> void:
 			_shock_cooldown = 0.85
 
 	_prev_linear_velocity = linear_velocity
-	AudioManager.update_vehicle_audio(
-		is_occupied,
-		absf(forward_speed) * 3.6,
-		effective_throttle,
-		current_gear,
-		max_slip,
-		any_on_dirt,
-		engine_rpm,
-		redline_rpm,
-		engine_condition,
-		GameState.weather_mode == "rain" or GameState.weather_mode == "storm" or water_wheel_count > 0,
-		fuel > 0.0,
-		exhaust_level
-	)
+	if is_occupied or GameState.get_active_vehicle() == self:
+		AudioManager.update_vehicle_audio(
+			is_occupied,
+			absf(forward_speed) * 3.6,
+			effective_throttle,
+			current_gear,
+			max_slip,
+			any_on_dirt,
+			engine_rpm,
+			redline_rpm,
+			engine_condition,
+			GameState.weather_mode == "rain" or GameState.weather_mode == "storm" or water_wheel_count > 0,
+			fuel > 0.0,
+			exhaust_level
+		)
 
 
 func get_drive_type_label() -> String:
@@ -1560,6 +1571,10 @@ func get_part_prompt(action: String) -> String:
 				return "[Left Click] Release Handbrake (ON)" if parking_brake_engaged else "[Left Click] Pull Handbrake (OFF)"
 			return "[E / LMB] Release Handbrake (ON)" if parking_brake_engaged else "[E / LMB] Pull Handbrake (OFF)"
 		"cycle_radio":
+			if AudioManager.is_mixtape94_active():
+				if is_occupied:
+					return "[LMB / M] Radio: %s | [RMB / .] Next Track" % AudioManager.get_current_radio_label()
+				return "[E / LMB] Radio: %s | [.] Next Track" % AudioManager.get_current_radio_label()
 			if is_occupied:
 				return "[Left Click / M] Radio: %s (Next)" % AudioManager.get_current_radio_label()
 			return "[E / LMB] Radio: %s (Next)" % AudioManager.get_current_radio_label()
@@ -1577,6 +1592,7 @@ func get_part_prompt(action: String) -> String:
 
 func interact_part(action: String, player: Node3D) -> void:
 	GameState.set_active_vehicle(self)
+	_bind_vehicle_audio_to_manager()
 	match action:
 		"enter_car":
 			enter_car(player)
@@ -1913,6 +1929,7 @@ func enter_car(player: Node3D) -> void:
 	_driver = player
 	is_occupied = true
 	GameState.set_active_vehicle(self)
+	_bind_vehicle_audio_to_manager()
 	handbrake_on = false
 	is_door_l_open = false
 	is_door_r_open = false
@@ -2754,8 +2771,6 @@ func _setup_vehicle_3d_audio() -> void:
 	_car_radio_3d.max_distance = 26.0
 	_car_radio_3d.attenuation_filter_cutoff_hz = 14000.0
 	add_child(_car_radio_3d)
-	AudioManager.register_car_radio_player(_car_radio_3d)
-
 	_car_engine_3d = AudioStreamPlayer3D.new()
 	_car_engine_3d.name = "CarEngine3D"
 	_car_engine_3d.position = Vector3(0.0, 0.50, -1.55)
@@ -2763,7 +2778,15 @@ func _setup_vehicle_3d_audio() -> void:
 	_car_engine_3d.unit_size = 2.4
 	_car_engine_3d.max_distance = 18.0
 	add_child(_car_engine_3d)
-	AudioManager.register_car_engine_player(_car_engine_3d)
+	if car_spec_id == "wagon" or GameState.get_active_vehicle() == self:
+		_bind_vehicle_audio_to_manager()
+
+
+func _bind_vehicle_audio_to_manager() -> void:
+	if _car_radio_3d != null:
+		AudioManager.register_car_radio_player(_car_radio_3d)
+	if _car_engine_3d != null:
+		AudioManager.register_car_engine_player(_car_engine_3d)
 
 
 func apply_saved_transform(pos: Vector3, rot_euler: Vector3, pbrake: bool, hl_on: bool, d_type: int) -> void:
