@@ -24,14 +24,19 @@ var _last_zone_cam_pos: Vector3 = Vector3.ZERO
 var _parent_world: Node = null
 var _hud_timer: float = 0.0
 var _atm_timer: float = 0.0
+var _sky_update_timer: float = 1.0
+var _last_sky_weather: String = ""
+var _last_sky_hour: float = -99.0
+var _day_lights_cleared: bool = false
+var _day_lights_sync_timer: float = 0.0
 var _lightning_timer: float = 9.0
 var _lightning_flash: float = 0.0
 var _thunder_delay: float = -1.0
-var _road_light_cull_m: float = 145.0
-var _dusk_light_cull_m: float = 160.0
+var _road_light_cull_m: float = 125.0
+var _dusk_light_cull_m: float = 135.0
 var _ssao_preset_enabled: bool = true
 var _ssao_preset_scale: float = 1.0
-var _ssil_preset_enabled: bool = true
+var _ssil_preset_enabled: bool = false
 var _vol_fog_preset_enabled: bool = true
 var _valley_mist_preset_enabled: bool = true
 
@@ -249,9 +254,11 @@ func _process(delta: float) -> void:
 		if _lightning_timer <= 0.0:
 			trigger_lightning_flash(randf_range(0.55, 1.45))
 			_lightning_timer = randf_range(7.5, 14.0)
-	# Throttle group-scanning atmosphere updates to ~15 Hz to keep driving frame pacing silky
+	# Throttle group-scanning atmosphere updates to ~8.3 Hz to keep driving frame pacing silky
+	_sky_update_timer += delta
+	_day_lights_sync_timer += delta
 	_atm_timer += delta
-	if _atm_timer >= 0.066 or _lightning_flash > 0.01:
+	if _atm_timer >= 0.12 or _lightning_flash > 0.01:
 		_atm_timer = 0.0
 		_apply_atmosphere()
 	AudioManager.update_weather_audio(GameState.weather_mode, GameState.is_driving)
@@ -268,8 +275,14 @@ func _process(delta: float) -> void:
 			_rain_particles.emitting = is_wet
 			_rain_particles.amount_ratio = 1.0 if GameState.weather_mode == "storm" else 0.56
 		if _leaf_particles != null:
-			_leaf_particles.global_position = active_cam.global_position + Vector3(0.0, 3.8, 0.0)
-			_leaf_particles.emitting = autumn_w_amb >= 0.45 and GameState.weather_mode != "rain" and GameState.weather_mode != "storm"
+			var has_living_nature: bool = (_parent_world != null and _parent_world.get("_living_nature") != null)
+			if has_living_nature:
+				_leaf_particles.emitting = false
+				_leaf_particles.visible = false
+			else:
+				_leaf_particles.visible = true
+				_leaf_particles.global_position = active_cam.global_position + Vector3(0.0, 3.8, 0.0)
+				_leaf_particles.emitting = autumn_w_amb >= 0.45 and GameState.weather_mode != "rain" and GameState.weather_mode != "storm"
 
 	_hud_timer += delta
 	if _hud_timer >= 0.5:
@@ -288,6 +301,8 @@ func _get_autumn_weight_at(world_pos: Vector3) -> float:
 func trigger_lightning_flash(thunder_wait: float = 0.85) -> void:
 	_lightning_flash = 1.0
 	_thunder_delay = thunder_wait
+	_sky_update_timer = 1.0
+	_day_lights_cleared = false
 	_apply_atmosphere()
 
 
@@ -297,6 +312,8 @@ func set_time_and_weather(hour: float, weather: String) -> void:
 	if weather != "storm":
 		_lightning_flash = 0.0
 		_thunder_delay = -1.0
+	_sky_update_timer = 1.0
+	_day_lights_cleared = false
 	_apply_atmosphere()
 	if _rain_particles != null:
 		_rain_particles.emitting = weather == "rain" or weather == "storm"
@@ -323,6 +340,8 @@ func rest_until_morning() -> void:
 
 func advance_hours(hours: float) -> void:
 	GameState.time_of_day = fposmod(GameState.time_of_day + hours, 24.0)
+	_sky_update_timer = 1.0
+	_day_lights_cleared = false
 	_apply_atmosphere()
 	_emit_hud_update()
 
@@ -510,54 +529,62 @@ func _apply_atmosphere() -> void:
 
 	# Smoothly scale dusk/night streetlamps, station lights, town windows & visible lighthouse beams
 	var lamp_t: float = smoothstep(0.12, 0.72, night_factor)
-	var dusk_cull_sq: float = _dusk_light_cull_m * _dusk_light_cull_m
-	var dusk_fade_lo: float = maxf(0.0, _dusk_light_cull_m - 50.0)
-	for lnode: Node in get_tree().get_nodes_in_group("dusk_lights"):
-		var omni: Light3D = lnode as Light3D
-		if omni == null:
-			continue
-		if lamp_t <= 0.01:
-			omni.visible = false
-			omni.light_energy = 0.0
-			continue
-		var dd_sq: float = cam_pos.distance_squared_to(omni.global_position)
-		if dd_sq > dusk_cull_sq:
-			omni.visible = false
-			omni.light_energy = 0.0
-			continue
-		var dd_fade: float = 1.0 - smoothstep(dusk_fade_lo, _dusk_light_cull_m, sqrt(dd_sq))
-		var base_e: float = float(omni.get_meta("base_energy", 2.6))
-		omni.visible = true
-		omni.light_energy = base_e * lerpf(0.0, 1.15, lamp_t) * dd_fade
+	var need_light_scan: bool = (lamp_t > 0.01) or (not _day_lights_cleared) or (_day_lights_sync_timer >= 2.5)
+	if need_light_scan:
+		var dusk_cull_sq: float = _dusk_light_cull_m * _dusk_light_cull_m
+		var dusk_fade_lo: float = maxf(0.0, _dusk_light_cull_m - 50.0)
+		for lnode: Node in get_tree().get_nodes_in_group("dusk_lights"):
+			var omni: Light3D = lnode as Light3D
+			if omni == null:
+				continue
+			if lamp_t <= 0.01:
+				omni.visible = false
+				omni.light_energy = 0.0
+				continue
+			var dd_sq: float = cam_pos.distance_squared_to(omni.global_position)
+			if dd_sq > dusk_cull_sq:
+				omni.visible = false
+				omni.light_energy = 0.0
+				continue
+			var dd_fade: float = 1.0 - smoothstep(dusk_fade_lo, _dusk_light_cull_m, sqrt(dd_sq))
+			var base_e: float = float(omni.get_meta("base_energy", 2.6))
+			omni.visible = true
+			omni.light_energy = base_e * lerpf(0.0, 1.15, lamp_t) * dd_fade
 	if _parent_world != null and _parent_world.has_method("set_night_window_factor"):
 		_parent_world.call("set_night_window_factor", night_factor)
 	if _parent_world != null and _parent_world.has_method("set_road_lamp_factor"):
 		var mist_boost: float = 1.35 if (GameState.weather_mode in ["mist", "rain", "storm"]) else 1.0
 		_parent_world.call("set_road_lamp_factor", lamp_t, mist_boost)
-	var t_now_s: float = float(Time.get_ticks_msec()) * 0.001
-	var road_cull_sq: float = _road_light_cull_m * _road_light_cull_m
-	var road_fade_lo: float = maxf(0.0, _road_light_cull_m - 50.0)
-	for rnode: Node in get_tree().get_nodes_in_group("road_spot_lights"):
-		var sl: SpotLight3D = rnode as SpotLight3D
-		if sl == null:
-			continue
+	if need_light_scan:
+		var t_now_s: float = float(Time.get_ticks_msec()) * 0.001
+		var road_cull_sq: float = _road_light_cull_m * _road_light_cull_m
+		var road_fade_lo: float = maxf(0.0, _road_light_cull_m - 50.0)
+		for rnode: Node in get_tree().get_nodes_in_group("road_spot_lights"):
+			var sl: SpotLight3D = rnode as SpotLight3D
+			if sl == null:
+				continue
+			if lamp_t <= 0.01:
+				sl.visible = false
+				sl.light_energy = 0.0
+				continue
+			var d_sq: float = cam_pos.distance_squared_to(sl.global_position)
+			if d_sq > road_cull_sq:
+				sl.visible = false
+				sl.light_energy = 0.0
+				continue
+			var d_fade: float = 1.0 - smoothstep(road_fade_lo, _road_light_cull_m, sqrt(d_sq))
+			var base_se: float = float(sl.get_meta("base_energy", 5.8))
+			var flk: float = 1.0
+			if sl.has_meta("flicker_seed"):
+				var fs: float = float(sl.get_meta("flicker_seed", 0.0))
+				flk = 0.88 + 0.12 * sin(t_now_s * 6.8 + fs) * cos(t_now_s * 17.3 + fs * 1.7)
+			sl.visible = true
+			sl.light_energy = base_se * lamp_t * d_fade * flk
 		if lamp_t <= 0.01:
-			sl.visible = false
-			sl.light_energy = 0.0
-			continue
-		var d_sq: float = cam_pos.distance_squared_to(sl.global_position)
-		if d_sq > road_cull_sq:
-			sl.visible = false
-			sl.light_energy = 0.0
-			continue
-		var d_fade: float = 1.0 - smoothstep(road_fade_lo, _road_light_cull_m, sqrt(d_sq))
-		var base_se: float = float(sl.get_meta("base_energy", 5.8))
-		var flk: float = 1.0
-		if sl.has_meta("flicker_seed"):
-			var fs: float = float(sl.get_meta("flicker_seed", 0.0))
-			flk = 0.88 + 0.12 * sin(t_now_s * 6.8 + fs) * cos(t_now_s * 17.3 + fs * 1.7)
-		sl.visible = true
-		sl.light_energy = base_se * lamp_t * d_fade * flk
+			_day_lights_cleared = true
+			_day_lights_sync_timer = 0.0
+		else:
+			_day_lights_cleared = false
 	for bnode: Node in get_tree().get_nodes_in_group("lighthouse_beams"):
 		var bmi: MeshInstance3D = bnode as MeshInstance3D
 		if bmi != null and bmi.material_override is ShaderMaterial:
@@ -658,34 +685,46 @@ func _apply_atmosphere() -> void:
 
 	if sky_shader_mat != null:
 		if _is_sky3d_mat:
-			# Hybrid Sky3D volumetric cumulus/cirrus + Milky Way + Moon synced to Coastline '94 Color Script
-			var day_tint: Color = Color(0.72, 0.86, 1.0).lerp(day_top.lightened(0.35), 0.45)
-			if GameState.weather_mode == "storm":
-				day_tint = day_tint.lerp(Color(0.20, 0.26, 0.34), 0.86)
-			elif GameState.weather_mode == "rain":
-				day_tint = day_tint.lerp(Color(0.36, 0.43, 0.52), 0.76)
-			var hor_tint: Color = hor_col.lerp(Color(1.0, 0.56, 0.30), golden * 0.72)
-			var dusk_cloud_dim: float = smoothstep(0.10, 0.85, night_factor)
-			sky_shader_mat.set_shader_parameter("atm_day_tint", day_tint)
-			sky_shader_mat.set_shader_parameter("atm_horizon_light_tint", hor_tint)
-			sky_shader_mat.set_shader_parameter("atm_night_tint", Color(0.045, 0.062, 0.11, 0.34).lerp(Color(0.008, 0.012, 0.022, 0.12), deep_night))
-			sky_shader_mat.set_shader_parameter("atm_darkness", lerpf(0.46, 0.72, deep_night))
-			sky_shader_mat.set_shader_parameter("sun_light_color", sun_col_eff)
-			sky_shader_mat.set_shader_parameter("ground_color", night_top.lerp(ground_bounce, sun_up))
-			sky_shader_mat.set_shader_parameter("cumulus_coverage", clampf(lerpf(0.36, 0.88, cloud_cov) * lerpf(1.0, 0.58, dusk_cloud_dim), 0.22, 0.90))
-			sky_shader_mat.set_shader_parameter("cumulus_intensity", lerpf(0.56, 0.24, clampf(1.0 - weather_dim, 0.0, 1.0)) * lerpf(1.0, 0.08, dusk_cloud_dim))
-			sky_shader_mat.set_shader_parameter("cumulus_position", _cloud_drift)
-			sky_shader_mat.set_shader_parameter("cirrus_coverage", clampf(cloud_cov * 0.78, 0.18, 0.72))
-			sky_shader_mat.set_shader_parameter("cirrus_intensity", lerpf(1.8, 0.14, dusk_cloud_dim))
-			sky_shader_mat.set_shader_parameter("cirrus_position1", _cloud_drift * 0.35)
-			sky_shader_mat.set_shader_parameter("cirrus_position2", _cloud_drift * 0.22 + Vector2(0.18, 0.09))
-			sky_shader_mat.set_shader_parameter("clouds_night_color", Color(0.055, 0.068, 0.115).lerp(Color(0.008, 0.012, 0.022), dusk_cloud_dim))
-			sky_shader_mat.set_shader_parameter("starmap_color", Color(0.84, 0.88, 1.0, lerpf(0.95, 0.18, 1.0 - weather_dim)))
-			sky_shader_mat.set_shader_parameter("star_field_color", Color(1.0, 1.0, 1.0, lerpf(1.0, 0.22, 1.0 - weather_dim)))
-			sky_shader_mat.set_shader_parameter("star_scintillation_offset", fposmod(_cloud_drift.x * 4.0, 100.0))
-			sky_shader_mat.set_shader_parameter("starmap_matrix", Basis.from_euler(Vector3(2.6555, -0.23935 + h * 0.08, 0.4505)))
-			if _moon_light != null:
-				sky_shader_mat.set_shader_parameter("moon_matrix", _moon_light.global_basis.inverse())
+			# Throttle Sky3D uniform pushes (~3.5 Hz; instant on weather/time/lightning/teleport)
+			var need_sky_push: bool = (
+				(_sky_update_timer >= 0.28)
+				or (GameState.weather_mode != _last_sky_weather)
+				or (absf(h - _last_sky_hour) > 0.04)
+				or (_lightning_flash > 0.01)
+				or teleported
+			)
+			if need_sky_push:
+				_sky_update_timer = 0.0
+				_last_sky_weather = GameState.weather_mode
+				_last_sky_hour = h
+				# Hybrid Sky3D volumetric cumulus/cirrus + Milky Way + Moon synced to Coastline '94 Color Script
+				var day_tint: Color = Color(0.72, 0.86, 1.0).lerp(day_top.lightened(0.35), 0.45)
+				if GameState.weather_mode == "storm":
+					day_tint = day_tint.lerp(Color(0.20, 0.26, 0.34), 0.86)
+				elif GameState.weather_mode == "rain":
+					day_tint = day_tint.lerp(Color(0.36, 0.43, 0.52), 0.76)
+				var hor_tint: Color = hor_col.lerp(Color(1.0, 0.56, 0.30), golden * 0.72)
+				var dusk_cloud_dim: float = smoothstep(0.10, 0.85, night_factor)
+				sky_shader_mat.set_shader_parameter("atm_day_tint", day_tint)
+				sky_shader_mat.set_shader_parameter("atm_horizon_light_tint", hor_tint)
+				sky_shader_mat.set_shader_parameter("atm_night_tint", Color(0.045, 0.062, 0.11, 0.34).lerp(Color(0.008, 0.012, 0.022, 0.12), deep_night))
+				sky_shader_mat.set_shader_parameter("atm_darkness", lerpf(0.46, 0.72, deep_night))
+				sky_shader_mat.set_shader_parameter("sun_light_color", sun_col_eff)
+				sky_shader_mat.set_shader_parameter("ground_color", night_top.lerp(ground_bounce, sun_up))
+				sky_shader_mat.set_shader_parameter("cumulus_coverage", clampf(lerpf(0.36, 0.88, cloud_cov) * lerpf(1.0, 0.58, dusk_cloud_dim), 0.22, 0.90))
+				sky_shader_mat.set_shader_parameter("cumulus_intensity", lerpf(0.56, 0.24, clampf(1.0 - weather_dim, 0.0, 1.0)) * lerpf(1.0, 0.08, dusk_cloud_dim))
+				sky_shader_mat.set_shader_parameter("cumulus_position", _cloud_drift)
+				sky_shader_mat.set_shader_parameter("cirrus_coverage", clampf(cloud_cov * 0.78, 0.18, 0.72))
+				sky_shader_mat.set_shader_parameter("cirrus_intensity", lerpf(1.8, 0.14, dusk_cloud_dim))
+				sky_shader_mat.set_shader_parameter("cirrus_position1", _cloud_drift * 0.35)
+				sky_shader_mat.set_shader_parameter("cirrus_position2", _cloud_drift * 0.22 + Vector2(0.18, 0.09))
+				sky_shader_mat.set_shader_parameter("clouds_night_color", Color(0.055, 0.068, 0.115).lerp(Color(0.008, 0.012, 0.022), dusk_cloud_dim))
+				sky_shader_mat.set_shader_parameter("starmap_color", Color(0.84, 0.88, 1.0, lerpf(0.95, 0.18, 1.0 - weather_dim)))
+				sky_shader_mat.set_shader_parameter("star_field_color", Color(1.0, 1.0, 1.0, lerpf(1.0, 0.22, 1.0 - weather_dim)))
+				sky_shader_mat.set_shader_parameter("star_scintillation_offset", fposmod(_cloud_drift.x * 4.0, 100.0))
+				sky_shader_mat.set_shader_parameter("starmap_matrix", Basis.from_euler(Vector3(2.6555, -0.23935 + h * 0.08, 0.4505)))
+				if _moon_light != null:
+					sky_shader_mat.set_shader_parameter("moon_matrix", _moon_light.global_basis.inverse())
 		else:
 			sky_shader_mat.set_shader_parameter("sky_top_color", top_col)
 			sky_shader_mat.set_shader_parameter("sky_horizon_color", hor_col)
@@ -847,7 +886,7 @@ func _apply_atmosphere() -> void:
 	# Sync glassy sunset ocean reflection & golden sun shimmer path with live sky/sun
 	for onode: Node in get_tree().get_nodes_in_group("ocean_surface"):
 		var omi: MeshInstance3D = onode as MeshInstance3D
-		if omi != null and omi.material_override is ShaderMaterial:
+		if omi != null and omi.visible and omi.material_override is ShaderMaterial:
 			var omat: ShaderMaterial = omi.material_override as ShaderMaterial
 			omat.set_shader_parameter("sun_dir", sun_vec)
 			omat.set_shader_parameter("sun_color", sun_col_eff)
@@ -856,16 +895,16 @@ func _apply_atmosphere() -> void:
 
 
 func apply_graphics_preset(cfg: Dictionary) -> void:
-	_road_light_cull_m = float(cfg.get("road_light_cull", 145.0))
-	_dusk_light_cull_m = float(cfg.get("dusk_light_cull", 160.0))
+	_road_light_cull_m = float(cfg.get("road_light_cull", 125.0))
+	_dusk_light_cull_m = float(cfg.get("dusk_light_cull", 135.0))
 	_ssao_preset_enabled = bool(cfg.get("ssao", true))
 	_ssao_preset_scale = clampf(float(cfg.get("ssao_scale", 1.0)), 0.0, 1.0)
-	_ssil_preset_enabled = bool(cfg.get("ssil", true))
+	_ssil_preset_enabled = bool(cfg.get("ssil", false))
 	_vol_fog_preset_enabled = bool(cfg.get("volumetric_fog", true))
 	_valley_mist_preset_enabled = bool(cfg.get("valley_mist", true))
 	if _sun_light != null:
 		_sun_light.directional_shadow_mode = int(cfg.get("shadow_mode", DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS)) as DirectionalLight3D.ShadowMode
-		_sun_light.directional_shadow_max_distance = float(cfg.get("shadow_dist", 190.0))
+		_sun_light.directional_shadow_max_distance = float(cfg.get("shadow_dist", 145.0))
 	if _world_env != null and _world_env.environment != null:
 		var env: Environment = _world_env.environment
 		env.ssao_enabled = _ssao_preset_enabled
@@ -873,4 +912,6 @@ func apply_graphics_preset(cfg: Dictionary) -> void:
 		env.volumetric_fog_enabled = _vol_fog_preset_enabled
 	if _valley_fog_vol != null:
 		_valley_fog_vol.visible = _valley_mist_preset_enabled
+	_sky_update_timer = 1.0
+	_day_lights_cleared = false
 	_apply_atmosphere()

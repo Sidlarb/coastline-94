@@ -22,6 +22,7 @@ var _curve: Curve3D = null
 var _total_len: float = 100.0
 var _min_dist: float = 55.0
 var _max_dist: float = 950.0
+var _has_start_tunnel: bool = false
 var _dist: float = 120.0
 var _direction: float = 1.0 # +1 northbound, -1 southbound
 var _lane_offset: float = 2.25
@@ -71,6 +72,20 @@ func _ready() -> void:
 	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
 	center_of_mass = Vector3(0.0, 0.36, 0.0)
 	body_entered.connect(_on_body_entered)
+	_ignore_passthrough_barriers()
+
+
+func _ignore_passthrough_barriers() -> void:
+	if get_tree() == null:
+		return
+	for node: Node in get_tree().get_nodes_in_group("traffic_passthrough_barriers"):
+		var pb: PhysicsBody3D = node as PhysicsBody3D
+		if pb == null:
+			continue
+		add_collision_exception_with(pb)
+		for ray: RayCast3D in _wheel_rays:
+			if ray != null:
+				ray.add_exception(pb)
 
 
 func setup(
@@ -80,11 +95,13 @@ func setup(
 	lane_offset: float,
 	cruise_speed: float,
 	body_color: Color,
-	vehicle_style: String
+	vehicle_style: String,
+	has_start_tunnel: bool = false
 ) -> void:
 	_curve = curve
+	_has_start_tunnel = has_start_tunnel
 	_total_len = curve.get_baked_length()
-	_min_dist = 55.0
+	_min_dist = 8.0 if _has_start_tunnel else 55.0
 	_max_dist = maxf(_min_dist + 40.0, _total_len - 65.0)
 	_dist = clampf(start_dist, _min_dist, _max_dist)
 	_direction = 1.0 if direction >= 0.0 else -1.0
@@ -131,6 +148,7 @@ func setup(
 	_damp_k = 2.0 * sqrt(_spring_k * (mass * 0.25)) * 0.62
 
 	_build_visuals_and_collision(body_color, vehicle_style)
+	_ignore_passthrough_barriers()
 	_snap_to_curve_point()
 
 
@@ -168,34 +186,51 @@ func _physics_process(delta: float) -> void:
 	_prev_linear_velocity = linear_velocity
 
 
-func rebind_curve(new_curve: Curve3D) -> bool:
+func rebind_curve(new_curve: Curve3D, has_start_tunnel: bool = false) -> bool:
 	if new_curve == null:
 		return false
+	_has_start_tunnel = has_start_tunnel
 	var new_total: float = new_curve.get_baked_length()
-	var new_min: float = 55.0
+	var new_min: float = 8.0 if _has_start_tunnel else 55.0
 	var new_max: float = maxf(new_min + 40.0, new_total - 65.0)
 	var proj: float = new_curve.get_closest_offset(global_position)
 	var closest_pt: Vector3 = new_curve.sample_baked(proj)
 	var err_xz: float = Vector2(closest_pt.x - global_position.x, closest_pt.z - global_position.z).length()
-	if err_xz > 32.0 or proj <= 18.0 or proj >= new_total - 18.0:
+	var min_proj: float = 4.0 if _has_start_tunnel else 18.0
+	if err_xz > 32.0 or proj < min_proj or proj >= new_total - 18.0:
 		return false
 	_curve = new_curve
 	_total_len = new_total
 	_min_dist = new_min
 	_max_dist = new_max
 	_dist = clampf(proj, _min_dist, _max_dist)
+	_ignore_passthrough_barriers()
 	return true
 
 
 func _pick_safe_wrap_dist() -> float:
 	var player_d: float = _curve.get_closest_offset(_get_listener_position())
+	var others: Array[Node] = get_tree().get_nodes_in_group("traffic_cars")
+	if _has_start_tunnel and _direction > 0.0 and player_d >= 56.0:
+		var tun_clear: bool = true
+		for o_t: Node in others:
+			if o_t == self or not is_instance_valid(o_t):
+				continue
+			var o3d_t: Node3D = o_t as Node3D
+			if o3d_t == null:
+				continue
+			if absf(10.0 - _curve.get_closest_offset(o3d_t.global_position)) < 55.0:
+				tun_clear = false
+				break
+		if tun_clear:
+			return 10.0
+
 	var candidates: Array[float] = []
 	if _direction < 0.0:
 		candidates = [player_d + 360.0, player_d + 540.0, player_d + 720.0, _max_dist, player_d - 340.0]
 	else:
 		candidates = [player_d - 320.0, player_d + 420.0, player_d - 500.0, player_d + 640.0, _min_dist]
 
-	var others: Array[Node] = get_tree().get_nodes_in_group("traffic_cars")
 	for raw_d: float in candidates:
 		var cand: float = clampf(raw_d, _min_dist, _max_dist)
 		if absf(cand - player_d) < 240.0:
@@ -222,6 +257,10 @@ func _update_cruising_ai(delta: float) -> float:
 	var proj_dist: float = _curve.get_closest_offset(global_position)
 	if absf(proj_dist - _dist) < 22.0:
 		_dist = proj_dist
+	if _has_start_tunnel and _direction < 0.0 and _dist <= _min_dist + 2.5:
+		_dist = _pick_safe_wrap_dist()
+		_snap_to_curve_point()
+		return _cruise_speed
 	var at_end: bool = (_direction > 0.0 and _dist >= _max_dist) or (_direction < 0.0 and _dist <= _min_dist)
 	var at_extreme_end: bool = (_direction > 0.0 and _dist >= _total_len - 12.0) or (_direction < 0.0 and _dist <= 12.0)
 	if at_end:

@@ -113,8 +113,8 @@ const ROAD_SEGS: int = 54
 const GRID_STEP: float = 10.0
 const TERRAIN_VIS_HALF_X: float = 192.0
 const TERRAIN_COL_HALF_X: float = 52.0
-const LOOKAHEAD_CHUNKS: int = 5
-const KEEP_BEHIND_CHUNKS: int = 2
+const LOOKAHEAD_CHUNKS: int = 4
+const KEEP_BEHIND_CHUNKS: int = 1
 const TRAFFIC_COUNT: int = 4
 const SHADOW_CASTER_SPECIES: Array[String] = [
 	"umbrella_pine", "olive", "cypress", "desert_juniper",
@@ -147,6 +147,7 @@ var _last_center_idx: int = -1
 var _traffic_cars: Array[RigidBody3D] = []
 var _traffic_spline_start_idx: int = -1
 var _traffic_spline_end_idx: int = -1
+var _start_tunnel_toast_msec: int = -10000
 var _prop_mesh_cache: Dictionary = {} # kind -> Array[Mesh]
 var _prop_mat_cache: Dictionary = {} # kind -> Array[Material]
 
@@ -403,7 +404,7 @@ func _process(delta: float) -> void:
 			_windmill_hubs.remove_at(wi)
 
 	var anchor: Vector3 = _get_stream_anchor()
-	if _ocean_mesh != null:
+	if _ocean_mesh != null and _ocean_mesh.visible:
 		var ox: float = floor(anchor.x / 24.0) * 24.0
 		var oz: float = floor(anchor.z / 24.0) * 24.0
 		_ocean_mesh.global_position = Vector3(ox, GrandTourRules.OCEAN_Y, oz)
@@ -1334,6 +1335,13 @@ func _cache_foliage_meshes() -> void:
 		hinst.free()
 
 
+func _update_ocean_visibility() -> void:
+	if _ocean_mesh == null:
+		return
+	var is_inland_route: bool = (peninsula != null and peninsula.expedition_id == "timber_ridge_highway")
+	_ocean_mesh.visible = not is_inland_route
+
+
 func _build_endless_ocean() -> void:
 	_ocean_mesh = MeshInstance3D.new()
 	_ocean_mesh.name = "EndlessAegeanOcean"
@@ -1347,6 +1355,7 @@ func _build_endless_ocean() -> void:
 	_ocean_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_ocean_mesh.position = Vector3(0.0, GrandTourRules.OCEAN_Y, -300.0)
 	add_child(_ocean_mesh)
+	_update_ocean_visibility()
 
 
 func _build_horizon_backdrop() -> void:
@@ -1767,6 +1776,10 @@ func _build_chunk_node(chunk: Dictionary, synchronous: bool = true) -> Node3D:
 	# 9. Service Stop (Start Station / Gas & Mini-Mart / Motel & Diner / Harbor Outpost)
 	if has_stop:
 		_build_stop_in_chunk(root, stop_info)
+
+	# 9b. Start Departure Mountain & Through-Traffic Tunnel (closes off bare horizon behind Cove Station)
+	if idx == 0:
+		_build_start_departure_tunnel(root, chunk)
 
 	return root
 
@@ -5312,8 +5325,20 @@ func _rebuild_traffic_corridor() -> void:
 	_traffic_spline_start_idx = s_idx
 	_traffic_spline_end_idx = e_idx
 
+	var has_start_tunnel: bool = (s_idx == 0)
 	var stitched: Curve3D = Curve3D.new()
 	stitched.bake_interval = 5.0
+	if has_start_tunnel:
+		var ch0: Dictionary = peninsula.get_chunk(0)
+		var c0: Curve3D = ch0["curve"] as Curve3D
+		var c0_len: float = c0.get_baked_length()
+		var t_p0: Vector3 = c0.sample_baked(0.0)
+		var t_p1: Vector3 = c0.sample_baked(minf(c0_len, 12.0))
+		var t_fwd: Vector3 = Vector3(t_p1.x - t_p0.x, 0.0, t_p1.z - t_p0.z).normalized()
+		var t_back: Vector3 = -t_fwd
+		stitched.add_point(t_p0 + t_back * 62.0)
+		stitched.add_point(t_p0 + t_back * 36.0)
+		stitched.add_point(t_p0 + t_back * 14.0)
 	for ci: int in loaded:
 		var ch: Dictionary = peninsula.get_chunk(ci)
 		var c: Curve3D = ch["curve"] as Curve3D
@@ -5339,7 +5364,7 @@ func _rebuild_traffic_corridor() -> void:
 			continue
 		var kept: bool = false
 		if tc.has_method("rebind_curve"):
-			kept = bool(tc.call("rebind_curve", stitched))
+			kept = bool(tc.call("rebind_curve", stitched, has_start_tunnel))
 		if kept or tc.global_position.distance_to(anchor) < 160.0:
 			surviving.append(tc)
 			var st_cur: Variant = tc.get("vehicle_style_id")
@@ -5400,28 +5425,39 @@ func _rebuild_traffic_corridor() -> void:
 
 		# Pick a player-safe spawn offset far from the camera & spaced from other cars
 		var start_d: float = -1.0
-		for min_p_gap: float in [240.0, 160.0]:
-			for raw_c: float in spawn_cands:
-				var cand: float = clampf(raw_c, min_spawn_d, max_spawn_d)
-				if absf(cand - player_d) < min_p_gap:
-					continue
-				var clear_c: bool = true
-				for ud: float in used_dists:
-					if absf(cand - ud) < 135.0:
-						clear_c = false
-						break
-				if clear_c:
-					start_d = cand
-					break
-			if start_d >= 0.0:
-				break
-		if start_d < 0.0:
-			start_d = max_spawn_d if absf(max_spawn_d - player_d) >= absf(min_spawn_d - player_d) else min_spawn_d
-		used_dists.append(start_d)
-
 		var dir: float = 1.0
-		if start_d > player_d:
-			dir = -1.0 if (ti % 2 == 0) else 1.0
+		var spawned_in_tunnel: bool = false
+		if has_start_tunnel and player_d < 180.0 and ti == 0:
+			var tun_clear: bool = true
+			for ud: float in used_dists:
+				if absf(14.0 - ud) < 45.0:
+					tun_clear = false
+					break
+			if tun_clear:
+				start_d = 14.0
+				dir = 1.0
+				spawned_in_tunnel = true
+		if not spawned_in_tunnel:
+			for min_p_gap: float in [240.0, 160.0]:
+				for raw_c: float in spawn_cands:
+					var cand: float = clampf(raw_c, min_spawn_d, max_spawn_d)
+					if absf(cand - player_d) < min_p_gap:
+						continue
+					var clear_c: bool = true
+					for ud: float in used_dists:
+						if absf(cand - ud) < 135.0:
+							clear_c = false
+							break
+					if clear_c:
+						start_d = cand
+						break
+				if start_d >= 0.0:
+					break
+			if start_d < 0.0:
+				start_d = max_spawn_d if absf(max_spawn_d - player_d) >= absf(min_spawn_d - player_d) else min_spawn_d
+			if start_d > player_d:
+				dir = -1.0 if (ti % 2 == 0) else 1.0
+		used_dists.append(start_d)
 		var spd: float = 12.2
 		if st_id == "flatbed":
 			spd = 9.2 + float(ti % 2) * 0.8
@@ -5434,5 +5470,520 @@ func _rebuild_traffic_corridor() -> void:
 		var col: Color = palette_90s[(_traffic_cars.size() * 3 + s_idx + peninsula.world_seed) % palette_90s.size()]
 		var tc_new: RigidBody3D = TRAFFIC_CAR_SCRIPT.new() as RigidBody3D
 		_traffic_root.add_child(tc_new)
-		tc_new.call("setup", stitched, start_d, dir, 2.25, spd, col, st_id)
+		tc_new.call("setup", stitched, start_d, dir, 2.25, spd, col, st_id, has_start_tunnel)
 		_traffic_cars.append(tc_new)
+
+
+func _build_start_departure_tunnel(parent: Node3D, chunk: Dictionary) -> void:
+	var curve: Curve3D = chunk["curve"] as Curve3D
+	if curve == null:
+		return
+	var c_len: float = curve.get_baked_length()
+	var p0: Vector3 = curve.sample_baked(0.0)
+	var p1: Vector3 = curve.sample_baked(minf(c_len, 12.0))
+	var fwd: Vector3 = Vector3(p1.x - p0.x, 0.0, p1.z - p0.z)
+	if fwd.length_squared() < 0.0001:
+		fwd = Vector3(0.0, 0.0, -1.0)
+	fwd = fwd.normalized()
+	var back: Vector3 = -fwd
+	var right: Vector3 = fwd.cross(Vector3.UP).normalized()
+	var half_w: float = float(chunk.get("half_w", 4.3))
+	var biome: String = str(chunk.get("biome", "aegean_coast"))
+	var road_style: String = str(chunk.get("road_style", ""))
+
+	var tun_root: Node3D = Node3D.new()
+	tun_root.name = "StartDepartureTunnel"
+	var tun_xf: Transform3D = Transform3D(Basis(right, Vector3.UP, back), p0)
+	tun_root.transform = tun_xf
+	parent.add_child(tun_root)
+
+	var clear_hw: float = half_w + 1.35
+	var wall_h: float = 3.55
+	var arch_h: float = 2.25
+	var crown_y: float = wall_h + arch_h
+	var portal_z: float = 16.0
+	var shaft_end_z: float = 72.0
+	var arch_segs: int = 10
+
+	# 1) Seamless Asphalt Road, Stripes, Shoulders & Physics Slab (z = -0.5 .. 72.0)
+	var road_st: SurfaceTool = SurfaceTool.new()
+	road_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var stripe_st: SurfaceTool = SurfaceTool.new()
+	stripe_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var edge_st: SurfaceTool = SurfaceTool.new()
+	edge_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var sh_st: SurfaceTool = SurfaceTool.new()
+	sh_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var r_segs: int = 8
+	for ri: int in range(r_segs):
+		var z0: float = lerpf(-0.5, shaft_end_z, float(ri) / float(r_segs))
+		var z1: float = lerpf(-0.5, shaft_end_z, float(ri + 1) / float(r_segs))
+		var v0: float = float(ri) / float(r_segs)
+		var v1: float = float(ri + 1) / float(r_segs)
+		# Winding matches CW-from-+Y (normals point UP)
+		_add_quad_uv(road_st, Vector3(-half_w, 0.0, z1), Vector3(half_w, 0.0, z1), Vector3(half_w, 0.0, z0), Vector3(-half_w, 0.0, z0), Vector2(0.0, v1), Vector2(1.0, v1), Vector2(1.0, v0), Vector2(0.0, v0))
+		_add_quad_uv(sh_st, Vector3(-half_w - 3.4, -0.02, z1), Vector3(-half_w, 0.0, z1), Vector3(-half_w, 0.0, z0), Vector3(-half_w - 3.4, -0.02, z0), Vector2(1.0, v1), Vector2(0.0, v1), Vector2(0.0, v0), Vector2(1.0, v0))
+		_add_quad_uv(sh_st, Vector3(half_w, 0.0, z1), Vector3(half_w + 3.4, -0.02, z1), Vector3(half_w + 3.4, -0.02, z0), Vector3(half_w, 0.0, z0), Vector2(0.0, v1), Vector2(1.0, v1), Vector2(1.0, v0), Vector2(0.0, v0))
+		if road_style == "forest_wet_highway":
+			for off_s: float in [-0.22, 0.22]:
+				_add_quad(stripe_st, Vector3(off_s - 0.08, 0.03, z1), Vector3(off_s + 0.08, 0.03, z1), Vector3(off_s + 0.08, 0.03, z0), Vector3(off_s - 0.08, 0.03, z0))
+		elif road_style != "aegean_sunbleached":
+			if ri % 2 == 0:
+				_add_quad(stripe_st, Vector3(-0.13, 0.03, z1), Vector3(0.13, 0.03, z1), Vector3(0.13, 0.03, z0), Vector3(-0.13, 0.03, z0))
+		_add_quad(edge_st, Vector3(-half_w + 0.16, 0.03, z1), Vector3(-half_w + 0.34, 0.03, z1), Vector3(-half_w + 0.34, 0.03, z0), Vector3(-half_w + 0.16, 0.03, z0))
+		_add_quad(edge_st, Vector3(half_w - 0.34, 0.03, z1), Vector3(half_w - 0.16, 0.03, z1), Vector3(half_w - 0.16, 0.03, z0), Vector3(half_w - 0.34, 0.03, z0))
+
+	road_st.generate_normals()
+	var road_mat: Material = _road_mats.get(road_style, _mat_asphalt) as Material
+	if road_mat == null:
+		road_mat = _mat_asphalt
+	_add_mesh_body(tun_root, "TunnelRoadVisual", road_st.commit(), road_mat, false, "")
+	sh_st.generate_normals()
+	var sh_mat: Material = _shoulder_mats.get(road_style, _mat_dirt) as Material
+	if sh_mat == null:
+		sh_mat = _mat_dirt
+	_add_mesh_body(tun_root, "TunnelShoulderVisual", sh_st.commit(), sh_mat, false, "")
+	stripe_st.generate_normals()
+	_add_mesh_body(tun_root, "TunnelStripeVisual", stripe_st.commit(), _mat_stripe, false, "")
+	edge_st.generate_normals()
+	_add_mesh_body(tun_root, "TunnelEdgeVisual", edge_st.commit(), _mat_edge_white, false, "")
+
+	var road_sb: StaticBody3D = StaticBody3D.new()
+	road_sb.name = "TunnelRoadCollision"
+	road_sb.collision_layer = 1
+	road_sb.collision_mask = 0
+	road_sb.add_to_group("surface_asphalt")
+	tun_root.add_child(road_sb)
+	var road_cs: CollisionShape3D = CollisionShape3D.new()
+	var road_box: BoxShape3D = BoxShape3D.new()
+	road_box.size = Vector3(half_w * 2.0 + 4.0, 0.4, 74.0)
+	road_cs.shape = road_box
+	road_cs.position = Vector3(0.0, -0.20, 35.5)
+	road_sb.add_child(road_cs)
+
+	# 2) Shared Materials for Retro 90s Concrete Tunnel Portal
+	var mat_conc: StandardMaterial3D = StandardMaterial3D.new()
+	mat_conc.albedo_color = Color(0.56, 0.54, 0.50)
+	mat_conc.roughness = 0.90
+	mat_conc.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mat_conc_trim: StandardMaterial3D = StandardMaterial3D.new()
+	mat_conc_trim.albedo_color = Color(0.46, 0.44, 0.40)
+	mat_conc_trim.roughness = 0.92
+	var mat_dark_tube: StandardMaterial3D = StandardMaterial3D.new()
+	mat_dark_tube.albedo_color = Color(0.14, 0.14, 0.15)
+	mat_dark_tube.roughness = 0.94
+	mat_dark_tube.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mat_curb: StandardMaterial3D = StandardMaterial3D.new()
+	mat_curb.albedo_color = Color(0.62, 0.60, 0.56)
+	mat_curb.roughness = 0.88
+	var mat_black_end: StandardMaterial3D = StandardMaterial3D.new()
+	mat_black_end.albedo_color = Color(0.008, 0.008, 0.012)
+	mat_black_end.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var mat_sign_green: StandardMaterial3D = StandardMaterial3D.new()
+	mat_sign_green.albedo_color = Color(0.10, 0.30, 0.20)
+	mat_sign_green.roughness = 0.55
+	var mat_sign_cream: StandardMaterial3D = StandardMaterial3D.new()
+	mat_sign_cream.albedo_color = Color(0.92, 0.89, 0.80)
+	mat_sign_cream.roughness = 0.68
+	var mat_sign_yellow: StandardMaterial3D = StandardMaterial3D.new()
+	mat_sign_yellow.albedo_color = Color(0.92, 0.72, 0.18)
+	mat_sign_yellow.roughness = 0.58
+	var mat_chev_red: StandardMaterial3D = StandardMaterial3D.new()
+	mat_chev_red.albedo_color = Color(0.80, 0.18, 0.14)
+	mat_chev_red.roughness = 0.55
+	var mat_lamp_glow: StandardMaterial3D = StandardMaterial3D.new()
+	mat_lamp_glow.albedo_color = Color(1.0, 0.78, 0.42)
+	mat_lamp_glow.emission_enabled = true
+	mat_lamp_glow.emission = Color(1.0, 0.68, 0.26)
+	mat_lamp_glow.emission_energy_multiplier = 2.4
+
+	# 3) Concrete Headwall Facade (z = 15.2 .. 17.6, top y = 8.4)
+	var facade_top: float = 8.4
+	var pillar_w: float = 2.6
+	var facade_hw: float = clear_hw + pillar_w
+	for side_s: float in [-1.0, 1.0]:
+		var pil: MeshInstance3D = MeshInstance3D.new()
+		var pbm: BoxMesh = BoxMesh.new()
+		pbm.size = Vector3(pillar_w, facade_top, 2.4)
+		pil.mesh = pbm
+		pil.position = Vector3(side_s * (clear_hw + pillar_w * 0.5), facade_top * 0.5, portal_z + 0.4)
+		pil.material_override = mat_conc
+		pil.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		tun_root.add_child(pil)
+
+	# Spandrel arch wall following exact elliptical arch curve up to facade_top
+	var arch_pts: Array[Vector2] = []
+	for ai: int in range(arch_segs + 1):
+		var ang: float = PI * float(ai) / float(arch_segs)
+		arch_pts.append(Vector2(-cos(ang) * clear_hw, wall_h + sin(ang) * arch_h))
+
+	var spandrel_st: SurfaceTool = SurfaceTool.new()
+	spandrel_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var z_f: float = portal_z - 0.8
+	var z_b: float = portal_z + 1.6
+	for ai: int in range(arch_segs):
+		var p_a: Vector2 = arch_pts[ai]
+		var p_b: Vector2 = arch_pts[ai + 1]
+		# Front face (-Z)
+		_add_quad(spandrel_st, Vector3(p_a.x, p_a.y, z_f), Vector3(p_b.x, p_b.y, z_f), Vector3(p_b.x, facade_top, z_f), Vector3(p_a.x, facade_top, z_f))
+		# Top cap (+Y)
+		_add_quad(spandrel_st, Vector3(p_a.x, facade_top, z_f), Vector3(p_b.x, facade_top, z_f), Vector3(p_b.x, facade_top, z_b), Vector3(p_a.x, facade_top, z_b))
+		# Inner arch soffit
+		_add_quad(spandrel_st, Vector3(p_a.x, p_a.y, z_b), Vector3(p_b.x, p_b.y, z_b), Vector3(p_b.x, p_b.y, z_f), Vector3(p_a.x, p_a.y, z_f))
+	spandrel_st.generate_normals()
+	_add_mesh_body(tun_root, "TunnelHeadwallArch", spandrel_st.commit(), mat_conc, false, "")
+
+	# Bevelled cornice brow beam
+	var brow: MeshInstance3D = MeshInstance3D.new()
+	var bbm: BoxMesh = BoxMesh.new()
+	bbm.size = Vector3(facade_hw * 2.0 + 0.8, 0.55, 2.95)
+	brow.mesh = bbm
+	brow.position = Vector3(0.0, facade_top + 0.15, portal_z + 0.35)
+	brow.material_override = mat_conc_trim
+	brow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	tun_root.add_child(brow)
+
+	# 4) Compact concrete wing buttresses tucked into flanking mountain shoulders
+	for side_s: float in [-1.0, 1.0]:
+		var wing_st: SurfaceTool = SurfaceTool.new()
+		wing_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var wi0: Vector3 = Vector3(side_s * (clear_hw + 2.2), -1.2, portal_z - 0.1)
+		var wi1: Vector3 = Vector3(side_s * (clear_hw + 9.2), -1.2, 10.6)
+		var wt0: Vector3 = Vector3(wi0.x, 6.4, wi0.z)
+		var wt1: Vector3 = Vector3(wi1.x, 1.4, wi1.z)
+		var thick: Vector3 = Vector3(0.0, 0.0, 2.2)
+		_add_quad(wing_st, wi0, wi1, wt1, wt0)
+		_add_quad(wing_st, wi1 + thick, wi0 + thick, wt0 + thick, wt1 + thick)
+		_add_quad(wing_st, wt0, wt1, wt1 + thick, wt0 + thick)
+		_add_quad(wing_st, wi1, wi1 + thick, wt1 + thick, wt1)
+		wing_st.generate_normals()
+		var w_mat: StandardMaterial3D = mat_conc.duplicate() as StandardMaterial3D
+		w_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_add_mesh_body(tun_root, "TunnelWingWall_%s" % ("R" if side_s > 0.0 else "L"), wing_st.commit(), w_mat, false, "")
+
+	# 5) Retro 90s Highway Signage (facing -Z toward Cove Departure Station)
+	var sign_border: MeshInstance3D = MeshInstance3D.new()
+	var sbb: BoxMesh = BoxMesh.new()
+	sbb.size = Vector3(5.82, 1.32, 0.08)
+	sign_border.mesh = sbb
+	sign_border.position = Vector3(0.0, 7.05, 15.10)
+	sign_border.material_override = mat_sign_cream
+	sign_border.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	tun_root.add_child(sign_border)
+
+	var sign_bg: MeshInstance3D = MeshInstance3D.new()
+	var sbg: BoxMesh = BoxMesh.new()
+	sbg.size = Vector3(5.6, 1.12, 0.09)
+	sign_bg.mesh = sbg
+	sign_bg.position = Vector3(0.0, 7.05, 15.07)
+	sign_bg.material_override = mat_sign_green
+	sign_bg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	tun_root.add_child(sign_bg)
+
+	var lbl_main: Label3D = Label3D.new()
+	lbl_main.text = "COVE PASS TUNNEL"
+	lbl_main.font_size = 56
+	lbl_main.pixel_size = 0.0068
+	lbl_main.position = Vector3(0.0, 7.18, 15.00)
+	lbl_main.rotation.y = PI
+	lbl_main.modulate = Color(0.96, 0.94, 0.86)
+	lbl_main.outline_size = 4
+	lbl_main.outline_modulate = Color(0.04, 0.14, 0.08)
+	tun_root.add_child(lbl_main)
+
+	var lbl_sub: Label3D = Label3D.new()
+	lbl_sub.text = "THROUGH TRAFFIC ONLY"
+	lbl_sub.font_size = 36
+	lbl_sub.pixel_size = 0.0062
+	lbl_sub.position = Vector3(0.0, 6.72, 15.00)
+	lbl_sub.rotation.y = PI
+	lbl_sub.modulate = Color(0.96, 0.90, 0.74)
+	lbl_sub.outline_size = 3
+	lbl_sub.outline_modulate = Color(0.04, 0.14, 0.08)
+	tun_root.add_child(lbl_sub)
+
+	# Yellow clearance plaque ("4.8 m")
+	var clr_plaque: MeshInstance3D = MeshInstance3D.new()
+	var cpm: BoxMesh = BoxMesh.new()
+	cpm.size = Vector3(1.18, 0.44, 0.08)
+	clr_plaque.mesh = cpm
+	clr_plaque.position = Vector3(0.0, 6.08, 15.10)
+	clr_plaque.material_override = mat_sign_yellow
+	clr_plaque.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	tun_root.add_child(clr_plaque)
+
+	var lbl_clr: Label3D = Label3D.new()
+	lbl_clr.text = "4.8 m"
+	lbl_clr.font_size = 44
+	lbl_clr.pixel_size = 0.0056
+	lbl_clr.position = Vector3(0.0, 6.08, 15.04)
+	lbl_clr.rotation.y = PI
+	lbl_clr.modulate = Color(0.10, 0.10, 0.10)
+	lbl_clr.outline_size = 0
+	tun_root.add_child(lbl_clr)
+
+	# Left/right vertical red-and-white chevron marker strips on inner jambs
+	for side_s: float in [-1.0, 1.0]:
+		for ci: int in range(6):
+			var strip: MeshInstance3D = MeshInstance3D.new()
+			var sm: BoxMesh = BoxMesh.new()
+			sm.size = Vector3(0.42, 0.56, 0.08)
+			strip.mesh = sm
+			strip.position = Vector3(side_s * (clear_hw + 0.55), 0.55 + float(ci) * 0.56, 15.12)
+			strip.material_override = mat_chev_red if (ci % 2 == 0) else mat_sign_cream
+			strip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			tun_root.add_child(strip)
+
+	# Right-side warning sign post
+	var post_mi: MeshInstance3D = MeshInstance3D.new()
+	var post_cyl: CylinderMesh = CylinderMesh.new()
+	post_cyl.top_radius = 0.055
+	post_cyl.bottom_radius = 0.06
+	post_cyl.height = 2.6
+	post_cyl.radial_segments = 6
+	post_mi.mesh = post_cyl
+	post_mi.position = Vector3(half_w + 1.85, 1.3, 12.2)
+	post_mi.material_override = mat_conc_trim
+	post_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	tun_root.add_child(post_mi)
+
+	var warn_board: MeshInstance3D = MeshInstance3D.new()
+	var wbm: BoxMesh = BoxMesh.new()
+	wbm.size = Vector3(1.18, 0.72, 0.06)
+	warn_board.mesh = wbm
+	warn_board.position = Vector3(half_w + 1.85, 2.35, 12.16)
+	warn_board.material_override = mat_chev_red
+	warn_board.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	tun_root.add_child(warn_board)
+
+	var warn_lbl: Label3D = Label3D.new()
+	warn_lbl.text = "DO NOT ENTER\nTHROUGH TRAFFIC"
+	warn_lbl.font_size = 30
+	warn_lbl.pixel_size = 0.0046
+	warn_lbl.position = Vector3(half_w + 1.85, 2.35, 12.11)
+	warn_lbl.rotation.y = PI
+	warn_lbl.modulate = Color(0.98, 0.96, 0.92)
+	warn_lbl.outline_size = 2
+	warn_lbl.outline_modulate = Color(0.28, 0.04, 0.04)
+	tun_root.add_child(warn_lbl)
+
+	# 6) Deep Dark Vaulted Interior Shaft (z = 16.0 .. 72.0)
+	var tube_st: SurfaceTool = SurfaceTool.new()
+	tube_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for side_s: float in [-1.0, 1.0]:
+		var wx: float = side_s * clear_hw
+		_add_quad(tube_st, Vector3(wx, 0.0, portal_z), Vector3(wx, wall_h, portal_z), Vector3(wx, wall_h, shaft_end_z), Vector3(wx, 0.0, shaft_end_z))
+	for ai: int in range(arch_segs):
+		var pa: Vector2 = arch_pts[ai]
+		var pb: Vector2 = arch_pts[ai + 1]
+		_add_quad(tube_st, Vector3(pa.x, pa.y, portal_z), Vector3(pb.x, pb.y, portal_z), Vector3(pb.x, pb.y, shaft_end_z), Vector3(pa.x, pa.y, shaft_end_z))
+	tube_st.generate_normals()
+	_add_mesh_body(tun_root, "TunnelInteriorVault", tube_st.commit(), mat_dark_tube, false, "")
+
+	# Reflective concrete side curbs
+	for side_s: float in [-1.0, 1.0]:
+		var curb: MeshInstance3D = MeshInstance3D.new()
+		var cbm: BoxMesh = BoxMesh.new()
+		cbm.size = Vector3(0.50, 0.24, shaft_end_z - portal_z)
+		curb.mesh = cbm
+		curb.position = Vector3(side_s * (clear_hw - 0.25), 0.12, (portal_z + shaft_end_z) * 0.5)
+		curb.material_override = mat_curb
+		curb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		tun_root.add_child(curb)
+
+	# Pitch-black unshaded far wall + 2 soft darkness fade curtains so the shaft fades smoothly to black
+	# (prevents distant sunlight from illuminating the deep tunnel roadbed behind the mountain!)
+	var back_wall: MeshInstance3D = MeshInstance3D.new()
+	var bwm: BoxMesh = BoxMesh.new()
+	bwm.size = Vector3(clear_hw * 2.4, crown_y + 2.6, 0.8)
+	back_wall.mesh = bwm
+	back_wall.position = Vector3(0.0, (crown_y + 1.0) * 0.5 - 0.8, 56.0)
+	back_wall.material_override = mat_black_end
+	back_wall.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	tun_root.add_child(back_wall)
+
+	var fade_specs: Array[Array] = [
+		[34.0, 0.44],
+		[45.0, 0.78]
+	]
+	for fs: Array in fade_specs:
+		var curtain: MeshInstance3D = MeshInstance3D.new()
+		var cqm: QuadMesh = QuadMesh.new()
+		cqm.size = Vector2(clear_hw * 2.2, crown_y + 1.4)
+		curtain.mesh = cqm
+		curtain.position = Vector3(0.0, crown_y * 0.5 - 0.2, float(fs[0]))
+		curtain.rotation.y = PI
+		var cmat: StandardMaterial3D = StandardMaterial3D.new()
+		cmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		cmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		cmat.albedo_color = Color(0.015, 0.015, 0.020, float(fs[1]))
+		cmat.render_priority = 1
+		curtain.material_override = cmat
+		curtain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		tun_root.add_child(curtain)
+
+	# 3 warm sodium-amber ceiling light fixtures + 1 soft entrance OmniLight3D
+	for lz: float in [21.0, 32.0, 43.0]:
+		var fix: MeshInstance3D = MeshInstance3D.new()
+		var fbm: BoxMesh = BoxMesh.new()
+		fbm.size = Vector3(0.42, 0.12, 2.2)
+		fix.mesh = fbm
+		fix.position = Vector3(0.0, crown_y - 0.16, lz)
+		fix.material_override = mat_lamp_glow
+		fix.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		tun_root.add_child(fix)
+
+	var tun_omni: OmniLight3D = OmniLight3D.new()
+	tun_omni.name = "TunnelEntranceLight"
+	tun_omni.position = Vector3(0.0, 4.9, 22.0)
+	tun_omni.light_color = Color(1.0, 0.72, 0.34)
+	tun_omni.light_energy = 1.6
+	tun_omni.omni_range = 16.0
+	tun_omni.shadow_enabled = false
+	tun_root.add_child(tun_omni)
+
+	# 7) Massive Sculpted Mountain Ridge sealing off the empty horizon (z = 17.4 .. 135.0, x = -125 .. +125)
+	var m_nx: int = 20
+	var m_nz: int = 14
+	var m_verts: Array = []
+	var m_cols: Array = []
+	var m_uvs: Array = []
+	for iz: int in range(m_nz + 1):
+		var uz: float = float(iz) / float(m_nz)
+		var base_lz: float = lerpf(17.4, 135.0, uz)
+		var v_row: Array[Vector3] = []
+		var c_row: Array[Color] = []
+		var u_row: Array[Vector2] = []
+		for ix: int in range(m_nx + 1):
+			var ux: float = float(ix) / float(m_nx)
+			var lx: float = lerpf(-125.0, 125.0, ux)
+			# Pull front mountain flanks slightly forward to hug the tunnel portal shoulders organically
+			var wing_pull: float = smoothstep(clear_hw + 2.0, clear_hw + 16.0, absf(lx)) * (1.0 - smoothstep(0.0, 0.35, uz))
+			var lz: float = base_lz - wing_pull * 5.2
+			var wp: Vector3 = tun_xf * Vector3(lx, 0.0, lz)
+			var ts: Dictionary = peninsula.sample_world_terrain(wp.x, wp.z)
+			var base_world_y: float = float(ts["y"]) - p0.y - 1.5
+			var ridge_env_z: float = smoothstep(0.0, 0.42, uz) * (1.0 - smoothstep(0.86, 1.0, uz) * 0.25)
+			var ridge_env_x: float = 1.0 - smoothstep(42.0, 122.0, absf(lx))
+			var fbm_h: float = (
+				0.52 + 0.28 * sin(lx * 0.048 + lz * 0.021)
+				+ 0.22 * cos(lx * 0.095 - lz * 0.052)
+				+ 0.14 * sin(lz * 0.072 + 1.1)
+			)
+			var ridge_h: float = (34.0 + 24.0 * clampf(fbm_h, 0.0, 1.0)) * ridge_env_z * ridge_env_x
+			var ly: float = base_world_y + ridge_h
+			# Ensure clean seal over the concrete portal brow without ever dipping inside opening
+			var brow_blend: float = 1.0 - smoothstep(clear_hw + 2.0, clear_hw + 14.0, absf(lx))
+			var front_seal: float = 1.0 - smoothstep(17.4, 34.0, lz)
+			if brow_blend > 0.001 and front_seal > 0.001:
+				var min_seal_y: float = 7.8 + (lz - 17.4) * 0.48 + 1.6 * sin(lx * 0.18) * 0.5
+				ly = lerpf(ly, maxf(ly, min_seal_y), brow_blend * front_seal)
+			if absf(lx) <= clear_hw + 3.0 and lz < 24.0:
+				ly = maxf(ly, 8.2)
+			# Pin very outer left/right edges cleanly to terrain level
+			var edge_drop: float = smoothstep(106.0, 125.0, absf(lx))
+			ly = lerpf(ly, base_world_y, edge_drop)
+			var bcol: Color = _biome_ground_color(biome, wp.y + ly, lx, false, wp.x, wp.z)
+			var cmask: float = float(ts.get("coastal_mask", 0.0))
+			var arid: float = float(ts.get("aridity", 0.45))
+			var elev_n: float = clampf(float(ts.get("elevation", 0.25)) + ly / 120.0, 0.0, 1.0)
+			v_row.append(Vector3(lx, ly, lz))
+			c_row.append(Color(bcol.r, bcol.g, bcol.b, cmask))
+			u_row.append(Vector2(arid, elev_n))
+		m_verts.append(v_row)
+		m_cols.append(c_row)
+		m_uvs.append(u_row)
+
+	var m_norms: Array = []
+	for iz: int in range(m_nz + 1):
+		var n_row: Array[Vector3] = []
+		for ix: int in range(m_nx + 1):
+			var ix_l: int = maxi(0, ix - 1)
+			var ix_r: int = mini(m_nx, ix + 1)
+			var iz_u: int = maxi(0, iz - 1)
+			var iz_d: int = mini(m_nz, iz + 1)
+			var hl: float = ((m_verts[iz] as Array[Vector3])[ix_l]).y
+			var hr: float = ((m_verts[iz] as Array[Vector3])[ix_r]).y
+			var hu: float = ((m_verts[iz_u] as Array[Vector3])[ix]).y
+			var hd: float = ((m_verts[iz_d] as Array[Vector3])[ix]).y
+			var dx_m: float = ((m_verts[iz] as Array[Vector3])[ix_r]).x - ((m_verts[iz] as Array[Vector3])[ix_l]).x
+			var dz_m: float = ((m_verts[iz_d] as Array[Vector3])[ix]).z - ((m_verts[iz_u] as Array[Vector3])[ix]).z
+			n_row.append(Vector3(hl - hr, maxf(dx_m, 1.0), hu - hd).normalized())
+		m_norms.append(n_row)
+
+	var m_st: SurfaceTool = SurfaceTool.new()
+	m_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for iz: int in range(m_nz):
+		var r0: Array[Vector3] = m_verts[iz] as Array[Vector3]
+		var r1: Array[Vector3] = m_verts[iz + 1] as Array[Vector3]
+		var c0: Array[Color] = m_cols[iz] as Array[Color]
+		var c1: Array[Color] = m_cols[iz + 1] as Array[Color]
+		var u0: Array[Vector2] = m_uvs[iz] as Array[Vector2]
+		var u1: Array[Vector2] = m_uvs[iz + 1] as Array[Vector2]
+		var n0: Array[Vector3] = m_norms[iz] as Array[Vector3]
+		var n1: Array[Vector3] = m_norms[iz + 1] as Array[Vector3]
+		for ix: int in range(m_nx):
+			_add_quad_col_uv_nrm(m_st, r1[ix], r1[ix + 1], r0[ix + 1], r0[ix], c1[ix], c1[ix + 1], c0[ix + 1], c0[ix], u1[ix], u1[ix + 1], u0[ix + 1], u0[ix], n1[ix], n1[ix + 1], n0[ix + 1], n0[ix])
+	_add_mesh_body(tun_root, "StartTunnelMountain", m_st.commit(), _mat_terrain_vcol, false, "")
+
+	# Scatter 18 grounded pine / cypress / umbrella_pine trees across brow & mountain crest
+	var tree_keys: Array[String] = ["pine", "cypress", "umbrella_pine"]
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 199407
+	for ti: int in range(18):
+		var pick_k: String = tree_keys[ti % tree_keys.size()]
+		var t_mesh: Mesh = _prop_mesh_cache.get(pick_k, null) as Mesh
+		if t_mesh == null:
+			continue
+		var ix_t: int = rng.randi_range(2, m_nx - 2)
+		var iz_t: int = rng.randi_range(0, 7)
+		var tv: Vector3 = (m_verts[iz_t] as Array[Vector3])[ix_t]
+		if tv.y < 11.0:
+			continue
+		var t_mi: MeshInstance3D = MeshInstance3D.new()
+		t_mi.mesh = t_mesh
+		var ts_sc: float = rng.randf_range(0.95, 1.55)
+		t_mi.scale = Vector3.ONE * ts_sc
+		t_mi.position = tv + Vector3(0.0, -1.65, 0.0)
+		t_mi.rotation.y = rng.randf_range(0.0, TAU)
+		t_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		tun_root.add_child(t_mi)
+
+	# 8) Player & Player-Vehicle-Only Barrier (z = 18.0; NPC traffic ignores this group!)
+	var barrier: StaticBody3D = StaticBody3D.new()
+	barrier.name = "StartTunnelPlayerBarrier"
+	barrier.add_to_group("traffic_passthrough_barriers")
+	barrier.collision_layer = 1
+	barrier.collision_mask = 0
+	tun_root.add_child(barrier)
+	var b_cs: CollisionShape3D = CollisionShape3D.new()
+	var b_box: BoxShape3D = BoxShape3D.new()
+	b_box.size = Vector3(clear_hw * 2.0 + 4.0, 6.2, 1.4)
+	b_cs.shape = b_box
+	b_cs.position = Vector3(0.0, 3.35, 18.0) # Bottom at y = 0.25m above road
+	barrier.add_child(b_cs)
+
+	var toast_area: Area3D = Area3D.new()
+	toast_area.name = "StartTunnelWarningArea"
+	toast_area.collision_layer = 0
+	toast_area.collision_mask = 6 # Player (2) + Vehicle (4)
+	var ta_cs: CollisionShape3D = CollisionShape3D.new()
+	var ta_box: BoxShape3D = BoxShape3D.new()
+	ta_box.size = Vector3(clear_hw * 2.0 + 2.0, 4.4, 3.2)
+	ta_cs.shape = ta_box
+	ta_cs.position = Vector3(0.0, 2.2, 15.6)
+	toast_area.add_child(ta_cs)
+	toast_area.body_entered.connect(_on_start_tunnel_barrier_entered)
+	tun_root.add_child(toast_area)
+
+
+func _on_start_tunnel_barrier_entered(body: Node3D) -> void:
+	if body == null or body.is_in_group("traffic_cars"):
+		return
+	var now_msec: int = Time.get_ticks_msec()
+	if now_msec - _start_tunnel_toast_msec < 4000:
+		return
+	_start_tunnel_toast_msec = now_msec
+	GameState.show_toast("Cove Pass Tunnel — Through Traffic Only. Head north for the expedition!")

@@ -35,7 +35,7 @@ static func get_preset_config(preset_id: String) -> Dictionary:
 				"id": "low",
 				"label": "Low (Max FPS)",
 				"shadow_mode": DirectionalLight3D.SHADOW_ORTHOGONAL,
-				"shadow_dist": 85.0,
+				"shadow_dist": 75.0,
 				"tree_shadows": false,
 				"ssao": false,
 				"ssao_scale": 0.0,
@@ -45,15 +45,15 @@ static func get_preset_config(preset_id: String) -> Dictionary:
 				"vis_scale": 0.55,
 				"particle_ratio": 0.25,
 				"bird_scale": 0.45,
-				"road_light_cull": 85.0,
-				"dusk_light_cull": 90.0
+				"road_light_cull": 80.0,
+				"dusk_light_cull": 85.0
 			}
 		"medium":
 			return {
 				"id": "medium",
 				"label": "Medium (Balanced)",
 				"shadow_mode": DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS,
-				"shadow_dist": 135.0,
+				"shadow_dist": 110.0,
 				"tree_shadows": true,
 				"ssao": true,
 				"ssao_scale": 0.65,
@@ -63,26 +63,26 @@ static func get_preset_config(preset_id: String) -> Dictionary:
 				"vis_scale": 0.78,
 				"particle_ratio": 0.60,
 				"bird_scale": 0.75,
-				"road_light_cull": 115.0,
-				"dusk_light_cull": 125.0
+				"road_light_cull": 100.0,
+				"dusk_light_cull": 110.0
 			}
 		_:
 			return {
 				"id": "high",
 				"label": "High (Cinematic)",
 				"shadow_mode": DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS,
-				"shadow_dist": 190.0,
+				"shadow_dist": 145.0,
 				"tree_shadows": true,
 				"ssao": true,
 				"ssao_scale": 1.0,
-				"ssil": true,
+				"ssil": false,
 				"volumetric_fog": true,
 				"valley_mist": true,
 				"vis_scale": 1.0,
 				"particle_ratio": 1.0,
 				"bird_scale": 1.0,
-				"road_light_cull": 145.0,
-				"dusk_light_cull": 160.0
+				"road_light_cull": 125.0,
+				"dusk_light_cull": 135.0
 			}
 
 

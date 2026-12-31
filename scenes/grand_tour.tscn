@@ -70,9 +70,9 @@ shader_parameter/cirrus_sky_tint_fade = 0.0
 shader_parameter/cirrus_position1 = Vector2(0.04, 0.02)
 shader_parameter/cirrus_position2 = Vector2(0.18, 0.09)
 shader_parameter/cumulus_enabled = true
-shader_parameter/cumulus_hq_noise = true
-shader_parameter/cumulus_steps_zenith = 18
-shader_parameter/cumulus_steps_horizon = 22
+shader_parameter/cumulus_hq_noise = false
+shader_parameter/cumulus_steps_zenith = 12
+shader_parameter/cumulus_steps_horizon = 15
 shader_parameter/cumulus_coverage = 0.52
 shader_parameter/cumulus_thickness = 0.0243
 shader_parameter/cumulus_noise_freq = 2.7
@@ -93,7 +93,8 @@ shader_parameter/moon_matrix = Basis(-0.6546343, -0.27089065, -0.7057423, 0.7522
 
 [sub_resource type="Sky" id="Sky_gt"]
 sky_material = SubResource("SkyMat_gt")
-radiance_size = 2
+process_mode = 2
+radiance_size = 1
 
 [sub_resource type="Environment" id="Env_gt"]
 background_mode = 2
@@ -113,7 +114,7 @@ ssao_detail = 0.45
 ssao_horizon = 0.12
 ssao_sharpness = 0.95
 ssao_light_affect = 0.16
-ssil_enabled = true
+ssil_enabled = false
 ssil_radius = 4.2
 ssil_intensity = 0.42
 ssil_sharpness = 0.95
@@ -165,7 +166,7 @@ directional_shadow_split_2 = 0.16
 directional_shadow_split_3 = 0.44
 directional_shadow_blend_splits = true
 directional_shadow_fade_start = 0.82
-directional_shadow_max_distance = 190.0
+directional_shadow_max_distance = 145.0
 
 [node name="MoonLight" type="DirectionalLight3D" parent="."]
 transform = Transform3D(0.829038, -0.32899, 0.452254, 0, 0.809017, 0.587785, -0.559193, -0.487296, 0.670706, 0, 40, 0)
