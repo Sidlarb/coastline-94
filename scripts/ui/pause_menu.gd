@@ -11,6 +11,9 @@ var _graphics_panel: VBoxContainer = null
 var _graphics_preset_buttons: Dictionary = {}
 var _graphics_summary_label: Label = null
 var _convoy_panel: VBoxContainer = null
+var _reset_confirm_panel: VBoxContainer = null
+var _pending_reset_exp_id: String = ""
+var _pending_reset_seed: int = -1
 var _edit_player_name: LineEdit = null
 var _edit_host_ip: LineEdit = null
 var _edit_port: LineEdit = null
@@ -87,7 +90,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 
-	if visible and ((_audio_panel != null and _audio_panel.visible) or (_graphics_panel != null and _graphics_panel.visible) or (_convoy_panel != null and _convoy_panel.visible)):
+	if visible and ((_audio_panel != null and _audio_panel.visible) or (_graphics_panel != null and _graphics_panel.visible) or (_convoy_panel != null and _convoy_panel.visible) or (_reset_confirm_panel != null and _reset_confirm_panel.visible)):
 		show_main_panel()
 		get_viewport().set_input_as_handled()
 		return
@@ -149,9 +152,28 @@ func show_main_panel() -> void:
 		_graphics_panel.visible = false
 	if _convoy_panel != null:
 		_convoy_panel.visible = false
+	if _reset_confirm_panel != null:
+		_reset_confirm_panel.visible = false
 	if _convoy_timer != null:
 		_convoy_timer.stop()
 	_refresh_status_header()
+
+
+func show_reset_confirm_panel(exp_id: String = "", new_seed: int = -1) -> void:
+	_pending_reset_exp_id = exp_id
+	_pending_reset_seed = new_seed
+	if _main_panel != null:
+		_main_panel.visible = false
+	if _audio_panel != null:
+		_audio_panel.visible = false
+	if _graphics_panel != null:
+		_graphics_panel.visible = false
+	if _convoy_panel != null:
+		_convoy_panel.visible = false
+	if _reset_confirm_panel != null:
+		_reset_confirm_panel.visible = true
+	if _convoy_timer != null:
+		_convoy_timer.stop()
 
 
 func show_audio_panel() -> void:
@@ -381,9 +403,54 @@ func _build_ui() -> void:
 	btn_new_endless.pressed.connect(_on_new_endless_pressed)
 	_main_panel.add_child(btn_new_endless)
 
+	var btn_reset_game: Button = _make_menu_button("Reset Game & Upgrades")
+	btn_reset_game.name = "BtnResetGame"
+	btn_reset_game.add_theme_color_override("font_color", Color(1.0, 0.56, 0.44))
+	btn_reset_game.pressed.connect(_on_reset_game_pressed)
+	_main_panel.add_child(btn_reset_game)
+
 	var btn_quit: Button = _make_menu_button("Quit to Desktop")
 	btn_quit.pressed.connect(_on_quit_pressed)
 	_main_panel.add_child(btn_quit)
+
+	# --- RESET CONFIRMATION PANEL ---
+	_reset_confirm_panel = VBoxContainer.new()
+	_reset_confirm_panel.name = "ResetConfirmPanel"
+	_reset_confirm_panel.visible = false
+	_reset_confirm_panel.add_theme_constant_override("separation", 12)
+	root_vbox.add_child(_reset_confirm_panel)
+
+	var rc_hdr: Label = Label.new()
+	rc_hdr.text = "CONFIRM RESET"
+	rc_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	rc_hdr.add_theme_font_size_override("font_size", 17)
+	rc_hdr.add_theme_color_override("font_color", Color(1.0, 0.52, 0.40))
+	_reset_confirm_panel.add_child(rc_hdr)
+
+	var rc_msg: Label = Label.new()
+	rc_msg.text = "All progress, money, and vehicle upgrades will be reset. Are you sure?"
+	rc_msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	rc_msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rc_msg.add_theme_font_size_override("font_size", 14)
+	rc_msg.add_theme_color_override("font_color", Color(0.95, 0.90, 0.80))
+	_reset_confirm_panel.add_child(rc_msg)
+
+	var rc_btns: HBoxContainer = HBoxContainer.new()
+	rc_btns.add_theme_constant_override("separation", 10)
+	_reset_confirm_panel.add_child(rc_btns)
+
+	var btn_confirm_reset: Button = _make_menu_button("Confirm Reset", true)
+	btn_confirm_reset.name = "BtnConfirmReset"
+	btn_confirm_reset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_confirm_reset.add_theme_color_override("font_color", Color(1.0, 0.62, 0.50))
+	btn_confirm_reset.pressed.connect(_on_confirm_reset_pressed)
+	rc_btns.add_child(btn_confirm_reset)
+
+	var btn_cancel_reset: Button = _make_menu_button("Cancel")
+	btn_cancel_reset.name = "BtnCancelReset"
+	btn_cancel_reset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_cancel_reset.pressed.connect(show_main_panel)
+	rc_btns.add_child(btn_cancel_reset)
 
 	_status_label = Label.new()
 	_status_label.text = ""
@@ -786,18 +853,33 @@ func _on_new_expedition_pressed() -> void:
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.randomize()
 	var next_seed: int = rng.randi_range(1000, 9999)
-	GameState.start_expedition("coast_to_cape", next_seed)
+	show_reset_confirm_panel("coast_to_cape", next_seed)
 
 
 func _on_new_timber_ridge_pressed() -> void:
-	GameState.start_expedition("timber_ridge_highway", 1994)
+	show_reset_confirm_panel("timber_ridge_highway", 1994)
 
 
 func _on_new_endless_pressed() -> void:
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.randomize()
 	var next_seed: int = rng.randi_range(1000, 9999)
-	GameState.start_expedition("endless_highway", next_seed)
+	show_reset_confirm_panel("endless_highway", next_seed)
+
+
+func _on_reset_game_pressed() -> void:
+	show_reset_confirm_panel("", -1)
+
+
+func _on_confirm_reset_pressed() -> void:
+	var exp_id: String = _pending_reset_exp_id
+	var seed_val: int = _pending_reset_seed
+	_pending_reset_exp_id = ""
+	_pending_reset_seed = -1
+	GameState.reset_all_progress(exp_id, seed_val)
+	if exp_id.is_empty():
+		close_menu()
+		GameState.show_toast("Progress and all vehicle upgrades reset to stock.")
 
 
 func _on_quit_pressed() -> void:

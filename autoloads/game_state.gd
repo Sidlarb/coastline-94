@@ -198,11 +198,12 @@ func set_driving_state(driving: bool) -> void:
 	driving_state_changed.emit(is_driving)
 
 
-func set_camera_mode(third_person: bool) -> void:
-	if is_third_person_camera == third_person:
+func set_camera_mode(_third_person: bool) -> void:
+	# Strictly First-Person (FPP) — 3rd-person camera removed
+	if not is_third_person_camera:
 		return
-	is_third_person_camera = third_person
-	camera_mode_changed.emit(is_third_person_camera)
+	is_third_person_camera = false
+	camera_mode_changed.emit(false)
 
 
 func set_map_editor_active(active: bool) -> void:
@@ -677,7 +678,78 @@ func get_stage_name() -> String:
 			return "Aegean Peninsula"
 
 
+func reset_all_upgrades_to_stock() -> void:
+	var keys: Array[String] = ["engine", "radiator", "gearbox", "exhaust", "suspension", "tires", "headlights", "roof_rack"]
+	for k: String in keys:
+		installed_upgrades[k] = 1
+		upgrade_installed.emit(k, 1)
+
+
+func reset_all_progress(exp_id: String = "", new_seed: int = -1) -> void:
+	reset_all_upgrades_to_stock()
+	money = 99999 if (DEV_INFINITE_MONEY and not _is_audit_mode()) else 120
+	delivered_count = 0
+	trip_odometer_km = 0.0
+	car_fuel = 38.0
+	car_condition = 100.0
+	car_dirt_level = 0.0
+	car_paint_id = "teal"
+	unlocked_paints = ["teal"]
+	car_wheel_style = "steelie"
+	unlocked_wheel_styles = ["steelie"]
+	has_dashboard_charm = false
+	has_fuzzy_dice = false
+	has_sticker_pack = false
+	jerrycan_fuel = 10.0
+	has_flashlight = false
+	has_thermos = false
+	cigarette_count = 0
+	drink_count = 0
+	thermos_sips = 0
+	buzz_level = 0.0
+	fatigue_level = 0.0
+	expedition_leg_index = 0
+	expedition_completed_flag = false
+	expedition_elapsed_sec = 0.0
+	expedition_fuel_used_l = 0.0
+	expedition_overheat_count = 0
+	expedition_stuck_count = 0
+	expedition_repairs_count = 0
+	_last_tel_fuel = -1.0
+	_was_overheating = false
+	_loaded_world_snapshot = {}
+
+	var am: Node = get_node_or_null("/root/AudioManager")
+	if am != null and am.has_method("reset_radio_off"):
+		am.call("reset_radio_off")
+
+	var tree: SceneTree = get_tree()
+	if tree != null:
+		for cn: Node in tree.get_nodes_in_group("player_vehicle"):
+			if is_instance_valid(cn) and cn.has_method("reset_upgrades_to_stock"):
+				cn.call("reset_upgrades_to_stock")
+
+	money_changed.emit(money)
+	delivered_count_changed.emit(delivered_count)
+	car_paint_changed.emit(car_paint_id)
+	car_wheel_style_changed.emit(car_wheel_style)
+	dashboard_charm_changed.emit(has_dashboard_charm)
+	fuzzy_dice_changed.emit(has_fuzzy_dice)
+	sticker_pack_changed.emit(has_sticker_pack)
+	car_dirt_changed.emit(car_dirt_level)
+	fatigue_changed.emit(fatigue_level)
+	pocket_updated.emit()
+
+	if not _is_audit_mode():
+		save_game()
+
+	if not exp_id.is_empty():
+		start_expedition(exp_id, new_seed if new_seed > 0 else world_seed)
+
+
 func start_expedition(exp_id: String, new_seed: int) -> void:
+	if not _is_audit_mode():
+		reset_all_upgrades_to_stock()
 	expedition_id = exp_id
 	expedition_leg_index = 0
 	expedition_completed_flag = false

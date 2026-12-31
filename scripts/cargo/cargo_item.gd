@@ -34,6 +34,7 @@ var origin_board_id: String = ""
 
 var _prev_linear_velocity: Vector3 = Vector3.ZERO
 var _impact_cooldown: float = 0.0
+var _soft_settle_timer: float = 0.0
 
 @onready var _mesh_instance: MeshInstance3D = $MeshInstance3D
 @onready var _collision_shape: CollisionShape3D = $CollisionShape3D
@@ -54,6 +55,11 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	if _impact_cooldown > 0.0:
 		_impact_cooldown = maxf(0.0, _impact_cooldown - delta)
+	if _soft_settle_timer > 0.0:
+		_soft_settle_timer = maxf(0.0, _soft_settle_timer - delta)
+		if _soft_settle_timer <= 0.0 and not is_held and not is_secured_in_trunk:
+			linear_damp = 0.25
+			angular_damp = 0.45
 
 	if cargo_type == "fish" and not is_delivered and freshness_left > 0.0:
 		freshness_left = maxf(0.0, freshness_left - delta)
@@ -248,3 +254,11 @@ func unsecure_from_car(world_parent: Node3D) -> void:
 	freeze = false
 	sleeping = false
 	reset_physics_interpolation()
+
+
+func begin_soft_settle(duration: float = 0.35) -> void:
+	_soft_settle_timer = duration
+	linear_damp = 5.0
+	angular_damp = 7.0
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO

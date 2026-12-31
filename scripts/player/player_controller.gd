@@ -9,8 +9,13 @@ extends CharacterBody3D
 
 var _gravity: float = 9.8
 var _in_vehicle: bool = false
+const HOLD_DEPTH_DEFAULT: float = 1.35
+const HOLD_DEPTH_MIN: float = 0.72
+const HOLD_DEPTH_MAX: float = 2.35
+
 var _held_item: RigidBody3D = null
 var _held_rot_euler: Vector3 = Vector3.ZERO
+var _hold_depth: float = HOLD_DEPTH_DEFAULT
 var _is_rotating_item: bool = false
 var _active_target: Node = null
 var _active_engine_slot: InteractablePart = null
@@ -92,26 +97,27 @@ func _process(delta: float) -> void:
 	if active_nozzle_kind != "" and not _in_vehicle:
 		_sync_nozzle_visuals(delta)
 	if _held_item != null and not _in_vehicle:
-		# Smooth box rotation
+		# Smooth multi-axis box rotation
 		var target_basis: Basis = Basis.from_euler(_held_rot_euler)
 		_held_item.transform.basis = _held_item.transform.basis.slerp(target_basis, clampf(delta * 14.0, 0.0, 1.0))
 
-		# Real-time 3D sphere cast prevents held box from clipping into car doors, pillars, or walls
+		# Check ONLY World terrain/walls (layer 1) so held cargo glides smoothly inside open trunk & cabin
 		var cam_pos: Vector3 = _camera.global_position
-		var desired_world: Vector3 = _camera.global_transform * _hold_default_local
+		var target_offset: Vector3 = Vector3(_hold_default_local.x, _hold_default_local.y, -_hold_depth)
+		var desired_world: Vector3 = _camera.global_transform * target_offset
 		var motion: Vector3 = desired_world - cam_pos
 		var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 		var shape_query: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
 		shape_query.shape = _hold_probe_shape
 		shape_query.transform = Transform3D(Basis.IDENTITY, cam_pos)
 		shape_query.motion = motion
-		shape_query.collision_mask = 5 # World + Vehicle
+		shape_query.collision_mask = 1 # World only — ignore outer vehicle shell & other cargo while carrying inside
 		shape_query.exclude = [get_rid()]
 		var fractions: PackedFloat32Array = space.cast_motion(shape_query)
 		var safe_frac: float = 1.0
 		if fractions.size() >= 1:
-			safe_frac = clampf(fractions[0], 0.32, 1.0)
-		var target_local: Vector3 = _hold_default_local * safe_frac
+			safe_frac = clampf(fractions[0], 0.30, 1.0)
+		var target_local: Vector3 = target_offset * safe_frac
 		_hold_point.position = _hold_point.position.lerp(target_local, clampf(delta * 20.0, 0.0, 1.0))
 	else:
 		_hold_point.position = _hold_default_local
@@ -129,11 +135,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 		if _held_item != null and not _in_vehicle and mb.pressed:
 			if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
-				_held_rot_euler.y += deg_to_rad(15.0)
+				_hold_depth = clampf(_hold_depth + 0.14, HOLD_DEPTH_MIN, HOLD_DEPTH_MAX)
 				get_viewport().set_input_as_handled()
 				return
 			elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-				_held_rot_euler.y -= deg_to_rad(15.0)
+				_hold_depth = clampf(_hold_depth - 0.14, HOLD_DEPTH_MIN, HOLD_DEPTH_MAX)
 				get_viewport().set_input_as_handled()
 				return
 			elif mb.button_index == MOUSE_BUTTON_MIDDLE:
@@ -217,10 +223,27 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if _held_item != null:
-		if event.is_action_pressed("reset_item_rot"):
-			_held_rot_euler = Vector3.ZERO
-			get_viewport().set_input_as_handled()
-		elif event.is_action_pressed("interact"):
+		if event is InputEventKey:
+			var rke: InputEventKey = event as InputEventKey
+			if rke.pressed and not rke.echo:
+				var sign_dir: float = -1.0 if rke.shift_pressed else 1.0
+				if rke.keycode == KEY_Q:
+					_held_rot_euler.y += deg_to_rad(45.0) * sign_dir
+					get_viewport().set_input_as_handled()
+					return
+				elif rke.keycode == KEY_R:
+					_held_rot_euler.x += deg_to_rad(45.0) * sign_dir
+					get_viewport().set_input_as_handled()
+					return
+				elif rke.keycode == KEY_T:
+					_held_rot_euler.z += deg_to_rad(45.0) * sign_dir
+					get_viewport().set_input_as_handled()
+					return
+				elif rke.keycode == KEY_X:
+					_held_rot_euler = Vector3.ZERO
+					get_viewport().set_input_as_handled()
+					return
+		if event.is_action_pressed("interact"):
 			if _held_item is UpgradePart and _active_engine_slot != null:
 				_install_held_upgrade(_active_engine_slot)
 			elif _held_item is RoadGearItem and _try_use_held_gear_on_target():
@@ -371,9 +394,9 @@ func _update_interaction(delta: float) -> void:
 				return
 		_set_highlighted_target(null)
 		if Input.is_action_pressed("rotate_item"):
-			GameState.set_interaction_prompt("[Move Mouse] Rotate Item  |  [Q] Level")
+			GameState.set_interaction_prompt("[Move Mouse] Free Rotate  |  [Wheel] Reach (%.1fm)  |  [X/MMB] Level" % _hold_depth)
 		else:
-			GameState.set_interaction_prompt("[E] Drop  |  [R+Mouse / Wheel] Rotate  |  [Q] Level  |  [Right Click] Toss")
+			GameState.set_interaction_prompt("[E] Place  |  [Wheel] Reach (%.1fm)  |  [Q] Yaw • [R] Pitch • [T] Roll  |  [X/MMB] Level  |  [RMB] Toss" % _hold_depth)
 		_active_target = null
 		return
 
@@ -444,6 +467,7 @@ func _trigger_interact(target: Node) -> void:
 		var was_in_trunk: bool = item.is_secured_in_trunk
 		_held_item = item
 		_held_rot_euler = Vector3.ZERO
+		_hold_depth = HOLD_DEPTH_DEFAULT
 		_is_rotating_item = false
 		item.pickup(_hold_point)
 		AudioManager.play_sfx("box_pickup", -8.0, 1.0)
@@ -465,6 +489,7 @@ func _trigger_interact(target: Node) -> void:
 		var was_gear_in_trunk: bool = gear.is_secured_in_trunk
 		_held_item = gear
 		_held_rot_euler = Vector3.ZERO
+		_hold_depth = HOLD_DEPTH_DEFAULT
 		_is_rotating_item = false
 		gear.pickup(_hold_point)
 		AudioManager.play_sfx("box_pickup", -8.0, 1.08)
@@ -617,26 +642,27 @@ func _drop_held_item(throw_forward: bool) -> void:
 	shape_query.shape = _hold_probe_shape
 	shape_query.transform = Transform3D(Basis.IDENTITY, cam_pos)
 	shape_query.motion = desired_pos - cam_pos
-	shape_query.collision_mask = 5
+	shape_query.collision_mask = 1 # World only — allows gentle placement inside trunk & cabin
 	shape_query.exclude = [get_rid()]
 	var fractions: PackedFloat32Array = space.cast_motion(shape_query)
 	if fractions.size() >= 1 and fractions[0] < 0.99:
-		desired_pos = cam_pos + (desired_pos - cam_pos) * clampf(fractions[0] * 0.92, 0.35, 1.0)
+		desired_pos = cam_pos + (desired_pos - cam_pos) * clampf(fractions[0] * 0.92, 0.30, 1.0)
 
 	var drop_transform: Transform3D = _held_item.global_transform
 	drop_transform.origin = desired_pos
 
-	var drop_vel: Vector3 = velocity * 0.35
+	var drop_vel: Vector3 = Vector3.ZERO
 	if throw_forward:
-		drop_vel += cam_fwd * 3.8 + Vector3.UP * 1.25
-	else:
-		drop_vel += cam_fwd * 0.85
+		drop_vel = velocity * 0.35 + cam_fwd * 3.8 + Vector3.UP * 1.25
 
 	var item: RigidBody3D = _held_item
 	_held_item = null
+	_hold_depth = HOLD_DEPTH_DEFAULT
 	_hold_point.position = _hold_default_local
 	if item.has_method("drop"):
 		item.call("drop", world_parent, drop_transform, drop_vel)
+	if not throw_forward and item.has_method("begin_soft_settle"):
+		item.call("begin_soft_settle", 0.35)
 	AudioManager.play_sfx("box_drop", -8.0, 1.0)
 
 

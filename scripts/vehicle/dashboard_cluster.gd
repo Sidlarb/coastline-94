@@ -70,12 +70,14 @@ var _lamp_headlights: StandardMaterial3D = null
 var _lamp_hazards: StandardMaterial3D = null
 var _lamp_fuel: StandardMaterial3D = null
 var _lamp_engine: StandardMaterial3D = null
+var _lamp_handbrake: StandardMaterial3D = null
 
 var _speed_deg: float = -130.0
 var _rpm_deg: float = -130.0
 var _fuel_deg: float = 0.0
 var _temp_deg: float = -110.0
 var _high_beam_lit: bool = false
+var _handbrake_lit: bool = false
 
 
 func _ready() -> void:
@@ -103,6 +105,10 @@ func is_high_beam_lamp_lit() -> bool:
 	return _high_beam_lit
 
 
+func is_handbrake_lamp_lit() -> bool:
+	return _handbrake_lit
+
+
 func update_gauges(
 	speed_kmh: float,
 	rpm: float,
@@ -115,7 +121,8 @@ func update_gauges(
 	hazard_lit: bool,
 	occupied: bool,
 	delta: float,
-	high_beam_on: bool = false
+	high_beam_on: bool = false,
+	handbrake_on: bool = false
 ) -> void:
 	var spd_clamped: float = clampf(speed_kmh, 0.0, SPEED_MAX)
 	var rpm_clamped: float = clampf(rpm if occupied else 0.0, 0.0, RPM_MAX)
@@ -172,6 +179,8 @@ func update_gauges(
 	_set_lamp(_lamp_hazards, hazard_lit, Color(1.0, 0.62, 0.10), 2.6)
 	_set_lamp(_lamp_fuel, occupied and fuel_ratio < 0.20, Color(1.0, 0.36, 0.08), 2.4)
 	_set_lamp(_lamp_engine, occupied and (engine_cond < 45.0 or heat_c >= 105.0), Color(1.0, 0.16, 0.12), 2.6)
+	_handbrake_lit = handbrake_on
+	_set_lamp(_lamp_handbrake, handbrake_on, Color(1.0, 0.18, 0.10), 2.8)
 
 
 func _set_lamp(mat: StandardMaterial3D, active: bool, on_col: Color, energy: float) -> void:
@@ -350,6 +359,44 @@ func _build_pilot_lamps() -> void:
 	_lamp_hazards = mats[1]
 	_lamp_fuel = mats[2]
 	_lamp_engine = mats[3]
+
+	# Small crisp circular handbrake warning lamp (upper-middle between KM/H and FUEL gauges)
+	var hb_pos: Vector3 = _px_to_local(182.0, 26.0, 0.006)
+	var hb_bezel_mat: StandardMaterial3D = StandardMaterial3D.new()
+	hb_bezel_mat.albedo_color = Color(0.05, 0.05, 0.055)
+	hb_bezel_mat.roughness = 0.55
+	var hb_bezel: MeshInstance3D = MeshInstance3D.new()
+	hb_bezel.name = "LampHandbrakeBezel"
+	var hbbm: CylinderMesh = CylinderMesh.new()
+	hbbm.top_radius = 0.0056
+	hbbm.bottom_radius = 0.0056
+	hbbm.height = 0.0018
+	hbbm.radial_segments = 16
+	hb_bezel.mesh = hbbm
+	hb_bezel.rotation.x = PI * 0.5
+	hb_bezel.position = Vector3(hb_pos.x, hb_pos.y, 0.0052)
+	hb_bezel.material_override = hb_bezel_mat
+	add_child(hb_bezel)
+
+	_lamp_handbrake = StandardMaterial3D.new()
+	var hb_col: Color = Color(1.0, 0.18, 0.10)
+	_lamp_handbrake.albedo_color = hb_col * 0.18
+	_lamp_handbrake.roughness = 0.24
+	_lamp_handbrake.emission_enabled = true
+	_lamp_handbrake.emission = hb_col
+	_lamp_handbrake.emission_energy_multiplier = 0.0
+	var hb_dot: MeshInstance3D = MeshInstance3D.new()
+	hb_dot.name = "LampHandbrake"
+	var hbdm: CylinderMesh = CylinderMesh.new()
+	hbdm.top_radius = 0.0045
+	hbdm.bottom_radius = 0.0045
+	hbdm.height = 0.0024
+	hbdm.radial_segments = 16
+	hb_dot.mesh = hbdm
+	hb_dot.rotation.x = PI * 0.5
+	hb_dot.position = Vector3(hb_pos.x, hb_pos.y, 0.0062)
+	hb_dot.material_override = _lamp_handbrake
+	add_child(hb_dot)
 
 
 func _build_dial_texture() -> ImageTexture:

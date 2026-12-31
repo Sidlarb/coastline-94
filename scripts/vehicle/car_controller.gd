@@ -75,6 +75,9 @@ var fuel_economy_multiplier: float = 1.0
 var exhaust_level: int = 1
 var _held_upgrade_hint: String = ""
 var dirt_mu_bonus: float = 0.0
+const WIPER_PARK_RAD: float = 0.03
+const WIPER_SWEEP_RAD: float = 2.0944 # ~120° full windshield arc
+
 var wipers_on: bool = false
 var _wiper_phase: float = 0.0
 var _wiper_sfx_dir: int = 1
@@ -242,7 +245,7 @@ var parking_brake_engaged: bool = false
 var _handbrake_pivot: Node3D = null
 var _interact_handbrake: InteractablePart = null
 var _handbrake_shape: CollisionShape3D = null
-var _dash_pbrake_led_mat: StandardMaterial3D = null
+var _base_headlight_energy: float = 0.0
 var _cockpit_target: InteractablePart = null
 var _cockpit_highlighted: Array[MeshInstance3D] = []
 var _cockpit_highlight_mat: StandardMaterial3D = null
@@ -384,11 +387,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var mm: InputEventMouseMotion = event as InputEventMouseMotion
-		if use_third_person:
-			_chase_yaw_offset = clampf(_chase_yaw_offset - mm.relative.x * 0.004, -1.6, 1.6)
-		else:
-			_cockpit_yaw = clampf(_cockpit_yaw - mm.relative.x * 0.003, -1.3, 1.3)
-			_cockpit_pitch = clampf(_cockpit_pitch - mm.relative.y * 0.0025, -1.18, 0.6)
+		_cockpit_yaw = clampf(_cockpit_yaw - mm.relative.x * 0.003, -1.3, 1.3)
+		_cockpit_pitch = clampf(_cockpit_pitch - mm.relative.y * 0.0025, -1.18, 0.6)
 		return
 
 	if event is InputEventMouseButton:
@@ -423,13 +423,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					get_viewport().set_input_as_handled()
 					return
 
-	if event.is_action_pressed("camera_toggle"):
-		use_third_person = not use_third_person
-		GameState.set_camera_mode(use_third_person)
-		_activate_current_camera()
-		GameState.show_toast("Camera: Chase" if use_third_person else "Camera: Cockpit")
-		get_viewport().set_input_as_handled()
-	elif event.is_action_pressed("headlights"):
+	if event.is_action_pressed("headlights"):
 		headlight_mode = (headlight_mode + 1) % 3
 		headlights_on = headlight_mode > 0
 		_apply_headlights()
@@ -511,8 +505,6 @@ func _process(delta: float) -> void:
 		_glovebox_pivot.rotation.x = lerpf(_glovebox_pivot.rotation.x, 1.05 if is_glovebox_open else 0.0, clampf(delta * 8.5, 0.0, 1.0))
 	if _handbrake_pivot != null:
 		_handbrake_pivot.rotation.x = lerpf(_handbrake_pivot.rotation.x, 0.62 if parking_brake_engaged else 0.0, clampf(delta * 12.0, 0.0, 1.0))
-	if _dash_pbrake_led_mat != null:
-		_dash_pbrake_led_mat.emission_energy_multiplier = 3.2 if parking_brake_engaged else 0.05
 	if _interact_handbrake != null and _handbrake_shape != null:
 		var hb_ready: bool = is_occupied or is_door_l_open or is_door_r_open
 		_interact_handbrake.collision_layer = 16 if hb_ready else 0
@@ -595,25 +587,29 @@ func _process(delta: float) -> void:
 			hazards_on and _hazard_lit,
 			is_occupied,
 			delta,
-			headlight_mode == 2
+			headlight_mode == 2,
+			parking_brake_engaged
 		)
 
-	# Windshield wipers animation
+	# Windshield wipers animation (~120° full arc)
 	if _wiper_l != null and _wiper_r != null:
 		if wipers_on:
-			_wiper_phase += delta * 5.2
+			_wiper_phase += delta * 4.4
 			var s: float = sin(_wiper_phase)
 			var cur_dir: int = 1 if cos(_wiper_phase) >= 0.0 else -1
 			if cur_dir != _wiper_sfx_dir:
 				_wiper_sfx_dir = cur_dir
 				if is_occupied:
 					AudioManager.play_sfx("wiper", -14.0, 0.96 if cur_dir > 0 else 1.04)
-			var angle_z: float = 0.08 + (s * 0.5 + 0.5) * 1.18
-			_wiper_l.rotation.z = lerpf(_wiper_l.rotation.z, angle_z, clampf(delta * 14.0, 0.0, 1.0))
-			_wiper_r.rotation.z = lerpf(_wiper_r.rotation.z, angle_z, clampf(delta * 14.0, 0.0, 1.0))
+			var angle_z: float = WIPER_PARK_RAD + (s * 0.5 + 0.5) * WIPER_SWEEP_RAD
+			_wiper_l.rotation.z = lerpf(_wiper_l.rotation.z, angle_z, clampf(delta * 20.0, 0.0, 1.0))
+			_wiper_r.rotation.z = lerpf(_wiper_r.rotation.z, angle_z, clampf(delta * 20.0, 0.0, 1.0))
 		else:
-			_wiper_l.rotation.z = lerpf(_wiper_l.rotation.z, 0.06, clampf(delta * 7.0, 0.0, 1.0))
-			_wiper_r.rotation.z = lerpf(_wiper_r.rotation.z, 0.06, clampf(delta * 7.0, 0.0, 1.0))
+			_wiper_l.rotation.z = lerpf(_wiper_l.rotation.z, WIPER_PARK_RAD, clampf(delta * 8.0, 0.0, 1.0))
+			_wiper_r.rotation.z = lerpf(_wiper_r.rotation.z, WIPER_PARK_RAD, clampf(delta * 8.0, 0.0, 1.0))
+
+	if headlights_on:
+		_update_headlight_intensity()
 
 	# Smooth hill-aware 3rd-person chase camera locked strictly to interpolated car position (zero jitter)
 	var interp_xform: Transform3D = get_global_transform_interpolated()
@@ -2002,12 +1998,13 @@ func enter_car(player: Node3D) -> void:
 	GameState.set_driving_state(true)
 	push_telemetry_now()
 	GameState.set_interaction_prompt("")
-	GameState.set_camera_mode(use_third_person)
+	use_third_person = false
+	GameState.set_camera_mode(false)
 	_chase_pivot.global_position = get_global_transform_interpolated().origin + Vector3(0.0, 1.35, 0.0)
 	_chase_pivot.reset_physics_interpolation()
 	_activate_current_camera()
 	AudioManager.play_sfx("ignition", -5.5, 1.0)
-	GameState.show_toast("Engine running. [V] Drive • [M] Radio • [T] Wipers • [C] Cam • [F] Lights • [L] Dome • [E] Exit")
+	GameState.show_toast("Engine running. [V] Drive • [M] Radio • [T] Wipers • [F] Lights • [L] Dome • [E] Exit")
 
 
 func try_exit_car() -> void:
@@ -2059,12 +2056,9 @@ func add_fuel(liters: float) -> float:
 
 
 func _activate_current_camera() -> void:
-	if use_third_person:
-		_chase_camera.current = true
-		_cockpit_camera.current = false
-	else:
-		_cockpit_camera.current = true
-		_chase_camera.current = false
+	use_third_person = false
+	_cockpit_camera.current = true
+	_chase_camera.current = false
 
 
 func _bind_glb_materials() -> void:
@@ -2479,6 +2473,41 @@ func _apply_dashboard_charm(equipped: bool) -> void:
 		_charm_pivot.visible = equipped
 
 
+func get_effective_darkness() -> float:
+	var h: float = fposmod(GameState.time_of_day, 24.0)
+	var elev: float = sin(((h - 6.0) / 12.0) * PI)
+	var darkness: float = clampf(1.0 - smoothstep(-0.08, 0.34, elev), 0.0, 1.0)
+	var w_boost: float = 0.0
+	match GameState.weather_mode:
+		"storm":
+			w_boost = 0.38
+		"rain":
+			w_boost = 0.22
+		"mist":
+			w_boost = 0.10
+	return clampf(darkness + w_boost, 0.0, 1.0)
+
+
+func get_headlight_beam_scale() -> float:
+	return lerpf(0.015, 1.0, pow(get_effective_darkness(), 0.85))
+
+
+func _update_headlight_intensity() -> void:
+	var dark: float = get_effective_darkness()
+	var beam_scale: float = lerpf(0.015, 1.0, pow(dark, 0.85))
+	var scaled_e: float = _base_headlight_energy * beam_scale
+	for hl: SpotLight3D in [_headlight_left, _headlight_right]:
+		if hl != null:
+			hl.light_energy = scaled_e
+	if _headlight_mat != null:
+		if headlight_mode == 2:
+			_headlight_mat.emission_energy_multiplier = lerpf(2.0, 6.5, dark)
+		elif headlight_mode == 1:
+			_headlight_mat.emission_energy_multiplier = lerpf(1.2, 3.2, dark)
+		else:
+			_headlight_mat.emission_energy_multiplier = 0.18
+
+
 func _apply_headlights() -> void:
 	var has_hl_upg: bool = int(upgrade_levels.get("headlights", 1)) >= 2
 	headlights_on = headlight_mode > 0
@@ -2520,17 +2549,16 @@ func _apply_headlights() -> void:
 			spot_atten = 1.12
 			pitch_deg = -0.5
 			spot_col = Color(1.0, 0.88, 0.68)
+	_base_headlight_energy = spot_e
 	for hl: SpotLight3D in [_headlight_left, _headlight_right]:
 		if hl == null:
 			continue
 		hl.spot_range = spot_rng
 		hl.spot_angle = spot_ang
-		hl.light_energy = spot_e
 		hl.spot_attenuation = spot_atten
 		hl.light_color = spot_col
 		hl.rotation_degrees.x = pitch_deg
-	if _headlight_mat != null:
-		_headlight_mat.emission_energy_multiplier = 6.5 if headlight_mode == 2 else (3.2 if headlight_mode == 1 else 0.18)
+	_update_headlight_intensity()
 
 
 func get_compass_heading_deg() -> float:
@@ -2722,22 +2750,38 @@ func _build_handbrake_lever() -> void:
 	_interact_handbrake.add_child(_handbrake_shape)
 	_handbrake_pivot.add_child(_interact_handbrake)
 
-	# Glowing red 'P' parking brake indicator LED on dashboard cluster
-	_dash_pbrake_led_mat = StandardMaterial3D.new()
-	_dash_pbrake_led_mat.albedo_color = Color(0.95, 0.18, 0.14)
-	_dash_pbrake_led_mat.emission_enabled = true
-	_dash_pbrake_led_mat.emission = Color(1.0, 0.16, 0.12)
-	_dash_pbrake_led_mat.emission_energy_multiplier = 0.05
 
-	var led: MeshInstance3D = MeshInstance3D.new()
-	led.name = "ParkingBrakeDashLED"
-	var lm: BoxMesh = BoxMesh.new()
-	lm.size = Vector3(0.026, 0.018, 0.012)
-	led.mesh = lm
-	led.position = car_spec.pbrake_led_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(-0.205, 0.530, -0.495)
-	led.material_override = _dash_pbrake_led_mat
-	led.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	visuals.add_child(led)
+func reset_upgrades_to_stock() -> void:
+	for k: String in ["engine", "radiator", "gearbox", "exhaust", "suspension", "tires", "headlights", "roof_rack"]:
+		upgrade_levels[k] = 1
+	if car_spec != null:
+		spring_stiffness = car_spec.spring_stiffness
+		bump_damping = car_spec.bump_damping
+		rebound_damping = car_spec.rebound_damping
+		anti_roll_stiffness = car_spec.anti_roll_stiffness
+		front_mu_lat = car_spec.front_mu_lat
+		rear_mu_lat = car_spec.rear_mu_lat
+		front_mu_long = car_spec.front_mu_long
+		rear_mu_long = car_spec.rear_mu_long
+	else:
+		spring_stiffness = 14800.0
+		bump_damping = 1900.0
+		rebound_damping = 2900.0
+		anti_roll_stiffness = 3800.0
+		front_mu_lat = 1.08
+		rear_mu_lat = 0.98
+		front_mu_long = 1.08
+		rear_mu_long = 1.04
+	dirt_mu_bonus = 0.12
+	if _roof_rack_visuals != null:
+		_roof_rack_visuals.visible = false
+	if _roof_cargo_shape != null:
+		_roof_cargo_shape.disabled = true
+	radio_on = false
+	radio_station_id = 0
+	_recalculate_performance_stats()
+	_apply_rally_bar_visibility()
+	_apply_headlights()
 
 
 func _build_dashboard_radio() -> void:

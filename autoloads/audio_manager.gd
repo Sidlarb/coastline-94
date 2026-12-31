@@ -82,6 +82,8 @@ var _fm_stations: Array[Dictionary] = [] # [{"id": int, "name": String, "slug": 
 var _station_track_indices: Array[int] = []
 var mixtape94_index: int = 0
 var _suppress_radio_finished: bool = false
+var _radio_should_be_playing: bool = false
+var _radio_last_advance_msec: int = -1000
 
 # Engine multi-layer continuous players (Vehicle bus)
 var _engine_idle_player: AudioStreamPlayer
@@ -748,35 +750,37 @@ func update_radio_acoustics(is_occupied: bool, door_openness: float) -> void:
 
 	if is_occupied != _last_radio_occupied:
 		var pos_sec: float = 0.0
+		var prev_was_playing: bool = false
 		_suppress_radio_finished = true
 		if _last_radio_occupied and _radio_player.playing:
+			prev_was_playing = true
 			pos_sec = _radio_player.get_playback_position()
 			_radio_player.stop()
 		elif not _last_radio_occupied and _car_radio_3d != null and is_instance_valid(_car_radio_3d) and _car_radio_3d.playing:
+			prev_was_playing = true
 			pos_sec = _car_radio_3d.get_playback_position()
 			_car_radio_3d.stop()
 		_suppress_radio_finished = false
 		_last_radio_occupied = is_occupied
-		if is_occupied:
-			_radio_player.stream = active_stream
-			_radio_player.volume_db = EXTERIOR_OPEN_RADIO_DB
-			_radio_player.play(pos_sec)
-		elif _car_radio_3d != null and is_instance_valid(_car_radio_3d):
-			_car_radio_3d.max_db = EXTERIOR_OPEN_RADIO_DB
-			_car_radio_3d.stream = active_stream
-			_car_radio_3d.volume_db = EXTERIOR_OPEN_RADIO_DB
-			_car_radio_3d.play(pos_sec)
-	else:
-		if is_occupied:
-			if not _radio_player.playing:
+		if _radio_should_be_playing and not prev_was_playing:
+			_on_radio_stream_finished()
+		elif prev_was_playing:
+			_disable_stream_loop(active_stream)
+			if is_occupied:
 				_radio_player.stream = active_stream
-				_radio_player.volume_db = SEATED_RADIO_DB
-				_radio_player.play()
-		elif _car_radio_3d != null and is_instance_valid(_car_radio_3d) and not _car_radio_3d.playing:
-			_car_radio_3d.max_db = EXTERIOR_OPEN_RADIO_DB
-			_car_radio_3d.stream = active_stream
-			_car_radio_3d.volume_db = EXTERIOR_OPEN_RADIO_DB
-			_car_radio_3d.play()
+				_radio_player.volume_db = EXTERIOR_OPEN_RADIO_DB
+				_radio_player.play(pos_sec)
+			elif _car_radio_3d != null and is_instance_valid(_car_radio_3d):
+				_car_radio_3d.max_db = EXTERIOR_OPEN_RADIO_DB
+				_car_radio_3d.stream = active_stream
+				_car_radio_3d.volume_db = EXTERIOR_OPEN_RADIO_DB
+				_car_radio_3d.play(pos_sec)
+	else:
+		# Track reached EOF naturally: advance to next track in the SAME FM station instead of repeating track 1
+		if _radio_should_be_playing and not _suppress_radio_finished and radio_track >= 1:
+			var r3d_playing: bool = _car_radio_3d != null and is_instance_valid(_car_radio_3d) and _car_radio_3d.playing
+			if not _radio_player.playing and not r3d_playing:
+				_on_radio_stream_finished()
 
 
 func play_sfx(sfx_name: String, volume_db: float = -6.0, pitch_scale: float = 1.0) -> void:
@@ -845,6 +849,17 @@ func update_weather_audio(weather_or_raining: Variant, is_occupied: bool) -> voi
 			_storm_wind_floor_db = -80.0
 
 
+func _disable_stream_loop(stream: AudioStream) -> void:
+	if stream == null:
+		return
+	if stream is AudioStreamMP3:
+		(stream as AudioStreamMP3).loop = false
+	elif stream is AudioStreamOggVorbis:
+		(stream as AudioStreamOggVorbis).loop = false
+	elif stream is AudioStreamWAV:
+		(stream as AudioStreamWAV).loop_mode = AudioStreamWAV.LOOP_DISABLED
+
+
 func _load_fm_stations() -> int:
 	_fm_stations.clear()
 	_station_track_indices.clear()
@@ -861,10 +876,7 @@ func _load_fm_stations() -> int:
 			var res: Resource = ResourceLoader.load(path)
 			if res is AudioStream:
 				var stream: AudioStream = (res as AudioStream).duplicate() as AudioStream
-				if stream is AudioStreamMP3:
-					(stream as AudioStreamMP3).loop = false
-				elif stream is AudioStreamOggVorbis:
-					(stream as AudioStreamOggVorbis).loop = false
+				_disable_stream_loop(stream)
 				loaded_tracks.append({
 					"title": str(entry["title"]),
 					"path": path,
@@ -928,6 +940,8 @@ func get_mixtape94_current_title() -> String:
 
 
 func _start_active_radio_stream(stream: AudioStream) -> void:
+	_disable_stream_loop(stream)
+	_radio_should_be_playing = true
 	_target_radio_db = SEATED_RADIO_DB
 	_suppress_radio_finished = true
 	_radio_player.stop()
@@ -952,6 +966,7 @@ func _start_active_radio_stream(stream: AudioStream) -> void:
 
 
 func reset_radio_off() -> void:
+	_radio_should_be_playing = false
 	_suppress_radio_finished = true
 	if _radio_player != null:
 		_radio_player.stop()
@@ -986,8 +1001,12 @@ func get_effective_radio_target_db(is_occupied: bool, door_openness: float) -> f
 
 
 func _on_radio_stream_finished() -> void:
-	if _suppress_radio_finished or radio_track < 1 or radio_track > _fm_stations.size():
+	if _suppress_radio_finished or not _radio_should_be_playing or radio_track < 1 or radio_track > _fm_stations.size():
 		return
+	var now_ms: int = Time.get_ticks_msec()
+	if now_ms - _radio_last_advance_msec < 120:
+		return
+	_radio_last_advance_msec = now_ms
 	var st_idx: int = radio_track - 1
 	var tracks: Array = (_fm_stations[st_idx] as Dictionary)["tracks"] as Array
 	if tracks.is_empty():
@@ -1059,6 +1078,7 @@ func set_radio_track(station_id: int, play_sfx_clicks: bool = false) -> String:
 		station_id = 1
 	var prev_track: int = radio_track
 	if station_id <= 0 or _get_stream_for_track(station_id) == null:
+		_radio_should_be_playing = false
 		radio_track = 0
 		_suppress_radio_finished = true
 		_radio_player.stop()
