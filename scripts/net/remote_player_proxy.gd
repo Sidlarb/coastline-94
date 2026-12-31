@@ -2,8 +2,8 @@ class_name RemotePlayerProxy
 extends Node3D
 
 ## Lightweight avatar representing a remote convoy friend walking on foot OR seated inside any vehicle.
-## Renders the player's chosen stylized 90s Blender driver outfit in both standing and seated modes
-## (driver seat reaches to the wheel, passenger seat rests hands in lap).
+## Renders the player's chosen stylized 90s Blender driver outfit in both standing and articulated
+## seated modes (bent knees/elbows, steering wheel grip, window-sill arm rest, handbrake reach).
 
 const DRIVER_MODEL_PATHS: Dictionary = {
 	"leather": "res://assets/models/driver_leather.glb",
@@ -14,6 +14,8 @@ const DRIVER_MODEL_PATHS: Dictionary = {
 const NPC_MODEL_PATH: String = "res://assets/models/npc_mechanic.glb"
 const INTERP_TAU: float = 0.075
 const SNAP_DISTANCE: float = 25.0
+const ARM_L1: float = 0.26
+const ARM_L2: float = 0.255
 
 var peer_id: int = 0
 var display_name: String = "Driver"
@@ -23,6 +25,10 @@ var _target_pos: Vector3 = Vector3.ZERO
 var _target_yaw: float = 0.0
 var _target_head_yaw: float = 0.0
 var _target_steer: float = 0.0
+var _target_window_arm: bool = false
+var _target_handbrake_anim: bool = false
+var _window_arm_blend: float = 0.0
+var _handbrake_blend: float = 0.0
 var _flashlight_on: bool = false
 var _has_snapshot: bool = false
 var _walk_bob_t: float = 0.0
@@ -33,16 +39,28 @@ var _attached_seat_index: int = 0
 var _visual_root: Node3D = null
 var _walk_head: Node3D = null
 var _walk_arm_l: Node3D = null
+var _walk_forearm_l: Node3D = null
 var _walk_arm_r: Node3D = null
+var _walk_forearm_r: Node3D = null
 var _walk_leg_l: Node3D = null
+var _walk_shin_l: Node3D = null
 var _walk_leg_r: Node3D = null
+var _walk_shin_r: Node3D = null
 
 var _seated_rig: Node3D = null
+var _seated_model: Node3D = null
 var _seated_head: Node3D = null
+var _seated_torso: Node3D = null
 var _seated_arm_l: Node3D = null
+var _seated_forearm_l: Node3D = null
 var _seated_arm_r: Node3D = null
+var _seated_forearm_r: Node3D = null
 var _seated_leg_l: Node3D = null
+var _seated_shin_l: Node3D = null
 var _seated_leg_r: Node3D = null
+var _seated_shin_r: Node3D = null
+var _seated_arm_l_rest: Vector3 = Vector3(-0.235, 1.28, 0.0)
+var _seated_arm_r_rest: Vector3 = Vector3(0.235, 1.28, 0.0)
 
 var _flashlight_spot: SpotLight3D = null
 var _nametag: Label3D = null
@@ -90,15 +108,25 @@ func _clear_visual_nodes() -> void:
 	_visual_root = null
 	_walk_head = null
 	_walk_arm_l = null
+	_walk_forearm_l = null
 	_walk_arm_r = null
+	_walk_forearm_r = null
 	_walk_leg_l = null
+	_walk_shin_l = null
 	_walk_leg_r = null
+	_walk_shin_r = null
 	_seated_rig = null
+	_seated_model = null
 	_seated_head = null
+	_seated_torso = null
 	_seated_arm_l = null
+	_seated_forearm_l = null
 	_seated_arm_r = null
+	_seated_forearm_r = null
 	_seated_leg_l = null
+	_seated_shin_l = null
 	_seated_leg_r = null
+	_seated_shin_r = null
 
 
 func _instantiate_driver_model() -> Node3D:
@@ -146,25 +174,50 @@ func _bind_limbs(node: Node, is_seated: bool) -> void:
 		if is_seated:
 			if nm.begins_with("Head"):
 				_seated_head = n3
+			elif nm.begins_with("Torso"):
+				_seated_torso = n3
+				n3.rotation.x = 0.14
+			elif nm.begins_with("ForearmL"):
+				_seated_forearm_l = n3
+			elif nm.begins_with("ForearmR"):
+				_seated_forearm_r = n3
 			elif nm.begins_with("ArmL"):
 				_seated_arm_l = n3
+				_seated_arm_l_rest = n3.position
 			elif nm.begins_with("ArmR"):
 				_seated_arm_r = n3
+				_seated_arm_r_rest = n3.position
+			elif nm.begins_with("ShinL"):
+				_seated_shin_l = n3
+				n3.rotation = Vector3(-1.42, 0.0, 0.0)
+				n3.scale = Vector3.ONE
+			elif nm.begins_with("ShinR"):
+				_seated_shin_r = n3
+				n3.rotation = Vector3(-1.42, 0.0, 0.0)
+				n3.scale = Vector3.ONE
 			elif nm.begins_with("LegL"):
 				_seated_leg_l = n3
-				n3.rotation = Vector3(1.48, 0.0, 0.0)
-				n3.scale = Vector3(1.0, 0.72, 1.0)
+				n3.rotation = Vector3(1.60, 0.0, 0.06)
+				n3.scale = Vector3.ONE
 			elif nm.begins_with("LegR"):
 				_seated_leg_r = n3
-				n3.rotation = Vector3(1.48, 0.0, 0.0)
-				n3.scale = Vector3(1.0, 0.72, 1.0)
+				n3.rotation = Vector3(1.60, 0.0, -0.06)
+				n3.scale = Vector3.ONE
 		else:
 			if nm.begins_with("Head"):
 				_walk_head = n3
+			elif nm.begins_with("ForearmL"):
+				_walk_forearm_l = n3
+			elif nm.begins_with("ForearmR"):
+				_walk_forearm_r = n3
 			elif nm.begins_with("ArmL"):
 				_walk_arm_l = n3
 			elif nm.begins_with("ArmR"):
 				_walk_arm_r = n3
+			elif nm.begins_with("ShinL"):
+				_walk_shin_l = n3
+			elif nm.begins_with("ShinR"):
+				_walk_shin_r = n3
 			elif nm.begins_with("LegL"):
 				_walk_leg_l = n3
 			elif nm.begins_with("LegR"):
@@ -214,6 +267,7 @@ func _build_seated_rig() -> void:
 		inst.position = Vector3(0.0, -0.82 * sc, 0.0)
 		_bind_limbs(inst, true)
 		_seated_rig.add_child(inst)
+		_seated_model = inst
 		_apply_seated_pose(1.0)
 		return
 
@@ -270,7 +324,7 @@ func set_display_name(new_name: String) -> void:
 
 
 func apply_snapshot(on_foot: bool, world_pos: Vector3, yaw: float, flashlight: bool) -> void:
-	apply_convoy_state(on_foot, world_pos, yaw, flashlight, null, 0, 0.0, 0.0, false)
+	apply_convoy_state(on_foot, world_pos, yaw, flashlight, null, 0, 0.0, 0.0, false, false, false)
 
 
 func apply_convoy_state(
@@ -282,7 +336,9 @@ func apply_convoy_state(
 	seat_index: int,
 	head_yaw: float,
 	steer_angle: float,
-	hide_nametag: bool
+	hide_nametag: bool,
+	window_arm: bool = false,
+	handbrake_anim: bool = false
 ) -> void:
 	var is_seated: bool = (not on_foot) and (seat_index == 1 or seat_index == 2) and is_instance_valid(seated_vehicle)
 	if is_seated:
@@ -291,6 +347,8 @@ func apply_convoy_state(
 		_attached_seat_index = seat_index
 		_target_head_yaw = head_yaw
 		_target_steer = steer_angle
+		_target_window_arm = window_arm
+		_target_handbrake_anim = handbrake_anim
 		if _visual_root != null:
 			_visual_root.visible = false
 		if _seated_rig != null:
@@ -305,6 +363,8 @@ func apply_convoy_state(
 
 	_attached_vehicle = null
 	_attached_seat_index = 0
+	_target_window_arm = false
+	_target_handbrake_anim = false
 	if _seated_rig != null:
 		_seated_rig.visible = false
 	if _visual_root != null:
@@ -342,17 +402,105 @@ func update_distance_label(local_ref_pos: Vector3) -> void:
 func _apply_seated_pose(blend: float) -> void:
 	if is_instance_valid(_seated_head):
 		_seated_head.rotation.y = lerp_angle(_seated_head.rotation.y, clampf(_target_head_yaw, -1.15, 1.15), blend)
+	if is_instance_valid(_seated_torso):
+		_seated_torso.rotation.x = 0.14
+	if is_instance_valid(_seated_leg_l):
+		_seated_leg_l.rotation = Vector3(1.60, 0.0, 0.06)
+		_seated_leg_l.scale = Vector3.ONE
+	if is_instance_valid(_seated_shin_l):
+		_seated_shin_l.rotation = Vector3(-1.42, 0.0, 0.0)
+	if is_instance_valid(_seated_leg_r):
+		_seated_leg_r.rotation = Vector3(1.60, 0.0, -0.06)
+		_seated_leg_r.scale = Vector3.ONE
+	if is_instance_valid(_seated_shin_r):
+		_seated_shin_r.rotation = Vector3(-1.42, 0.0, 0.0)
+
+	if not is_instance_valid(_seated_model):
+		return
+	var sc: float = _seated_model.scale.x if _seated_model.scale.x > 0.01 else 0.83
+	var inv_sc: float = 1.0 / sc
+	var sh_l: Vector3 = _seated_arm_l_rest + Vector3(0.0, -0.005, 0.064)
+	var sh_r: Vector3 = _seated_arm_r_rest + Vector3(0.0, -0.005, 0.064)
+	var hip_origin: Vector3 = Vector3(0.0, 0.82, 0.0)
+
 	if _attached_seat_index == 2:
-		if is_instance_valid(_seated_arm_l):
-			_seated_arm_l.rotation = _seated_arm_l.rotation.lerp(Vector3(0.55, 0.0, 0.08), blend)
-		if is_instance_valid(_seated_arm_r):
-			_seated_arm_r.rotation = _seated_arm_r.rotation.lerp(Vector3(0.55, 0.0, -0.08), blend)
-	else:
-		var steer_off: float = clampf(_target_steer * 0.18, -0.16, 0.16)
-		if is_instance_valid(_seated_arm_l):
-			_seated_arm_l.rotation = _seated_arm_l.rotation.lerp(Vector3(1.18 + steer_off, 0.0, 0.14), blend)
-		if is_instance_valid(_seated_arm_r):
-			_seated_arm_r.rotation = _seated_arm_r.rotation.lerp(Vector3(1.18 - steer_off, 0.0, -0.14), blend)
+		var lap_l: Vector3 = hip_origin + Vector3(-0.11, 0.075, -0.28) * inv_sc
+		var lap_r: Vector3 = hip_origin + Vector3(0.11, 0.075, -0.28) * inv_sc
+		var pole_pl: Vector3 = hip_origin + Vector3(-0.30, 0.14, -0.06) * inv_sc
+		var pole_pr: Vector3 = hip_origin + Vector3(0.30, 0.14, -0.06) * inv_sc
+		if _handbrake_blend > 0.001:
+			var hb_l: Vector3 = hip_origin + Vector3(-0.34, 0.06, -0.24) * inv_sc
+			lap_l = lap_l.lerp(hb_l, _handbrake_blend)
+			pole_pl = pole_pl.lerp(hb_l + Vector3(0.08, 0.22, 0.14) * inv_sc, _handbrake_blend)
+		_solve_two_bone_arm(_seated_arm_l, _seated_forearm_l, sh_l, lap_l, pole_pl, ARM_L1, ARM_L2)
+		_solve_two_bone_arm(_seated_arm_r, _seated_forearm_r, sh_r, lap_r, pole_pr, ARM_L1, ARM_L2)
+		return
+
+	# Driver seat: bent elbows gripping steering wheel + optional window-sill rest / handbrake reach
+	var steer_dy: float = clampf(_target_steer * 0.055, -0.05, 0.05)
+	var grip_l: Vector3 = hip_origin + Vector3(-0.155, 0.265 + steer_dy, -0.40) * inv_sc
+	var grip_r: Vector3 = hip_origin + Vector3(0.155, 0.265 - steer_dy, -0.40) * inv_sc
+	var pole_l: Vector3 = hip_origin + Vector3(-0.34, 0.16, -0.10) * inv_sc
+	var pole_r: Vector3 = hip_origin + Vector3(0.34, 0.16, -0.10) * inv_sc
+
+	if _window_arm_blend > 0.001:
+		var sill_h: Vector3 = hip_origin + Vector3(-0.37, 0.30, -0.31) * inv_sc
+		var sill_e: Vector3 = hip_origin + Vector3(-0.52, 0.32, -0.05) * inv_sc
+		grip_l = grip_l.lerp(sill_h, _window_arm_blend)
+		pole_l = pole_l.lerp(sill_e, _window_arm_blend)
+
+	if _handbrake_blend > 0.001:
+		var hb_r: Vector3 = hip_origin + Vector3(0.34, 0.06, -0.24) * inv_sc
+		grip_r = grip_r.lerp(hb_r, _handbrake_blend)
+		pole_r = pole_r.lerp(hb_r + Vector3(0.08, 0.22, 0.14) * inv_sc, _handbrake_blend)
+
+	_solve_two_bone_arm(_seated_arm_l, _seated_forearm_l, sh_l, grip_l, pole_l, ARM_L1, ARM_L2)
+	_solve_two_bone_arm(_seated_arm_r, _seated_forearm_r, sh_r, grip_r, pole_r, ARM_L1, ARM_L2)
+
+
+func _solve_two_bone_arm(arm: Node3D, forearm: Node3D, sh_p: Vector3, target_p: Vector3, pole_p: Vector3, l1: float, l2: float) -> void:
+	if not is_instance_valid(arm):
+		return
+	var to_t: Vector3 = target_p - sh_p
+	var raw_d: float = to_t.length()
+	if raw_d < 0.001:
+		return
+	var fwd_dir: Vector3 = to_t / raw_d
+	var d: float = clampf(raw_d, 0.08, (l1 + l2) * 0.992)
+
+	var pole_vec: Vector3 = pole_p - sh_p
+	var bend_dir: Vector3 = pole_vec - fwd_dir * pole_vec.dot(fwd_dir)
+	if bend_dir.length_squared() < 0.0001:
+		bend_dir = Vector3.DOWN - fwd_dir * Vector3.DOWN.dot(fwd_dir)
+	if bend_dir.length_squared() < 0.0001:
+		bend_dir = Vector3.RIGHT
+	bend_dir = bend_dir.normalized()
+
+	var cos_a: float = clampf((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d), -1.0, 1.0)
+	var sin_a: float = sqrt(maxf(0.0, 1.0 - cos_a * cos_a))
+	var upper_dir: Vector3 = (fwd_dir * cos_a + bend_dir * sin_a).normalized()
+	var elbow_p: Vector3 = sh_p + upper_dir * l1
+
+	var u_y: Vector3 = -upper_dir
+	var u_x: Vector3 = bend_dir.cross(u_y)
+	if u_x.length_squared() < 0.0001:
+		u_x = Vector3.RIGHT
+	u_x = u_x.normalized()
+	var u_z: Vector3 = u_x.cross(u_y).normalized()
+	arm.position = sh_p
+	arm.basis = Basis(u_x, u_y, u_z)
+
+	if is_instance_valid(forearm):
+		var clamped_target: Vector3 = sh_p + fwd_dir * d
+		var fore_dir: Vector3 = (clamped_target - elbow_p).normalized()
+		var f_y_p: Vector3 = -fore_dir
+		var f_z_p: Vector3 = u_x.cross(f_y_p)
+		if f_z_p.length_squared() < 0.0001:
+			f_z_p = Vector3.BACK
+		f_z_p = f_z_p.normalized()
+		var f_x_p: Vector3 = f_y_p.cross(f_z_p).normalized()
+		forearm.position = Vector3(0.0, -l1, 0.0)
+		forearm.basis = arm.basis.transposed() * Basis(f_x_p, f_y_p, f_z_p)
 
 
 func _sync_seated_transform(blend: float) -> void:
@@ -361,7 +509,7 @@ func _sync_seated_transform(blend: float) -> void:
 	var veh_xform: Transform3D = _attached_vehicle.global_transform
 	if _attached_vehicle is RigidBody3D:
 		veh_xform = (_attached_vehicle as RigidBody3D).get_global_transform_interpolated()
-	var seat_local: Vector3 = Vector3(-0.36, 0.22, 0.04) if _attached_seat_index == 1 else Vector3(0.36, 0.22, 0.04)
+	var seat_local: Vector3 = Vector3(-0.35, 0.315, 0.08) if _attached_seat_index == 1 else Vector3(0.35, 0.315, 0.08)
 	if _attached_vehicle.has_method("get_seat_anchor_local"):
 		seat_local = _attached_vehicle.call("get_seat_anchor_local", _attached_seat_index) as Vector3
 	global_transform = veh_xform * Transform3D(Basis.IDENTITY, seat_local)
@@ -377,6 +525,8 @@ func _process(delta: float) -> void:
 			_attached_seat_index = 0
 			visible = false
 			return
+		_window_arm_blend = move_toward(_window_arm_blend, 1.0 if _target_window_arm else 0.0, delta * 4.5)
+		_handbrake_blend = move_toward(_handbrake_blend, 1.0 if _target_handbrake_anim else 0.0, delta * 6.0)
 		_sync_seated_transform(clampf(delta * 14.0, 0.0, 1.0))
 		return
 	if not _has_snapshot:
@@ -396,24 +546,40 @@ func _process(delta: float) -> void:
 			var swing: float = sin(_walk_phase) * 0.42
 			if is_instance_valid(_walk_leg_l):
 				_walk_leg_l.rotation.x = swing
+			if is_instance_valid(_walk_shin_l):
+				_walk_shin_l.rotation.x = -maxf(0.0, sin(_walk_phase + 0.5)) * 0.38
 			if is_instance_valid(_walk_leg_r):
 				_walk_leg_r.rotation.x = -swing
+			if is_instance_valid(_walk_shin_r):
+				_walk_shin_r.rotation.x = -maxf(0.0, sin(-_walk_phase + 0.5)) * 0.38
 			if is_instance_valid(_walk_arm_l):
-				_walk_arm_l.rotation.x = 1.38 if _flashlight_on else -swing * 0.72
+				_walk_arm_l.rotation.x = 0.85 if _flashlight_on else -swing * 0.72
+			if is_instance_valid(_walk_forearm_l):
+				_walk_forearm_l.rotation.x = 0.55 if _flashlight_on else 0.14
 			if is_instance_valid(_walk_arm_r):
 				_walk_arm_r.rotation.x = swing * 0.72
+			if is_instance_valid(_walk_forearm_r):
+				_walk_forearm_r.rotation.x = 0.14
 		else:
 			_walk_bob_t += delta * 1.9
 			_visual_root.position.y = lerpf(_visual_root.position.y, sin(_walk_bob_t) * 0.008, clampf(delta * 6.0, 0.0, 1.0))
 			var relax: float = clampf(delta * 8.0, 0.0, 1.0)
 			if is_instance_valid(_walk_leg_l):
 				_walk_leg_l.rotation.x = lerpf(_walk_leg_l.rotation.x, 0.0, relax)
+			if is_instance_valid(_walk_shin_l):
+				_walk_shin_l.rotation.x = lerpf(_walk_shin_l.rotation.x, 0.0, relax)
 			if is_instance_valid(_walk_leg_r):
 				_walk_leg_r.rotation.x = lerpf(_walk_leg_r.rotation.x, 0.0, relax)
+			if is_instance_valid(_walk_shin_r):
+				_walk_shin_r.rotation.x = lerpf(_walk_shin_r.rotation.x, 0.0, relax)
 			if is_instance_valid(_walk_arm_l):
-				_walk_arm_l.rotation.x = lerpf(_walk_arm_l.rotation.x, 1.38 if _flashlight_on else 0.0, relax)
+				_walk_arm_l.rotation.x = lerpf(_walk_arm_l.rotation.x, 0.85 if _flashlight_on else 0.0, relax)
+			if is_instance_valid(_walk_forearm_l):
+				_walk_forearm_l.rotation.x = lerpf(_walk_forearm_l.rotation.x, 0.55 if _flashlight_on else 0.08, relax)
 			if is_instance_valid(_walk_arm_r):
 				_walk_arm_r.rotation.x = lerpf(_walk_arm_r.rotation.x, 0.0, relax)
+			if is_instance_valid(_walk_forearm_r):
+				_walk_forearm_r.rotation.x = lerpf(_walk_forearm_r.rotation.x, 0.08, relax)
 
 
 func _disable_shadows_recursive(node: Node) -> void:

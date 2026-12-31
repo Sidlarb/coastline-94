@@ -81,6 +81,7 @@ func _ready() -> void:
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_camera.current = true
+	_camera.cull_mask &= ~(1 << 10) # Exclude Layer 11 (local FPP head mesh)
 	_default_cam_y = _camera.position.y
 	_hold_default_local = _hold_point.position
 	_build_push_hands_rig()

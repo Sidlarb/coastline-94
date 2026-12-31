@@ -86,6 +86,11 @@ extends Resource
 
 @export var seat_l_pos: Vector3 = Vector3(-0.42, 0.48, 0.08)
 @export var seat_r_pos: Vector3 = Vector3(0.42, 0.48, 0.08)
+@export var seat_hip_pos_l: Vector3 = Vector3(-0.35, 0.315, 0.08)
+@export var seat_avatar_scale: float = 0.84
+@export var window_sill_hand_l_pos: Vector3 = Vector3(-0.75, 0.580, -0.20)
+@export var window_sill_elbow_l_pos: Vector3 = Vector3(-0.88, 0.575, 0.06)
+@export var window_sill_interact_local_pos: Vector3 = Vector3(0.05, 0.285, 0.44)
 @export var exit_l_pos: Vector3 = Vector3(-1.82, 0.25, 0.16)
 @export var exit_r_pos: Vector3 = Vector3(1.68, 0.25, -0.08)
 @export var push_door_l_pos: Vector3 = Vector3(-0.68, 1.08, -0.52)
@@ -230,6 +235,11 @@ static func create_spec(id: String) -> CarSpec:
 
 			s.seat_l_pos = Vector3(-0.40, 0.42, 0.08)
 			s.seat_r_pos = Vector3(0.40, 0.42, 0.08)
+			s.seat_hip_pos_l = Vector3(-0.36, 0.250, 0.05)
+			s.seat_avatar_scale = 0.80
+			s.window_sill_hand_l_pos = Vector3(-0.73, 0.545, -0.18)
+			s.window_sill_elbow_l_pos = Vector3(-0.85, 0.538, 0.04)
+			s.window_sill_interact_local_pos = Vector3(0.05, 0.295, 0.44)
 			s.exit_l_pos = Vector3(-1.76, 0.22, 0.14)
 			s.exit_r_pos = Vector3(1.66, 0.22, -0.06)
 			s.push_door_l_pos = Vector3(-0.67, 1.00, -0.46)
@@ -366,6 +376,11 @@ static func create_spec(id: String) -> CarSpec:
 
 			s.seat_l_pos = Vector3(-0.38, 0.56, 0.14)
 			s.seat_r_pos = Vector3(0.38, 0.56, 0.14)
+			s.seat_hip_pos_l = Vector3(-0.34, 0.375, 0.10)
+			s.seat_avatar_scale = 0.83
+			s.window_sill_hand_l_pos = Vector3(-0.69, 0.665, -0.14)
+			s.window_sill_elbow_l_pos = Vector3(-0.81, 0.658, 0.08)
+			s.window_sill_interact_local_pos = Vector3(0.05, 0.310, 0.40)
 			s.exit_l_pos = Vector3(-1.72, 0.28, 0.18)
 			s.exit_r_pos = Vector3(1.62, 0.28, -0.04)
 			s.push_door_l_pos = Vector3(-0.64, 1.22, -0.36)

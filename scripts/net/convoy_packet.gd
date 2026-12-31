@@ -37,6 +37,8 @@ const FLAG_HORN: int = 1 << 10
 const FLAG_FLASHLIGHT: int = 1 << 11
 const FLAG_SPEC_SHIFT: int = 12
 const FLAG_SPEC_MASK: int = 0x0003
+const FLAG_WINDOW_ARM: int = 1 << 14
+const FLAG_HANDBRAKE_ANIM: int = 1 << 15
 
 const SPEC_IDS: Array[String] = ["wagon", "touring_sedan", "compact_4x4"]
 
@@ -88,6 +90,10 @@ static func encode_state(d: Dictionary) -> PackedByteArray:
 		flags |= FLAG_HORN
 	if bool(d.get("flashlight", false)):
 		flags |= FLAG_FLASHLIGHT
+	if bool(d.get("window_arm", false)):
+		flags |= FLAG_WINDOW_ARM
+	if bool(d.get("handbrake_anim", false)):
+		flags |= FLAG_HANDBRAKE_ANIM
 	flags |= (spec_idx & FLAG_SPEC_MASK) << FLAG_SPEC_SHIFT
 
 	buf.put_float(_safe_float(pos.x))
@@ -193,6 +199,8 @@ static func decode_state(bytes: PackedByteArray) -> Dictionary:
 		"overheat_steam": (flags & FLAG_OVERHEAT_STEAM) != 0,
 		"horn": (flags & FLAG_HORN) != 0,
 		"flashlight": (flags & FLAG_FLASHLIGHT) != 0,
+		"window_arm": (flags & FLAG_WINDOW_ARM) != 0,
+		"handbrake_anim": (flags & FLAG_HANDBRAKE_ANIM) != 0,
 		"spec_idx": spec_idx,
 		"spec_id": idx_to_spec_id(spec_idx),
 		"paint_color": Color(pr, pg, pb),

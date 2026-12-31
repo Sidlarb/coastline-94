@@ -1392,6 +1392,8 @@ func _build_local_state_dict() -> Dictionary:
 	var hood: bool = false
 	var trunk: bool = false
 	var driver_window_open: float = 0.0
+	var window_arm: bool = false
+	var handbrake_anim: bool = false
 	var seated_owner_id: int = 0
 	var seat_index: int = 0
 	var head_yaw: float = 0.0
@@ -1413,6 +1415,8 @@ func _build_local_state_dict() -> Dictionary:
 		hood = bool(car.get("is_hood_open"))
 		trunk = bool(car.get("is_trunk_open"))
 		driver_window_open = float(car.get("driver_window_open"))
+		window_arm = bool(car.get("window_arm_resting"))
+		handbrake_anim = float(car.get("handbrake_anim_timer")) > 0.0
 		spec_id = str(car.get("car_spec_id"))
 		var temp_c: float = float(car.get("engine_temp"))
 		overheat_steam = bool(car.get("engine_overheat_stalled")) or temp_c >= 105.0
@@ -1470,6 +1474,8 @@ func _build_local_state_dict() -> Dictionary:
 		"hood": hood,
 		"trunk": trunk,
 		"driver_window_open": driver_window_open,
+		"window_arm": window_arm,
+		"handbrake_anim": handbrake_anim,
 		"seated_owner_id": seated_owner_id,
 		"seat_index": seat_index,
 		"head_yaw": head_yaw,
@@ -1493,7 +1499,7 @@ func _is_local_state_active(state: Dictionary) -> bool:
 		return true
 	if absf(float(state.get("steer", 0.0))) > 0.03:
 		return true
-	if bool(state.get("horn", false)) or bool(state.get("braking", false)) or bool(state.get("hazards", false)):
+	if bool(state.get("horn", false)) or bool(state.get("braking", false)) or bool(state.get("hazards", false)) or bool(state.get("window_arm", false)) or bool(state.get("handbrake_anim", false)):
 		return true
 	return false
 
@@ -1540,7 +1546,9 @@ func _apply_state_to_proxies(peer_id: int, state: Dictionary) -> void:
 				seat_index,
 				head_yaw,
 				veh_steer,
-				hide_tag
+				hide_tag,
+				bool(state.get("window_arm", false)),
+				bool(state.get("handbrake_anim", false))
 			)
 	_refresh_proxy_seat_occupants()
 

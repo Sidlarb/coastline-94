@@ -6,13 +6,17 @@ Coordinate Axis Convention (matching build_env_timber_ridge.py & Godot 4.8 glTF 
   - Blender +Y  -> Godot -Z  (FORWARD: chest, sunglasses, cap visor, boot toes face +Y!)
   - Blender +Z  -> Godot +Y  (UP: grounded cleanly at z=0.0, standing height ~1.72 m)
 
-Joint-Pivoted 6-Part Hierarchy (no armature needed; clean procedural Godot animation):
-  - Torso : origin at hips       ( 0.000, 0.0, 0.82)
-  - Head  : origin at neck base  ( 0.000, 0.0, 1.34)
-  - ArmL  : origin at L shoulder (-0.235, 0.0, 1.28)  (extends downward along -Z)
-  - ArmR  : origin at R shoulder (+0.235, 0.0, 1.28)  (extends downward along -Z)
-  - LegL  : origin at L hip      (-0.105, 0.0, 0.80)  (extends downward along -Z)
-  - LegR  : origin at R hip      (+0.105, 0.0, 0.80)  (extends downward along -Z)
+Joint-Pivoted 10-Part Hierarchy (no armature needed; clean procedural Godot animation):
+  - Torso    : origin at hips        ( 0.000, 0.0, 0.82)
+  - Head     : origin at neck base   ( 0.000, 0.0, 1.34)
+  - ArmL     : origin at L shoulder  (-0.235, 0.0, 1.28)  (upper arm, L1 = 0.26 along -Z)
+    - ForearmL : child at L elbow    ( 0.000, 0.0, -0.26) (forearm + cuff + hand, palm at -0.255)
+  - ArmR     : origin at R shoulder  (+0.235, 0.0, 1.28)  (upper arm, L1 = 0.26 along -Z)
+    - ForearmR : child at R elbow    ( 0.000, 0.0, -0.26) (forearm + cuff + hand, palm at -0.255)
+  - LegL     : origin at L hip       (-0.105, 0.0, 0.80)  (thigh + knee cap, L1 = 0.36 along -Z)
+    - ShinL    : child at L knee     ( 0.000, 0.0, -0.36) (shin + ankle + boot, sole at -0.44)
+  - LegR     : origin at R hip       (+0.105, 0.0, 0.80)  (thigh + knee cap, L1 = 0.36 along -Z)
+    - ShinR    : child at R knee     ( 0.000, 0.0, -0.36) (shin + ankle + boot, sole at -0.44)
 
 Material Contract:
   - Strictly 1 flat-shaded vertex-colored material ("Mat_DriverBody", COLOR_0).
@@ -35,10 +39,13 @@ import bmesh
 import bpy
 from mathutils import Euler, Matrix, Vector
 
-PROJECT_ROOT = r"c:\Users\mehme\OneDrive\Documents\GodotYeniDeneme\coastline-94"
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 BLEND_PATH = os.path.join(PROJECT_ROOT, "assets", "blender", "coastline94_driver_characters.blend")
 MODELS_DIR = os.path.join(PROJECT_ROOT, "assets", "models")
-AUDIT_SHEET = r"C:\Users\mehme\.gemini\antigravity\brain\14e6db8d-843e-44ed-ab15-fb3b025c2977\scratch\driver_chars_audit.png"
+AUDIT_SHEET = os.environ.get(
+    "DRIVER_AUDIT_SHEET",
+    r"C:\Users\SUHABAYAR\.gemini\antigravity\brain\b0b62916-2293-4f6c-85fb-2b601e175161\scratch\driver_chars_audit.png",
+)
 
 COLOR_ATTR_NAME = "Col"
 MAT_NAME = "Mat_DriverBody"
@@ -302,39 +309,44 @@ def build_driver_variant(spec: dict, mat: bpy.types.Material, offset_x: float = 
 
     h.finish("Head", (0.0, 0.0, 1.34), mat, root)
 
-    # --- 3. ARMS (origins at shoulders: +-0.235, 0.0, 1.28; extending along -Z!) ---
-    for side_label, sx in (("ArmL", -1.0), ("ArmR", 1.0)):
-        a = PartBuilder()
+    # --- 3. ARMS (origins at shoulders: +-0.235, 0.0, 1.28; split at elbow z=-0.26) ---
+    for side_label, forearm_label, sx in (("ArmL", "ForearmL", -1.0), ("ArmR", "ForearmR", 1.0)):
         sleeve_col = jacket
         cuff_col = scale_rgb(jacket, 0.80) if spec.get("style") != "windbreaker" else jacket_trim
-        # Rounded shoulder cap
-        a.add_ico((0.074, 0.074, 0.074), (0.0, 0.0, -0.01), sleeve_col, subdivisions=1)
-        # Upper sleeve
-        a.add_cyl(0.056, 0.068, 0.26, (0.0, 0.0, -0.13), sleeve_col, segs=7)
-        # Forearm sleeve
-        a.add_cyl(0.048, 0.057, 0.22, (0.0, 0.012, -0.35), sleeve_col if spec.get("style") != "flannel" else scale_rgb(jacket, 0.92), segs=7)
-        # Cuff
-        a.add_cyl(0.050, 0.052, 0.042, (0.0, 0.014, -0.46), cuff_col, segs=7)
-        # Hand
-        a.add_box((0.068, 0.056, 0.090), (0.0, 0.018, -0.525), skin, top_scale=(0.94, 0.90))
-        a.finish(side_label, (sx * 0.235, 0.0, 1.28), mat, root)
+        forearm_col = sleeve_col if spec.get("style") != "flannel" else scale_rgb(jacket, 0.92)
 
-    # --- 4. LEGS (origins at hips: +-0.105, 0.0, 0.80; extending along -Z to z=0 ground!) ---
-    for side_label, sx in (("LegL", -1.0), ("LegR", 1.0)):
+        # Upper arm (L1 = 0.26 along -Z)
+        a = PartBuilder()
+        a.add_ico((0.074, 0.074, 0.074), (0.0, 0.0, -0.01), sleeve_col, subdivisions=1)
+        a.add_cyl(0.056, 0.068, 0.26, (0.0, 0.0, -0.13), sleeve_col, segs=7)
+        a.add_ico((0.056, 0.056, 0.056), (0.0, 0.0, -0.26), sleeve_col, subdivisions=1)
+        arm_obj = a.finish(side_label, (sx * 0.235, 0.0, 1.28), mat, root)
+
+        # Child forearm + cuff + hand (origin at elbow (0, 0, -0.26), palm center at -0.255)
+        fa = PartBuilder()
+        fa.add_ico((0.054, 0.054, 0.054), (0.0, 0.0, 0.0), forearm_col, subdivisions=1)
+        fa.add_cyl(0.048, 0.056, 0.20, (0.0, 0.0, -0.10), forearm_col, segs=7)
+        fa.add_cyl(0.050, 0.052, 0.042, (0.0, 0.0, -0.20), cuff_col, segs=7)
+        fa.add_box((0.068, 0.056, 0.090), (0.0, 0.004, -0.255), skin, top_scale=(0.94, 0.90))
+        fa.finish(forearm_label, (0.0, 0.0, -0.26), mat, arm_obj)
+
+    # --- 4. LEGS (origins at hips: +-0.105, 0.0, 0.80; split at knee z=-0.36) ---
+    for side_label, shin_label, sx in (("LegL", "ShinL", -1.0), ("LegR", "ShinR", 1.0)):
+        # Upper thigh (L1 = 0.36 along -Z)
         lg = PartBuilder()
-        # Thigh
-        lg.add_cyl(0.074, 0.088, 0.36, (0.0, 0.0, -0.17), pants, segs=7, squash_y=1.08)
-        # Knee bulge subtle
-        lg.add_box((0.128, 0.138, 0.09), (0.0, 0.008, -0.35), scale_rgb(pants, 0.96))
-        # Shin
-        lg.add_cyl(0.062, 0.073, 0.33, (0.0, -0.004, -0.52), pants, segs=7, squash_y=1.06)
-        # Boot/sneaker ankle cuff
-        lg.add_box((0.118, 0.140, 0.085), (0.0, 0.010, -0.710), boots)
-        # Foot/toe pointing FORWARD (+Y!) resting flush at local z=-0.80 (world z=0.0)
-        lg.add_box((0.122, 0.245, 0.072), (0.0, 0.058, -0.748), boots, top_scale=(0.94, 0.92))
-        # Sole flat on z=-0.80
-        lg.add_box((0.126, 0.254, 0.024), (0.0, 0.058, -0.788), sole)
-        lg.finish(side_label, (sx * 0.105, 0.0, 0.80), mat, root)
+        lg.add_ico((0.082, 0.086, 0.080), (0.0, 0.0, -0.01), pants, subdivisions=1)
+        lg.add_cyl(0.074, 0.088, 0.36, (0.0, 0.0, -0.175), pants, segs=7, squash_y=1.08)
+        lg.add_ico((0.073, 0.078, 0.073), (0.0, 0.006, -0.355), scale_rgb(pants, 0.96), subdivisions=1)
+        leg_obj = lg.finish(side_label, (sx * 0.105, 0.0, 0.80), mat, root)
+
+        # Child shin + ankle + boot + flat sole (origin at knee (0, 0, -0.36), sole bottom at -0.44 -> world z=0.0)
+        sh = PartBuilder()
+        sh.add_ico((0.070, 0.074, 0.070), (0.0, 0.004, 0.0), scale_rgb(pants, 0.95), subdivisions=1)
+        sh.add_cyl(0.062, 0.073, 0.33, (0.0, -0.004, -0.16), pants, segs=7, squash_y=1.06)
+        sh.add_box((0.118, 0.140, 0.085), (0.0, 0.010, -0.350), boots)
+        sh.add_box((0.122, 0.245, 0.072), (0.0, 0.058, -0.388), boots, top_scale=(0.94, 0.92))
+        sh.add_box((0.126, 0.254, 0.024), (0.0, 0.058, -0.428), sole)
+        sh.finish(shin_label, (0.0, 0.0, -0.36), mat, leg_obj)
 
     return root
 
@@ -413,13 +425,17 @@ VARIANTS = [
 ]
 
 
+def _select_hierarchy(obj: bpy.types.Object) -> None:
+    obj.select_set(True)
+    for child in obj.children:
+        _select_hierarchy(child)
+
+
 def export_variant(root: bpy.types.Object, filepath: str) -> None:
     bpy.ops.object.select_all(action="DESELECT")
     orig_loc = root.location.copy()
     root.location = Vector((0.0, 0.0, 0.0))
-    root.select_set(True)
-    for child in root.children:
-        child.select_set(True)
+    _select_hierarchy(root)
     bpy.context.view_layer.objects.active = root
     bpy.ops.export_scene.gltf(
         filepath=filepath,

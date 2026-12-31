@@ -3,11 +3,11 @@ extends Node3D
 
 ## Full-body 1st-person avatar for the local player (works in Singleplayer AND Online).
 ## - On foot: hides placeholder BodyMesh capsule, shows chosen 90s outfit torso/legs/arms
-##   with walking swing, crouch drop, flashlight raise & cargo/nozzle carry pose (Head hidden).
-## - Driving own car: shows full seated torso/legs/feet + seamless shoulder-to-wheel arms
-##   gripping and turning SteeringWheelPivot (Head hidden).
-## - Riding in a friend's remote car: shows seated body on driver or passenger seat (Head hidden).
-## Zero edits to car_controller.gd or player_controller.gd.
+##   with walking swing, crouch drop, flashlight raise & cargo/nozzle carry pose (Head on Layer 11).
+## - Seated in own car (driver or passenger): articulated two-segment thighs/shins seated
+##   ON TOP of the seat cushion, bent elbows gripping the steering wheel (or resting on lap),
+##   handbrake lever pull/release reach, and casual left-arm window-sill rest.
+## - Riding in a friend's remote car: same seated posture with bent elbows & knees.
 
 const DRIVER_MODEL_PATHS: Dictionary = {
 	"leather": "res://assets/models/driver_leather.glb",
@@ -16,6 +16,9 @@ const DRIVER_MODEL_PATHS: Dictionary = {
 	"windbreaker": "res://assets/models/driver_windbreaker.glb"
 }
 const PREFS_PATH: String = "user://coastline94_net.json"
+const LOCAL_HEAD_LAYER_MASK: int = 1 << 10
+const ARM_L1: float = 0.26
+const ARM_L2: float = 0.255
 
 var driver_style: String = "leather"
 
@@ -24,15 +27,21 @@ var _attached_vehicle: Node3D = null
 var _attached_spec_id: String = ""
 var _attached_seat_idx: int = 1
 var _driver_root: Node3D = null
+var _drv_model_root: Node3D = null
 var _drv_head: Node3D = null
 var _drv_torso: Node3D = null
 var _drv_arm_l: Node3D = null
+var _drv_forearm_l: Node3D = null
 var _drv_arm_r: Node3D = null
+var _drv_forearm_r: Node3D = null
 var _drv_leg_l: Node3D = null
+var _drv_shin_l: Node3D = null
 var _drv_leg_r: Node3D = null
+var _drv_shin_r: Node3D = null
 var _arm_l_rest_pos: Vector3 = Vector3.ZERO
 var _arm_r_rest_pos: Vector3 = Vector3.ZERO
 var _smoothed_steer: float = 0.0
+var _window_arm_blend: float = 0.0
 
 # On-foot rig
 var _attached_player: CharacterBody3D = null
@@ -40,9 +49,13 @@ var _foot_root: Node3D = null
 var _foot_head: Node3D = null
 var _foot_torso: Node3D = null
 var _foot_arm_l: Node3D = null
+var _foot_forearm_l: Node3D = null
 var _foot_arm_r: Node3D = null
+var _foot_forearm_r: Node3D = null
 var _foot_leg_l: Node3D = null
+var _foot_shin_l: Node3D = null
 var _foot_leg_r: Node3D = null
+var _foot_shin_r: Node3D = null
 var _walk_phase: float = 0.0
 
 
@@ -97,20 +110,31 @@ func _process(delta: float) -> void:
 
 	var player: CharacterBody3D = get_tree().get_first_node_in_group("player") as CharacterBody3D
 	var in_remote_veh: bool = is_instance_valid(player) and bool(player.get("is_in_remote_vehicle"))
+	var active_car: Node3D = GameState.get_active_vehicle() as Node3D
 
-	# Mode B: Driving own local vehicle
-	if GameState.is_driving:
-		var car: Node3D = GameState.get_active_vehicle() as Node3D
-		if is_instance_valid(car):
-			if is_instance_valid(_foot_root):
-				_foot_root.visible = false
-			var spec_id: String = str(car.get("car_spec_id"))
-			if spec_id.is_empty():
-				spec_id = "wagon"
-			if car != _attached_vehicle or spec_id != _attached_spec_id or _attached_seat_idx != 1 or not is_instance_valid(_driver_root):
-				_rebuild_on_vehicle(car, spec_id, 1)
-			_update_vehicle_body(car, 1, delta)
-			return
+	# Mode B: Driving own local vehicle (driver seat)
+	if GameState.is_driving and is_instance_valid(active_car):
+		if is_instance_valid(_foot_root):
+			_foot_root.visible = false
+		var spec_id: String = str(active_car.get("car_spec_id"))
+		if spec_id.is_empty():
+			spec_id = "wagon"
+		if active_car != _attached_vehicle or spec_id != _attached_spec_id or _attached_seat_idx != 1 or not is_instance_valid(_driver_root):
+			_rebuild_on_vehicle(active_car, spec_id, 1)
+		_update_vehicle_body(active_car, 1, delta)
+		return
+
+	# Mode B2: Seated in own local vehicle's front passenger seat
+	if is_instance_valid(active_car) and bool(active_car.get("is_passenger_occupied")):
+		if is_instance_valid(_foot_root):
+			_foot_root.visible = false
+		var p_spec_id: String = str(active_car.get("car_spec_id"))
+		if p_spec_id.is_empty():
+			p_spec_id = "wagon"
+		if active_car != _attached_vehicle or p_spec_id != _attached_spec_id or _attached_seat_idx != 2 or not is_instance_valid(_driver_root):
+			_rebuild_on_vehicle(active_car, p_spec_id, 2)
+		_update_vehicle_body(active_car, 2, delta)
+		return
 
 	# Mode C: Riding in a friend's remote vehicle (driver or passenger seat)
 	if in_remote_veh:
@@ -127,6 +151,7 @@ func _process(delta: float) -> void:
 	# Mode A: On-foot full-body 1st-person
 	if is_instance_valid(_driver_root):
 		_driver_root.visible = false
+	_window_arm_blend = 0.0
 	if is_instance_valid(player):
 		if player != _attached_player or not is_instance_valid(_foot_root):
 			_rebuild_on_player(player)
@@ -144,9 +169,13 @@ func _clear_foot_node() -> void:
 	_foot_head = null
 	_foot_torso = null
 	_foot_arm_l = null
+	_foot_forearm_l = null
 	_foot_arm_r = null
+	_foot_forearm_r = null
 	_foot_leg_l = null
+	_foot_shin_l = null
 	_foot_leg_r = null
+	_foot_shin_r = null
 	_attached_player = null
 
 
@@ -176,13 +205,21 @@ func _bind_foot_limbs(node: Node) -> void:
 		var n3: Node3D = node as Node3D
 		if nm.begins_with("Head"):
 			_foot_head = n3
-			n3.visible = false
+			_set_mesh_layers_recursive(n3, LOCAL_HEAD_LAYER_MASK)
 		elif nm.begins_with("Torso"):
 			_foot_torso = n3
+		elif nm.begins_with("ForearmL"):
+			_foot_forearm_l = n3
+		elif nm.begins_with("ForearmR"):
+			_foot_forearm_r = n3
 		elif nm.begins_with("ArmL"):
 			_foot_arm_l = n3
 		elif nm.begins_with("ArmR"):
 			_foot_arm_r = n3
+		elif nm.begins_with("ShinL"):
+			_foot_shin_l = n3
+		elif nm.begins_with("ShinR"):
+			_foot_shin_r = n3
 		elif nm.begins_with("LegL"):
 			_foot_leg_l = n3
 		elif nm.begins_with("LegR"):
@@ -200,7 +237,7 @@ func _update_on_foot_body(player: CharacterBody3D, delta: float) -> void:
 	_foot_root.visible = true
 
 	if is_instance_valid(_foot_head):
-		_foot_head.visible = false
+		_foot_head.visible = true
 	if is_instance_valid(_foot_torso):
 		_foot_torso.visible = true
 	if is_instance_valid(_foot_leg_l):
@@ -231,33 +268,53 @@ func _update_on_foot_body(player: CharacterBody3D, delta: float) -> void:
 		var arm_swing: float = sin(_walk_phase) * 0.36
 		if is_instance_valid(_foot_leg_l):
 			_foot_leg_l.rotation.x = leg_swing
+		if is_instance_valid(_foot_shin_l):
+			_foot_shin_l.rotation.x = -maxf(0.0, sin(_walk_phase + 0.5)) * 0.42
 		if is_instance_valid(_foot_leg_r):
 			_foot_leg_r.rotation.x = -leg_swing
+		if is_instance_valid(_foot_shin_r):
+			_foot_shin_r.rotation.x = -maxf(0.0, sin(-_walk_phase + 0.5)) * 0.42
 		if not is_pushing:
 			if is_instance_valid(_foot_arm_l):
 				if flash_on:
-					_foot_arm_l.rotation.x = lerpf(_foot_arm_l.rotation.x, 1.15, relax)
+					_foot_arm_l.rotation.x = lerpf(_foot_arm_l.rotation.x, 0.78, relax)
 				elif holding_item:
-					_foot_arm_l.rotation.x = lerpf(_foot_arm_l.rotation.x, 0.72, relax)
+					_foot_arm_l.rotation.x = lerpf(_foot_arm_l.rotation.x, 0.42, relax)
 				else:
 					_foot_arm_l.rotation.x = -arm_swing
+			if is_instance_valid(_foot_forearm_l):
+				var fa_l: float = 0.52 if (flash_on or holding_item) else 0.14
+				_foot_forearm_l.rotation.x = lerpf(_foot_forearm_l.rotation.x, fa_l, relax)
 			if is_instance_valid(_foot_arm_r):
 				if holding_item:
-					_foot_arm_r.rotation.x = lerpf(_foot_arm_r.rotation.x, 0.72, relax)
+					_foot_arm_r.rotation.x = lerpf(_foot_arm_r.rotation.x, 0.42, relax)
 				else:
 					_foot_arm_r.rotation.x = arm_swing
+			if is_instance_valid(_foot_forearm_r):
+				var fa_r: float = 0.52 if holding_item else 0.14
+				_foot_forearm_r.rotation.x = lerpf(_foot_forearm_r.rotation.x, fa_r, relax)
 	else:
 		if is_instance_valid(_foot_leg_l):
 			_foot_leg_l.rotation.x = lerpf(_foot_leg_l.rotation.x, 0.0, relax)
+		if is_instance_valid(_foot_shin_l):
+			_foot_shin_l.rotation.x = lerpf(_foot_shin_l.rotation.x, 0.0, relax)
 		if is_instance_valid(_foot_leg_r):
 			_foot_leg_r.rotation.x = lerpf(_foot_leg_r.rotation.x, 0.0, relax)
+		if is_instance_valid(_foot_shin_r):
+			_foot_shin_r.rotation.x = lerpf(_foot_shin_r.rotation.x, 0.0, relax)
 		if not is_pushing:
 			if is_instance_valid(_foot_arm_l):
-				var target_l: float = 1.15 if flash_on else (0.72 if holding_item else 0.0)
+				var target_l: float = 0.78 if flash_on else (0.42 if holding_item else 0.0)
 				_foot_arm_l.rotation.x = lerpf(_foot_arm_l.rotation.x, target_l, relax)
+			if is_instance_valid(_foot_forearm_l):
+				var target_fal: float = 0.52 if (flash_on or holding_item) else 0.08
+				_foot_forearm_l.rotation.x = lerpf(_foot_forearm_l.rotation.x, target_fal, relax)
 			if is_instance_valid(_foot_arm_r):
-				var target_r: float = 0.72 if holding_item else 0.0
+				var target_r: float = 0.42 if holding_item else 0.0
 				_foot_arm_r.rotation.x = lerpf(_foot_arm_r.rotation.x, target_r, relax)
+			if is_instance_valid(_foot_forearm_r):
+				var target_far: float = 0.52 if holding_item else 0.08
+				_foot_forearm_r.rotation.x = lerpf(_foot_forearm_r.rotation.x, target_far, relax)
 
 
 # --- Modes B & C: Seated Full-Body 1st-Person (Own Car & Remote Car Seat) ---
@@ -266,12 +323,17 @@ func _clear_vehicle_node() -> void:
 	if is_instance_valid(_driver_root):
 		_driver_root.queue_free()
 	_driver_root = null
+	_drv_model_root = null
 	_drv_head = null
 	_drv_torso = null
 	_drv_arm_l = null
+	_drv_forearm_l = null
 	_drv_arm_r = null
+	_drv_forearm_r = null
 	_drv_leg_l = null
+	_drv_shin_l = null
 	_drv_leg_r = null
+	_drv_shin_r = null
 	_arm_l_rest_pos = Vector3.ZERO
 	_arm_r_rest_pos = Vector3.ZERO
 	_attached_vehicle = null
@@ -287,19 +349,16 @@ func _rebuild_on_vehicle(veh: Node3D, spec_id: String, seat_idx: int) -> void:
 	if inst == null:
 		return
 
-	var hip_pos: Vector3 = Vector3(-0.36, 0.18, 0.10)
-	var sc: float = 0.85
-	if spec_id == "remote":
-		var base_anchor: Vector3 = Vector3(-0.36, 0.21, 0.04) if seat_idx == 1 else Vector3(0.36, 0.21, 0.04)
-		if veh.has_method("get_seat_anchor_local"):
-			base_anchor = veh.call("get_seat_anchor_local", seat_idx) as Vector3
-		hip_pos = base_anchor + Vector3(0.0, -0.03, 0.06)
-		sc = 0.83
+	var hip_pos: Vector3 = Vector3(-0.35, 0.315, 0.08)
+	var sc: float = 0.84
+	if veh.has_method("get_seat_anchor_local"):
+		hip_pos = veh.call("get_seat_anchor_local", seat_idx) as Vector3
+	var spec: Variant = veh.get("car_spec")
+	if spec != null and spec.get("seat_avatar_scale") != null:
+		sc = float(spec.get("seat_avatar_scale"))
 	elif spec_id == "touring_sedan":
-		hip_pos = Vector3(-0.35, 0.12, 0.10)
-		sc = 0.79
+		sc = 0.80
 	elif spec_id == "compact_4x4":
-		hip_pos = Vector3(-0.33, 0.27, 0.17)
 		sc = 0.83
 
 	_driver_root = Node3D.new()
@@ -311,6 +370,7 @@ func _rebuild_on_vehicle(veh: Node3D, spec_id: String, seat_idx: int) -> void:
 	inst.scale = Vector3.ONE * sc
 	inst.position = Vector3(0.0, -0.82 * sc, 0.0)
 	_driver_root.add_child(inst)
+	_drv_model_root = inst
 	_bind_vehicle_limbs(inst)
 	_attached_vehicle = veh
 	_attached_spec_id = spec_id
@@ -323,47 +383,65 @@ func _bind_vehicle_limbs(node: Node) -> void:
 		var n3: Node3D = node as Node3D
 		if nm.begins_with("Head"):
 			_drv_head = n3
-			n3.visible = false
+			_set_mesh_layers_recursive(n3, LOCAL_HEAD_LAYER_MASK)
 		elif nm.begins_with("Torso"):
 			_drv_torso = n3
-			n3.rotation.x = 0.14 # Recline ~8 deg backward (+X curls +Y -> +Z)
+			n3.rotation.x = 0.14 # Recline ~8 deg backward against backrest
+		elif nm.begins_with("ForearmL"):
+			_drv_forearm_l = n3
+		elif nm.begins_with("ForearmR"):
+			_drv_forearm_r = n3
 		elif nm.begins_with("ArmL"):
 			_drv_arm_l = n3
 			_arm_l_rest_pos = n3.position
 		elif nm.begins_with("ArmR"):
 			_drv_arm_r = n3
 			_arm_r_rest_pos = n3.position
+		elif nm.begins_with("ShinL"):
+			_drv_shin_l = n3
+			n3.rotation = Vector3(-1.42, 0.0, 0.0)
+			n3.scale = Vector3.ONE
+		elif nm.begins_with("ShinR"):
+			_drv_shin_r = n3
+			n3.rotation = Vector3(-1.42, 0.0, 0.0)
+			n3.scale = Vector3.ONE
 		elif nm.begins_with("LegL"):
 			_drv_leg_l = n3
-			n3.rotation = Vector3(1.48, 0.0, 0.07)
-			n3.scale = Vector3(1.0, 0.76, 1.0)
+			n3.rotation = Vector3(1.60, 0.0, 0.06)
+			n3.scale = Vector3.ONE
 		elif nm.begins_with("LegR"):
 			_drv_leg_r = n3
-			n3.rotation = Vector3(1.48, 0.0, -0.07)
-			n3.scale = Vector3(1.0, 0.76, 1.0)
+			n3.rotation = Vector3(1.60, 0.0, -0.06)
+			n3.scale = Vector3.ONE
 	for child: Node in node.get_children():
 		_bind_vehicle_limbs(child)
 
 
 func _update_vehicle_body(veh: Node3D, seat_idx: int, delta: float) -> void:
-	if not is_instance_valid(_driver_root):
+	if not is_instance_valid(_driver_root) or not is_instance_valid(_drv_model_root):
 		return
 	_driver_root.visible = true
+	if veh.has_method("get_seat_anchor_local"):
+		_driver_root.position = veh.call("get_seat_anchor_local", seat_idx) as Vector3
 
 	var is_3p: bool = (seat_idx == 1) and (_attached_spec_id != "remote") and GameState.is_third_person_camera
 	if is_instance_valid(_drv_head):
-		_drv_head.visible = is_3p
+		_drv_head.visible = true
 	if is_instance_valid(_drv_torso):
 		_drv_torso.visible = true
 		_drv_torso.rotation.x = 0.14
 	if is_instance_valid(_drv_leg_l):
 		_drv_leg_l.visible = true
+		_drv_leg_l.rotation = Vector3(1.60, 0.0, 0.06)
+		_drv_leg_l.scale = Vector3.ONE
+	if is_instance_valid(_drv_shin_l):
+		_drv_shin_l.rotation = Vector3(-1.42, 0.0, 0.0)
 	if is_instance_valid(_drv_leg_r):
 		_drv_leg_r.visible = true
-	if is_instance_valid(_drv_arm_l):
-		_drv_arm_l.visible = true
-	if is_instance_valid(_drv_arm_r):
-		_drv_arm_r.visible = true
+		_drv_leg_r.rotation = Vector3(1.60, 0.0, -0.06)
+		_drv_leg_r.scale = Vector3.ONE
+	if is_instance_valid(_drv_shin_r):
+		_drv_shin_r.rotation = Vector3(-1.42, 0.0, 0.0)
 
 	var steer_raw: Variant = veh.get("_steer_angle")
 	if steer_raw == null:
@@ -371,79 +449,134 @@ func _update_vehicle_body(veh: Node3D, seat_idx: int, delta: float) -> void:
 	var target_steer: float = float(steer_raw) if (steer_raw is float or steer_raw is int) else 0.0
 	_smoothed_steer = lerpf(_smoothed_steer, target_steer, clampf(delta * 10.0, 0.0, 1.0))
 
-	if is_3p:
-		if is_instance_valid(_drv_head):
-			_drv_head.rotation.y = lerpf(_drv_head.rotation.y, clampf(_smoothed_steer * 0.55, -0.32, 0.32), clampf(delta * 7.0, 0.0, 1.0))
-		if is_instance_valid(_drv_arm_l):
-			_drv_arm_l.position = _arm_l_rest_pos
-			_drv_arm_l.scale = Vector3.ONE
-			_drv_arm_l.rotation = Vector3(1.18 + clampf(_smoothed_steer * 0.18, -0.16, 0.16), 0.0, 0.14)
-		if is_instance_valid(_drv_arm_r):
-			_drv_arm_r.position = _arm_r_rest_pos
-			_drv_arm_r.scale = Vector3.ONE
-			_drv_arm_r.rotation = Vector3(1.18 - clampf(_smoothed_steer * 0.18, -0.16, 0.16), 0.0, -0.14)
-		return
+	if is_3p and is_instance_valid(_drv_head):
+		_drv_head.rotation.y = lerpf(_drv_head.rotation.y, clampf(_smoothed_steer * 0.55, -0.32, 0.32), clampf(delta * 7.0, 0.0, 1.0))
+
+	# Smoothly blend window-sill arm rest
+	var want_win_arm: bool = (seat_idx == 1) and (_attached_spec_id != "remote") and bool(veh.get("window_arm_resting"))
+	_window_arm_blend = move_toward(_window_arm_blend, 1.0 if want_win_arm else 0.0, delta * 4.2)
+
+	# Compute smooth handbrake reach envelope (0..1)
+	var hb_timer: float = float(veh.get("handbrake_anim_timer")) if (_attached_spec_id != "remote" and veh.get("handbrake_anim_timer") != null) else 0.0
+	var hb_seat: int = int(veh.get("handbrake_anim_seat")) if (_attached_spec_id != "remote" and veh.get("handbrake_anim_seat") != null) else 0
+	var hb_blend: float = 0.0
+	if hb_timer > 0.0 and hb_seat == seat_idx:
+		var t_norm: float = clampf(1.0 - (hb_timer / 0.68), 0.0, 1.0)
+		if t_norm < 0.24:
+			hb_blend = smoothstep(0.0, 0.24, t_norm)
+		elif t_norm < 0.66:
+			hb_blend = 1.0
+		else:
+			hb_blend = 1.0 - smoothstep(0.66, 1.0, t_norm)
+
+	var sh_l: Vector3 = _arm_l_rest_pos + Vector3(0.0, -0.005, 0.064)
+	var sh_r: Vector3 = _arm_r_rest_pos + Vector3(0.0, -0.005, 0.064)
+	var spec: Variant = veh.get("car_spec")
+	var hip_v: Vector3 = _driver_root.position
 
 	if seat_idx == 2:
-		if is_instance_valid(_drv_arm_l):
-			_drv_arm_l.position = _arm_l_rest_pos + Vector3(0.0, -0.01, 0.055)
-			_drv_arm_l.scale = Vector3.ONE
-			_drv_arm_l.rotation = Vector3(0.55, 0.0, 0.08)
-		if is_instance_valid(_drv_arm_r):
-			_drv_arm_r.position = _arm_r_rest_pos + Vector3(0.0, -0.01, 0.055)
-			_drv_arm_r.scale = Vector3.ONE
-			_drv_arm_r.rotation = Vector3(0.55, 0.0, -0.08)
+		# Passenger seat: relaxed bent arms resting naturally on lap/thighs
+		var lap_l_v: Vector3 = hip_v + Vector3(-0.11, 0.075, -0.28)
+		var lap_r_v: Vector3 = hip_v + Vector3(0.11, 0.075, -0.28)
+		var pole_pl_v: Vector3 = hip_v + Vector3(-0.30, 0.14, -0.06)
+		var pole_pr_v: Vector3 = hip_v + Vector3(0.30, 0.14, -0.06)
+		if hb_blend > 0.001 and veh.has_method("get_handbrake_grip_local"):
+			var hb_v: Vector3 = veh.call("get_handbrake_grip_local") as Vector3
+			lap_l_v = lap_l_v.lerp(hb_v, hb_blend)
+			pole_pl_v = pole_pl_v.lerp(hb_v + Vector3(0.06, 0.20, 0.14), hb_blend)
+		_solve_arm_from_vehicle(veh, _drv_arm_l, _drv_forearm_l, sh_l, lap_l_v, pole_pl_v)
+		_solve_arm_from_vehicle(veh, _drv_arm_r, _drv_forearm_r, sh_r, lap_r_v, pole_pr_v)
 		return
 
-	# Driver seat 1P: pin shoulders to reclined jacket torso and hands to SteeringWheelPivot rim
+	# Driver seat: natural two-segment bent arms to steering wheel rim (9 & 3)
 	var wheel: Node3D = veh.find_child("SteeringWheelPivot", true, false) as Node3D
+	var grip_l_v: Vector3 = hip_v + Vector3(-0.16, 0.26, -0.40)
+	var grip_r_v: Vector3 = hip_v + Vector3(0.16, 0.26, -0.40)
 	if wheel != null:
-		_update_first_person_arms(veh, wheel)
-	else:
-		if is_instance_valid(_drv_arm_l):
-			_drv_arm_l.position = _arm_l_rest_pos + Vector3(0.0, -0.01, 0.055)
-			_drv_arm_l.scale = Vector3.ONE
-			_drv_arm_l.rotation = Vector3(1.18 + clampf(_smoothed_steer * 0.18, -0.16, 0.16), 0.0, 0.14)
-		if is_instance_valid(_drv_arm_r):
-			_drv_arm_r.position = _arm_r_rest_pos + Vector3(0.0, -0.01, 0.055)
-			_drv_arm_r.scale = Vector3.ONE
-			_drv_arm_r.rotation = Vector3(1.18 - clampf(_smoothed_steer * 0.18, -0.16, 0.16), 0.0, -0.14)
+		var wheel_local_xform: Transform3D = veh.global_transform.affine_inverse() * wheel.global_transform
+		var wheel_pos: Vector3 = wheel_local_xform.origin
+		var wheel_eul: Vector3 = wheel_local_xform.basis.get_euler()
+		var clamped_z: float = clampf(wheel.rotation.z, -0.48, 0.48)
+		var wheel_basis: Basis = Basis.from_euler(Vector3(wheel_eul.x, wheel_eul.y, clamped_z))
+		grip_l_v = wheel_pos + wheel_basis * Vector3(-0.155, 0.015, 0.015)
+		grip_r_v = wheel_pos + wheel_basis * Vector3(0.155, 0.015, 0.015)
+
+	var pole_l_v: Vector3 = hip_v + Vector3(-0.30, 0.06, -0.18)
+	var pole_r_v: Vector3 = hip_v + Vector3(0.30, 0.06, -0.18)
+
+	# Window-sill casual left-arm rest (right arm continues steering one-handed)
+	if _window_arm_blend > 0.001:
+		var sill_hand: Vector3 = Vector3(-0.75, 0.580, -0.20)
+		var sill_elbow: Vector3 = Vector3(-0.88, 0.575, 0.06)
+		if spec != null:
+			var sh_var: Variant = spec.get("window_sill_hand_l_pos")
+			var se_var: Variant = spec.get("window_sill_elbow_l_pos")
+			if sh_var is Vector3:
+				sill_hand = sh_var as Vector3
+			if se_var is Vector3:
+				sill_elbow = se_var as Vector3
+		grip_l_v = grip_l_v.lerp(sill_hand, _window_arm_blend)
+		pole_l_v = pole_l_v.lerp(sill_elbow, _window_arm_blend)
+
+	# Handbrake lever pull/release animation (driver's right arm)
+	if hb_blend > 0.001 and veh.has_method("get_handbrake_grip_local"):
+		var hb_grip_v: Vector3 = veh.call("get_handbrake_grip_local") as Vector3
+		grip_r_v = grip_r_v.lerp(hb_grip_v, hb_blend)
+		pole_r_v = pole_r_v.lerp(hb_grip_v + Vector3(0.08, 0.22, 0.16), hb_blend)
+
+	_solve_arm_from_vehicle(veh, _drv_arm_l, _drv_forearm_l, sh_l, grip_l_v, pole_l_v)
+	_solve_arm_from_vehicle(veh, _drv_arm_r, _drv_forearm_r, sh_r, grip_r_v, pole_r_v)
 
 
-func _update_first_person_arms(veh: Node3D, wheel: Node3D) -> void:
-	var wheel_local_xform: Transform3D = veh.global_transform.affine_inverse() * wheel.global_transform
-	var wheel_pos: Vector3 = wheel_local_xform.origin
-	var wheel_eul: Vector3 = wheel_local_xform.basis.get_euler()
-	var clamped_z: float = clampf(wheel.rotation.z, -0.45, 0.45)
-	var wheel_basis: Basis = Basis.from_euler(Vector3(wheel_eul.x, wheel_eul.y, clamped_z))
-	var grip_l_veh: Vector3 = wheel_pos + wheel_basis * Vector3(-0.158, 0.022, 0.014)
-	var grip_r_veh: Vector3 = wheel_pos + wheel_basis * Vector3(0.158, 0.022, 0.014)
-
-	if is_instance_valid(_drv_arm_l):
-		_pin_arm_shoulder_to_grip(_drv_arm_l, _arm_l_rest_pos + Vector3(0.0, -0.01, 0.06), veh, grip_l_veh)
-	if is_instance_valid(_drv_arm_r):
-		_pin_arm_shoulder_to_grip(_drv_arm_r, _arm_r_rest_pos + Vector3(0.0, -0.01, 0.06), veh, grip_r_veh)
-
-
-func _pin_arm_shoulder_to_grip(arm: Node3D, sh_p: Vector3, veh: Node3D, grip_veh: Vector3) -> void:
-	var arm_parent: Node3D = arm.get_parent() as Node3D
-	if arm_parent == null:
+func _solve_arm_from_vehicle(veh: Node3D, arm: Node3D, forearm: Node3D, sh_p: Vector3, target_veh: Vector3, pole_veh: Vector3) -> void:
+	if not is_instance_valid(arm) or not is_instance_valid(_drv_model_root):
 		return
-	var grip_p: Vector3 = arm_parent.to_local(veh.to_global(grip_veh))
-	var span: Vector3 = grip_p - sh_p
-	var dist: float = span.length()
-	if dist < 0.05:
+	var target_p: Vector3 = _drv_model_root.to_local(veh.to_global(target_veh))
+	var pole_p: Vector3 = _drv_model_root.to_local(veh.to_global(pole_veh))
+	_solve_two_bone_arm(arm, forearm, sh_p, target_p, pole_p, ARM_L1, ARM_L2)
+
+
+func _solve_two_bone_arm(arm: Node3D, forearm: Node3D, sh_p: Vector3, target_p: Vector3, pole_p: Vector3, l1: float, l2: float) -> void:
+	var to_t: Vector3 = target_p - sh_p
+	var raw_d: float = to_t.length()
+	if raw_d < 0.001:
 		return
-	var dir: Vector3 = span / dist
-	var y_ax: Vector3 = -dir
-	var x_ax: Vector3 = Vector3.UP.cross(y_ax)
-	if x_ax.length_squared() < 0.0001:
-		x_ax = Vector3.RIGHT
-	x_ax = x_ax.normalized()
-	var z_ax: Vector3 = x_ax.cross(y_ax).normalized()
-	var len_scale: float = clampf(dist / 0.515, 0.85, 1.32)
-	arm.basis = Basis(x_ax * 0.92, y_ax * len_scale, z_ax * 0.92)
+	var fwd_dir: Vector3 = to_t / raw_d
+	var d: float = clampf(raw_d, 0.08, (l1 + l2) * 0.992)
+
+	var pole_vec: Vector3 = pole_p - sh_p
+	var bend_dir: Vector3 = pole_vec - fwd_dir * pole_vec.dot(fwd_dir)
+	if bend_dir.length_squared() < 0.0001:
+		bend_dir = Vector3.DOWN - fwd_dir * Vector3.DOWN.dot(fwd_dir)
+	if bend_dir.length_squared() < 0.0001:
+		bend_dir = Vector3.RIGHT
+	bend_dir = bend_dir.normalized()
+
+	var cos_a: float = clampf((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d), -1.0, 1.0)
+	var sin_a: float = sqrt(maxf(0.0, 1.0 - cos_a * cos_a))
+	var upper_dir: Vector3 = (fwd_dir * cos_a + bend_dir * sin_a).normalized()
+	var elbow_p: Vector3 = sh_p + upper_dir * l1
+
+	var u_y: Vector3 = -upper_dir
+	var u_x: Vector3 = bend_dir.cross(u_y)
+	if u_x.length_squared() < 0.0001:
+		u_x = Vector3.RIGHT
+	u_x = u_x.normalized()
+	var u_z: Vector3 = u_x.cross(u_y).normalized()
 	arm.position = sh_p
+	arm.basis = Basis(u_x, u_y, u_z)
+
+	if is_instance_valid(forearm):
+		var clamped_target: Vector3 = sh_p + fwd_dir * d
+		var fore_dir: Vector3 = (clamped_target - elbow_p).normalized()
+		var f_y_p: Vector3 = -fore_dir
+		var f_z_p: Vector3 = u_x.cross(f_y_p)
+		if f_z_p.length_squared() < 0.0001:
+			f_z_p = Vector3.BACK
+		f_z_p = f_z_p.normalized()
+		var f_x_p: Vector3 = f_y_p.cross(f_z_p).normalized()
+		forearm.position = Vector3(0.0, -l1, 0.0)
+		forearm.basis = arm.basis.transposed() * Basis(f_x_p, f_y_p, f_z_p)
 
 
 # --- Shared Driver GLB Loader ---
@@ -460,6 +593,13 @@ func _instantiate_driver_model() -> Node3D:
 		return null
 	_prepare_driver_materials(inst)
 	return inst
+
+
+func _set_mesh_layers_recursive(node: Node, layer_mask: int) -> void:
+	if node is VisualInstance3D:
+		(node as VisualInstance3D).layers = layer_mask
+	for child: Node in node.get_children():
+		_set_mesh_layers_recursive(child, layer_mask)
 
 
 func _prepare_driver_materials(node: Node) -> void:

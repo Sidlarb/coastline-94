@@ -201,11 +201,18 @@ var _engine_vib_phase: float = 0.0
 
 const WINDOW_HOLD_THRESHOLD: float = 0.25
 const WINDOW_MOVE_SPEED: float = 0.58
+const HANDBRAKE_ANIM_DURATION: float = 0.68
+const LOCAL_HEAD_LAYER_MASK: int = 1 << 10
 var driver_window_open: float = 0.0
+var window_arm_resting: bool = false
+var handbrake_anim_timer: float = 0.0
+var handbrake_anim_seat: int = 0
 var _driver_window_glass: Node3D = null
 var _driver_window_base_pos: Vector3 = Vector3.ZERO
 var _window_switch_area: InteractablePart = null
 var _window_switch_shape: CollisionShape3D = null
+var _window_sill_area: InteractablePart = null
+var _window_sill_shape: CollisionShape3D = null
 var _window_switch_rocker: Node3D = null
 var _window_motor_player: AudioStreamPlayer3D = null
 var _window_auto_dir: int = 0
@@ -386,6 +393,7 @@ func _ready() -> void:
 	_build_brake_bounce_light()
 	if _cockpit_camera != null:
 		_cockpit_camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+		_cockpit_camera.cull_mask &= ~LOCAL_HEAD_LAYER_MASK
 	_cockpit_highlight_mat = StandardMaterial3D.new()
 	_cockpit_highlight_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_cockpit_highlight_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -503,7 +511,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 				return
 			if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and _cockpit_target != null:
-				if _cockpit_target.part_action != "toggle_door_l_latch":
+				if _cockpit_target.part_action != "toggle_door_l_latch" and _cockpit_target.part_action != "toggle_window_arm":
 					interact_part(_cockpit_target.part_action, null)
 					get_viewport().set_input_as_handled()
 					return
@@ -560,6 +568,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				_enter_exit_cooldown = 0.22
 				AudioManager.play_sfx("door", -7.5, 1.04 if is_door_l_open else 0.88)
 			get_viewport().set_input_as_handled()
+		elif _cockpit_target != null and _cockpit_target.part_action == "toggle_window_arm":
+			interact_part("toggle_window_arm", _driver)
+			get_viewport().set_input_as_handled()
 		elif _enter_exit_cooldown <= 0.0:
 			try_exit_car()
 			get_viewport().set_input_as_handled()
@@ -609,6 +620,10 @@ func _process(delta: float) -> void:
 				(gch as RigidBody3D).collision_layer = 16 if is_glovebox_open else 0
 	if _handbrake_pivot != null:
 		_handbrake_pivot.rotation.x = lerpf(_handbrake_pivot.rotation.x, 0.62 if parking_brake_engaged else 0.0, clampf(delta * 12.0, 0.0, 1.0))
+	if handbrake_anim_timer > 0.0:
+		handbrake_anim_timer = maxf(0.0, handbrake_anim_timer - delta)
+		if handbrake_anim_timer <= 0.0:
+			handbrake_anim_seat = 0
 	if _interact_handbrake != null and _handbrake_shape != null:
 		var hb_ready: bool = is_occupied or is_passenger_occupied or is_door_l_open or is_door_r_open
 		_interact_handbrake.collision_layer = 16 if hb_ready else 0
@@ -1769,6 +1784,8 @@ func get_part_prompt(action: String) -> String:
 			return "[LMB] Next Track | [RMB] Switch FM Station"
 		"driver_window_switch":
 			return "Driver Window [LMB: Down | RMB: Up]"
+		"toggle_window_arm":
+			return "[E] Pull Arm In" if window_arm_resting else "[E] Rest Arm on Window"
 		"install_upgrade":
 			return "Engine Bay (Bring a part from the workbench)"
 		"install_exhaust":
@@ -1834,6 +1851,10 @@ func interact_part(action: String, player: Node3D) -> void:
 				GameState.show_toast("Glovebox opened" if is_glovebox_open else "Glovebox closed")
 		"toggle_handbrake":
 			toggle_parking_brake()
+		"toggle_window_arm":
+			if is_occupied and (not is_door_l_open) and driver_window_open >= 0.70:
+				window_arm_resting = not window_arm_resting
+				AudioManager.play_sfx("radio_click", -10.0, 1.05 if window_arm_resting else 0.88)
 		"cycle_radio":
 			cycle_car_radio_station()
 		"install_upgrade":
@@ -2179,6 +2200,9 @@ func try_exit_car() -> void:
 	_enter_exit_cooldown = 0.30
 	if _window_btn_held != 0:
 		_on_window_switch_released(_window_btn_held)
+	window_arm_resting = false
+	handbrake_anim_timer = 0.0
+	handbrake_anim_seat = 0
 	is_occupied = false
 	handbrake_on = true
 	GameState.car_fuel = fuel
@@ -2245,6 +2269,9 @@ func try_exit_passenger() -> void:
 		GameState.show_toast("Open passenger door to exit")
 		return
 	_enter_exit_cooldown = 0.30
+	if handbrake_anim_seat == 2:
+		handbrake_anim_timer = 0.0
+		handbrake_anim_seat = 0
 	is_passenger_occupied = false
 	AudioManager.play_sfx("door", -7.0, 0.94)
 	if _cockpit_camera != null:
@@ -3083,6 +3110,9 @@ func reset_upgrades_to_stock() -> void:
 		_roof_cargo_shape.disabled = true
 	radio_on = false
 	radio_station_id = 0
+	window_arm_resting = false
+	handbrake_anim_timer = 0.0
+	handbrake_anim_seat = 0
 	_recalculate_performance_stats()
 	_apply_rally_bar_visibility()
 	_apply_headlights()
@@ -3276,6 +3306,12 @@ func set_parking_brake(engaged: bool, play_audio: bool = true) -> void:
 	parking_brake_engaged = engaged
 	sleeping = false
 	handbrake_on = parking_brake_engaged or (is_occupied and Input.is_action_pressed("jump_handbrake"))
+	if is_occupied:
+		handbrake_anim_timer = HANDBRAKE_ANIM_DURATION
+		handbrake_anim_seat = 1
+	elif is_passenger_occupied:
+		handbrake_anim_timer = HANDBRAKE_ANIM_DURATION
+		handbrake_anim_seat = 2
 	if play_audio:
 		AudioManager.play_sfx("handbrake_pull" if engaged else "handbrake_release", -6.0, 1.0)
 	GameState.show_toast("Handbrake pulled — car locked." if engaged else "Handbrake released.")
@@ -3303,7 +3339,7 @@ func _update_cockpit_interaction() -> void:
 			if is_passenger_occupied:
 				allowed_actions = ["toggle_handbrake", "toggle_glovebox", "cycle_radio", "toggle_door_r_latch"]
 			else:
-				allowed_actions = ["toggle_handbrake", "toggle_glovebox", "cycle_radio", "driver_window_switch", "toggle_door_l_latch"]
+				allowed_actions = ["toggle_handbrake", "toggle_glovebox", "cycle_radio", "driver_window_switch", "toggle_door_l_latch", "toggle_window_arm"]
 			if part.part_action in allowed_actions:
 				if _cockpit_target != part:
 					_clear_cockpit_highlight()
@@ -3852,8 +3888,8 @@ func _add_mirror_unit(
 	cam.far = far_dist
 	cam.environment = _get_shared_mirror_environment()
 	cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
-	# Exclude Layer 10 (mirror glass quads) and Layer 2 (car steam/splash particles)
-	cam.cull_mask &= ~((1 << 9) | (1 << 1))
+	# Exclude Layer 10 (mirror glass quads), Layer 2 (car steam/splash particles), and Layer 11 (local FPP head)
+	cam.cull_mask &= ~((1 << 9) | (1 << 1) | LOCAL_HEAD_LAYER_MASK)
 	cam.current = true
 	vp.add_child(cam)
 
@@ -4570,6 +4606,21 @@ func _build_driver_window_controls() -> void:
 	_window_switch_area.add_child(_window_switch_shape)
 	_door_pivot_l.add_child(_window_switch_area)
 
+	# Dedicated open-window sill interactable (no door highlight) for resting driver's left arm
+	_window_sill_area = InteractablePart.new()
+	_window_sill_area.name = "InteractWindowSillL"
+	_window_sill_area.part_action = "toggle_window_arm"
+	_window_sill_area.position = car_spec.window_sill_interact_local_pos if car_spec != null else Vector3(0.05, 0.285, 0.44)
+	_window_sill_area.collision_layer = 0
+	_window_sill_area.collision_mask = 0
+	_window_sill_shape = CollisionShape3D.new()
+	var sill_box: BoxShape3D = BoxShape3D.new()
+	sill_box.size = Vector3(0.12, 0.09, 0.42)
+	_window_sill_shape.shape = sill_box
+	_window_sill_shape.disabled = true
+	_window_sill_area.add_child(_window_sill_shape)
+	_door_pivot_l.add_child(_window_sill_area)
+
 	# Procedural looping 90s DC electric window motor sound
 	_window_motor_player = AudioStreamPlayer3D.new()
 	_window_motor_player.name = "WindowMotorAudio3D"
@@ -4640,6 +4691,13 @@ func _update_driver_window(delta: float) -> void:
 		var sw_ready: bool = is_occupied or is_door_l_open
 		_window_switch_area.collision_layer = 16 if sw_ready else 0
 		_window_switch_shape.disabled = not sw_ready
+
+	var sill_ready: bool = is_occupied and (not is_door_l_open) and driver_window_open >= 0.70
+	if _window_sill_area != null and _window_sill_shape != null:
+		_window_sill_area.collision_layer = 16 if sill_ready else 0
+		_window_sill_shape.disabled = not sill_ready
+	if window_arm_resting and ((not is_occupied) or is_door_l_open or driver_window_open < 0.65):
+		window_arm_resting = false
 
 	if not is_occupied and _window_btn_held != 0:
 		_on_window_switch_released(_window_btn_held)
@@ -4895,10 +4953,16 @@ func apply_remote_part_command(action: String) -> bool:
 	return false
 
 
+func get_handbrake_grip_local() -> Vector3:
+	if _handbrake_pivot != null:
+		return to_local(_handbrake_pivot.to_global(Vector3(0.0, 0.068, -0.245)))
+	var hb_base: Vector3 = car_spec.handbrake_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.0, 0.30, 0.06)
+	return hb_base + Vector3(0.0, 0.068, -0.245)
+
+
 func get_seat_anchor_local(seat_index: int) -> Vector3:
-	var eye: Vector3 = car_spec.cockpit_cam_pos if car_spec != null else Vector3(-0.36, 0.84, -0.02)
-	var x_pos: float = eye.x if seat_index == 1 else -eye.x
-	return Vector3(x_pos, eye.y - 0.68, eye.z + 0.06)
+	var hip_l: Vector3 = car_spec.seat_hip_pos_l if car_spec != null else Vector3(-0.35, 0.315, 0.08)
+	return hip_l if seat_index == 1 else Vector3(-hip_l.x, hip_l.y, hip_l.z)
 
 
 func get_cockpit_look_yaw() -> float:
