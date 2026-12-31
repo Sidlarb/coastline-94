@@ -3,9 +3,12 @@ extends RefCounted
 
 const PREFS_PATH: String = "user://coastline94_graphics.json"
 const DEFAULT_PRESET_ID: String = "high"
+const DEFAULT_MIRROR_MODE: String = "normal"
 const VALID_PRESETS: Array[String] = ["low", "medium", "high"]
+const VALID_MIRROR_MODES: Array[String] = ["off", "low", "normal"]
 
 static var _active_preset: String = ""
+static var _active_mirror_mode: String = ""
 
 
 static func _is_audit_mode() -> bool:
@@ -109,6 +112,8 @@ static func load_preset_id() -> String:
 		_active_preset = DEFAULT_PRESET_ID
 		return _active_preset
 	_active_preset = raw_id
+	var raw_mirror: String = str(data.get("mirror_mode", DEFAULT_MIRROR_MODE)).strip_edges().to_lower()
+	_active_mirror_mode = raw_mirror if VALID_MIRROR_MODES.has(raw_mirror) else DEFAULT_MIRROR_MODE
 	return _active_preset
 
 
@@ -118,6 +123,50 @@ static func get_active_preset_id() -> String:
 	return _active_preset
 
 
+static func get_mirror_mode() -> String:
+	if _is_audit_mode():
+		_active_mirror_mode = DEFAULT_MIRROR_MODE
+		return _active_mirror_mode
+	if _active_mirror_mode.is_empty():
+		load_preset_id()
+	if _active_mirror_mode.is_empty():
+		_active_mirror_mode = DEFAULT_MIRROR_MODE
+	return _active_mirror_mode
+
+
+static func _save_prefs() -> void:
+	if _is_audit_mode():
+		return
+	var file: FileAccess = FileAccess.open(PREFS_PATH, FileAccess.WRITE)
+	if file != null:
+		file.store_string(JSON.stringify({
+			"preset": get_active_preset_id(),
+			"mirror_mode": get_mirror_mode()
+		}, "\t"))
+		file.close()
+
+
+static func set_mirror_mode(mode: String, tree: SceneTree, save_to_disk: bool = true) -> void:
+	var norm: String = mode.strip_edges().to_lower()
+	if not VALID_MIRROR_MODES.has(norm):
+		norm = DEFAULT_MIRROR_MODE
+	_active_mirror_mode = norm
+	if save_to_disk:
+		_save_prefs()
+	if tree != null:
+		for veh: Node in tree.get_nodes_in_group("player_vehicle"):
+			if is_instance_valid(veh) and veh.has_method("apply_mirror_quality"):
+				veh.call("apply_mirror_quality", norm)
+
+
+static func cycle_mirror_mode(tree: SceneTree) -> String:
+	var cur: String = get_mirror_mode()
+	var idx: int = VALID_MIRROR_MODES.find(cur)
+	var next_mode: String = VALID_MIRROR_MODES[(idx + 1) % VALID_MIRROR_MODES.size()]
+	set_mirror_mode(next_mode, tree, true)
+	return next_mode
+
+
 static func get_active_config() -> Dictionary:
 	return get_preset_config(get_active_preset_id())
 
@@ -125,11 +174,8 @@ static func get_active_config() -> Dictionary:
 static func set_preset(preset_id: String, tree: SceneTree, save_to_disk: bool = true) -> void:
 	var norm: String = _normalize_preset_id(preset_id)
 	_active_preset = norm
-	if save_to_disk and not _is_audit_mode():
-		var file: FileAccess = FileAccess.open(PREFS_PATH, FileAccess.WRITE)
-		if file != null:
-			file.store_string(JSON.stringify({"preset": norm}, "\t"))
-			file.close()
+	if save_to_disk:
+		_save_prefs()
 	apply_to_tree(tree)
 
 
@@ -137,6 +183,10 @@ static func apply_to_tree(tree: SceneTree) -> void:
 	if tree == null:
 		return
 	var cfg: Dictionary = get_active_config()
+	var mirror_mode: String = get_mirror_mode()
+	for veh: Node in tree.get_nodes_in_group("player_vehicle"):
+		if is_instance_valid(veh) and veh.has_method("apply_mirror_quality"):
+			veh.call("apply_mirror_quality", mirror_mode)
 	for atm: Node in tree.get_nodes_in_group("atmosphere_controller"):
 		if is_instance_valid(atm) and atm.has_method("apply_graphics_preset"):
 			atm.call("apply_graphics_preset", cfg)

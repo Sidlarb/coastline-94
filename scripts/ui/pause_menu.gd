@@ -9,6 +9,7 @@ var _main_panel: VBoxContainer = null
 var _audio_panel: VBoxContainer = null
 var _graphics_panel: VBoxContainer = null
 var _graphics_preset_buttons: Dictionary = {}
+var _mirror_mode_buttons: Dictionary = {}
 var _graphics_summary_label: Label = null
 var _convoy_panel: VBoxContainer = null
 var _reset_confirm_panel: VBoxContainer = null
@@ -597,6 +598,26 @@ func _build_ui() -> void:
 		_graphics_panel.add_child(pbtn)
 		_graphics_preset_buttons[pid] = pbtn
 
+	var mir_hdr: Label = Label.new()
+	mir_hdr.text = "CAR MIRRORS ([F6] IN-CAR)"
+	mir_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	mir_hdr.add_theme_font_size_override("font_size", 13)
+	mir_hdr.add_theme_color_override("font_color", Color(0.96, 0.86, 0.62))
+	_graphics_panel.add_child(mir_hdr)
+
+	var mir_row: HBoxContainer = HBoxContainer.new()
+	mir_row.add_theme_constant_override("separation", 6)
+	_graphics_panel.add_child(mir_row)
+	for mdef: Array in [["off", "Off"], ["low", "Low"], ["normal", "Normal"]]:
+		var mid: String = str(mdef[0])
+		var mlabel: String = str(mdef[1])
+		var mbtn: Button = _make_menu_button(mlabel, false)
+		mbtn.name = "BtnMirror_" + mid
+		mbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mbtn.pressed.connect(_on_mirror_mode_pressed.bind(mid))
+		mir_row.add_child(mbtn)
+		_mirror_mode_buttons[mid] = mbtn
+
 	var summary_box: PanelContainer = PanelContainer.new()
 	summary_box.add_theme_stylebox_override("panel", _make_button_style(Color(0.11, 0.12, 0.14, 0.90), Color(0.76, 0.66, 0.44, 0.38)))
 	_graphics_panel.add_child(summary_box)
@@ -960,6 +981,12 @@ func _sync_graphics_panel() -> void:
 		var btn: Button = _graphics_preset_buttons[pid] as Button
 		if btn != null:
 			_apply_button_highlight(btn, pid == active_id)
+	var active_mirror: String = str(GRAPHICS_SETTINGS_SCRIPT.call("get_mirror_mode"))
+	for mid_var: Variant in _mirror_mode_buttons.keys():
+		var mid: String = str(mid_var)
+		var mbtn: Button = _mirror_mode_buttons[mid] as Button
+		if mbtn != null:
+			_apply_button_highlight(mbtn, mid == active_mirror)
 	if _graphics_summary_label != null:
 		var shadow_mode: int = int(cfg["shadow_mode"])
 		var shadow_name: String = "Orthogonal"
@@ -981,6 +1008,7 @@ func _sync_graphics_panel() -> void:
 			+ "Fog: %s\n"
 			+ "Draw Distance: %d%%\n"
 			+ "Nature Density: %d%% particles • %d%% birds\n"
+			+ "Mirrors: %s ([F6] quick toggle)\n"
 			+ "Applies live immediately."
 		) % [
 			str(cfg["label"]),
@@ -992,7 +1020,8 @@ func _sync_graphics_panel() -> void:
 			fog_txt,
 			vis_pct,
 			part_pct,
-			bird_pct
+			bird_pct,
+			active_mirror.to_upper()
 		]
 
 
@@ -1000,6 +1029,12 @@ func _on_graphics_preset_pressed(preset_id: String) -> void:
 	GRAPHICS_SETTINGS_SCRIPT.call("set_preset", preset_id, get_tree(), true)
 	_sync_graphics_panel()
 	AudioManager.play_sfx("radio_click", -10.0, 1.04)
+
+
+func _on_mirror_mode_pressed(mode: String) -> void:
+	GRAPHICS_SETTINGS_SCRIPT.call("set_mirror_mode", mode, get_tree(), true)
+	_sync_graphics_panel()
+	AudioManager.play_sfx("radio_click", -10.0, 1.08)
 
 
 func _make_line_edit(node_name: String, default_text: String, placeholder: String) -> LineEdit:
