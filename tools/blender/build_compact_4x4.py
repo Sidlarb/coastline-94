@@ -499,9 +499,52 @@ def build_front_door(mats: dict[str, bpy.types.Material], side: float) -> bpy.ty
     mb.add_strut(rel(side * 0.632, 0.435, 1.182), rel(side * 0.632, -0.330, 1.182), 0.036, 0.036, "dark", bevel=0.003)
     mb.add_strut(rel(side * 0.704, -0.330, 0.665), rel(side * 0.632, -0.330, 1.182), 0.036, 0.038, "dark", bevel=0.003)
 
-    # Chunky boxy side mirror (stalk anchored into flush door; outer housing aligned to CarSpec)
-    mb.box(rel(side * 0.80, 0.46, 0.72), (0.16, 0.05, 0.045), "dark")
-    mb.box(rel(side * 0.92, 0.46, 0.74), (0.14, 0.08, 0.13), "dark", bevel=0.012, segments=2, smooth=True)
+    # Sleek 90s oval recessed side mirror angled inward toward the driver (L: +22°, R: -35°)
+    mirror_rim_world = (side * 0.895, 0.44, 0.735)
+    stalk_base_world = (side * 0.715, 0.490, 0.665)
+    cant_deg = 22.0 if side < 0 else -35.0
+    cant_rad = math.radians(cant_deg)
+    rx, rz = 0.082, 0.052
+    cos_c, sin_c = math.cos(cant_rad), math.sin(cant_rad)
+
+    def _m_pt(mx: float, my: float, mz: float) -> tuple[float, float, float]:
+        wx = mirror_rim_world[0] + mx * cos_c - my * sin_c
+        wy = mirror_rim_world[1] + mx * sin_c + my * cos_c
+        wz = mirror_rim_world[2] + mz
+        return rel(wx, wy, wz)
+
+    # Flush door sail pad & contoured slim stalk entering inner-bottom of oval shell
+    mb.box(rel(*stalk_base_world), (0.026, 0.095, 0.068), "dark", bevel=0.006, segments=2, smooth=True)
+    stalk_end = _m_pt(-side * rx * 0.68, 0.024, -rz * 0.36)
+    mb.add_strut(rel(*stalk_base_world), stalk_end, 0.022, 0.020, "dark", bevel=0.004)
+
+    segs = 16
+    ring_defs = [
+        (0.855, 0.015),  # 0: recessed backplate rim
+        (0.855, 0.002),  # 1: inner recessed wall
+        (0.880, 0.000),  # 2: inner bezel lip
+        (1.000, 0.000),  # 3: outer bezel rim
+        (1.020, 0.014),  # 4: outer shoulder
+        (0.920, 0.034),  # 5: aero taper mid
+        (0.680, 0.049),  # 6: aero dome ring
+        (0.320, 0.056),  # 7: front dome cap
+    ]
+    rings = []
+    for scl, ym in ring_defs:
+        rings.append([
+            mb.bm.verts.new(_m_pt(rx * scl * math.cos(2.0 * math.pi * i / segs), ym, rz * scl * math.sin(2.0 * math.pi * i / segs)))
+            for i in range(segs)
+        ])
+    shell_faces = []
+    for r_i in range(len(rings) - 1):
+        ra, rb = rings[r_i], rings[r_i + 1]
+        for i in range(segs):
+            j = (i + 1) % segs
+            shell_faces.append(mb.bm.faces.new([ra[i], ra[j], rb[j], rb[i]]))
+    shell_faces.append(mb.bm.faces.new(list(reversed(rings[0]))))
+    shell_faces.append(mb.bm.faces.new(rings[-1]))
+    bmesh.ops.recalc_face_normals(mb.bm, faces=shell_faces)
+    mb._assign(shell_faces, "dark", smooth=True)
 
     glass_pts = [
         (side * 0.698, 0.545, 0.675),

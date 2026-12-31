@@ -110,13 +110,14 @@ extends Resource
 @export var window_switch_local_pos: Vector3 = Vector3(0.095, 0.115, 0.355)
 @export var window_drop_y: float = 0.40
 
-@export var mirror_l_pos: Vector3 = Vector3(-0.18, 0.31, 0.14)
-@export var mirror_r_pos: Vector3 = Vector3(0.18, 0.31, 0.14)
-@export var mirror_l_cam_offset: Vector3 = Vector3(-0.085, 0.01, 0.065)
-@export var mirror_r_cam_offset: Vector3 = Vector3(0.085, 0.01, 0.065)
+@export var mirror_l_pos: Vector3 = Vector3(-0.139, 0.335, 0.160)
+@export var mirror_r_pos: Vector3 = Vector3(0.141, 0.335, 0.161)
+@export var mirror_l_cam_offset: Vector3 = Vector3(-0.075, 0.005, 0.085)
+@export var mirror_r_cam_offset: Vector3 = Vector3(0.075, 0.005, 0.085)
 @export var mirror_outward_yaw_deg: float = 13.0
-@export var mirror_l_rot_deg: Vector3 = Vector3(0.0, 12.0, 0.0)
-@export var mirror_r_rot_deg: Vector3 = Vector3(0.0, -12.0, 0.0)
+@export var mirror_l_rot_deg: Vector3 = Vector3(0.0, 22.0, 0.0)
+@export var mirror_r_rot_deg: Vector3 = Vector3(0.0, -35.0, 0.0)
+@export var mirror_glass_size: Vector2 = Vector2(0.140, 0.084)
 @export var rearview_mirror_pos: Vector3 = Vector3(0.0, 0.995, -0.50)
 @export var rearview_cam_pos: Vector3 = Vector3(0.0, 0.92, 2.28)
 
@@ -259,13 +260,14 @@ static func create_spec(id: String) -> CarSpec:
 			s.window_switch_local_pos = Vector3(0.114, 0.095, 0.34)
 			s.window_drop_y = 0.36
 
-			s.mirror_l_pos = Vector3(-0.18, 0.31, 0.182)
-			s.mirror_r_pos = Vector3(0.18, 0.31, 0.182)
-			s.mirror_l_cam_offset = Vector3(-0.075, 0.01, 0.065)
-			s.mirror_r_cam_offset = Vector3(0.075, 0.01, 0.065)
+			s.mirror_l_pos = Vector3(-0.159, 0.320, 0.150)
+			s.mirror_r_pos = Vector3(0.161, 0.320, 0.151)
+			s.mirror_l_cam_offset = Vector3(-0.075, 0.005, 0.085)
+			s.mirror_r_cam_offset = Vector3(0.075, 0.005, 0.085)
 			s.mirror_outward_yaw_deg = 13.0
-			s.mirror_l_rot_deg = Vector3(0.0, 12.0, 0.0)
-			s.mirror_r_rot_deg = Vector3(0.0, -12.0, 0.0)
+			s.mirror_l_rot_deg = Vector3(0.0, 22.0, 0.0)
+			s.mirror_r_rot_deg = Vector3(0.0, -35.0, 0.0)
+			s.mirror_glass_size = Vector2(0.140, 0.084)
 			s.rearview_mirror_pos = Vector3(0.0, 0.92, -0.47)
 			s.rearview_cam_pos = Vector3(0.0, 0.86, 2.24)
 
@@ -402,11 +404,14 @@ static func create_spec(id: String) -> CarSpec:
 			s.window_switch_local_pos = Vector3(0.112, 0.115, 0.34)
 			s.window_drop_y = 0.42
 
-			s.mirror_l_pos = Vector3(-0.18, 0.38, 0.182)
-			s.mirror_r_pos = Vector3(0.18, 0.38, 0.182)
-			s.mirror_l_cam_offset = Vector3(-0.075, 0.01, 0.065)
-			s.mirror_r_cam_offset = Vector3(0.075, 0.01, 0.065)
+			s.mirror_l_pos = Vector3(-0.159, 0.375, 0.150)
+			s.mirror_r_pos = Vector3(0.161, 0.375, 0.151)
+			s.mirror_l_cam_offset = Vector3(-0.075, 0.005, 0.085)
+			s.mirror_r_cam_offset = Vector3(0.075, 0.005, 0.085)
 			s.mirror_outward_yaw_deg = 13.0
+			s.mirror_l_rot_deg = Vector3(0.0, 22.0, 0.0)
+			s.mirror_r_rot_deg = Vector3(0.0, -35.0, 0.0)
+			s.mirror_glass_size = Vector2(0.140, 0.084)
 			s.rearview_mirror_pos = Vector3(0.0, 1.14, -0.36)
 			s.rearview_cam_pos = Vector3(0.0, 1.08, 1.86)
 

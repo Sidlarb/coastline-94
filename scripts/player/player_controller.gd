@@ -19,11 +19,18 @@ var _remote_seat_cooldown: float = 0.0
 const HOLD_DEPTH_DEFAULT: float = 1.35
 const HOLD_DEPTH_MIN: float = 0.72
 const HOLD_DEPTH_MAX: float = 2.35
+const HOLD_COLLISION_MASK: int = 1 | 4 | 8 # World, Vehicle, Cargo/Gear/UpgradePart
 
 var _held_item: RigidBody3D = null
 var _held_rot_euler: Vector3 = Vector3.ZERO
 var _hold_depth: float = HOLD_DEPTH_DEFAULT
 var _is_rotating_item: bool = false
+var _held_query_shape: Shape3D = null
+var _held_shape_local_offset: Vector3 = Vector3.ZERO
+var _held_query_params: PhysicsShapeQueryParameters3D = null
+var _held_world_pos: Vector3 = Vector3.ZERO
+var _held_world_basis: Basis = Basis.IDENTITY
+var _held_local_basis: Basis = Basis.IDENTITY
 var _active_target: Node = null
 var _active_engine_slot: InteractablePart = null
 var _hold_default_local: Vector3 = Vector3(0.0, -0.22, -1.22)
@@ -110,28 +117,7 @@ func _process(delta: float) -> void:
 	if active_nozzle_kind != "" and not _in_vehicle:
 		_sync_nozzle_visuals(delta)
 	if _held_item != null and not _in_vehicle:
-		# Smooth multi-axis box rotation
-		var target_basis: Basis = Basis.from_euler(_held_rot_euler)
-		_held_item.transform.basis = _held_item.transform.basis.slerp(target_basis, clampf(delta * 14.0, 0.0, 1.0))
-
-		# Check ONLY World terrain/walls (layer 1) so held cargo glides smoothly inside open trunk & cabin
-		var cam_pos: Vector3 = _camera.global_position
-		var target_offset: Vector3 = Vector3(_hold_default_local.x, _hold_default_local.y, -_hold_depth)
-		var desired_world: Vector3 = _camera.global_transform * target_offset
-		var motion: Vector3 = desired_world - cam_pos
-		var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
-		var shape_query: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
-		shape_query.shape = _hold_probe_shape
-		shape_query.transform = Transform3D(Basis.IDENTITY, cam_pos)
-		shape_query.motion = motion
-		shape_query.collision_mask = 1 # World only — ignore outer vehicle shell & other cargo while carrying inside
-		shape_query.exclude = [get_rid()]
-		var fractions: PackedFloat32Array = space.cast_motion(shape_query)
-		var safe_frac: float = 1.0
-		if fractions.size() >= 1:
-			safe_frac = clampf(fractions[0], 0.30, 1.0)
-		var target_local: Vector3 = target_offset * safe_frac
-		_hold_point.position = _hold_point.position.lerp(target_local, clampf(delta * 20.0, 0.0, 1.0))
+		_hold_point.position = _hold_default_local
 	else:
 		_hold_point.position = _hold_default_local
 
@@ -367,6 +353,10 @@ func _physics_process(delta: float) -> void:
 	# Raycast interaction & continuous fuel pumping
 	_update_interaction(delta)
 
+	# Collision-aware swept held-item positioning (solid hitbox + surface sliding)
+	if _held_item != null and not _in_vehicle:
+		_update_held_item_physics(delta)
+
 
 func detect_ground_surface() -> String:
 	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
@@ -529,6 +519,7 @@ func _trigger_interact(target: Node) -> void:
 	if target is CargoItem:
 		var item: CargoItem = target as CargoItem
 		var was_in_trunk: bool = item.is_secured_in_trunk
+		var orig_xform: Transform3D = item.global_transform
 		_held_item = item
 		_held_rot_euler = Vector3.ZERO
 		_hold_depth = HOLD_DEPTH_DEFAULT
@@ -537,6 +528,7 @@ func _trigger_interact(target: Node) -> void:
 		if item.has_meta("pre_glovebox_scale"):
 			item.scale = item.get_meta("pre_glovebox_scale") as Vector3
 			item.remove_meta("pre_glovebox_scale")
+		_begin_held_item_tracking(item, orig_xform)
 		AudioManager.play_sfx("box_pickup", -8.0, 1.0)
 		var cnm_pick: Node = get_tree().root.get_node_or_null("ConvoyNetManager")
 		if cnm_pick != null and cnm_pick.has_method("on_local_cargo_picked_up"):
@@ -557,6 +549,7 @@ func _trigger_interact(target: Node) -> void:
 			gear.queue_free()
 			return
 		var was_gear_in_trunk: bool = gear.is_secured_in_trunk
+		var orig_gear_xform: Transform3D = gear.global_transform
 		_held_item = gear
 		_held_rot_euler = Vector3.ZERO
 		_hold_depth = HOLD_DEPTH_DEFAULT
@@ -565,6 +558,7 @@ func _trigger_interact(target: Node) -> void:
 		if gear.has_meta("pre_glovebox_scale"):
 			gear.scale = gear.get_meta("pre_glovebox_scale") as Vector3
 			gear.remove_meta("pre_glovebox_scale")
+		_begin_held_item_tracking(gear, orig_gear_xform)
 		AudioManager.play_sfx("box_pickup", -8.0, 1.08)
 		if was_gear_in_trunk:
 			var car_g: Node = GameState.get_active_vehicle(global_position)
@@ -670,11 +664,170 @@ func is_holding_item() -> bool:
 func grab_upgrade_part(part: UpgradePart) -> void:
 	if _held_item != null or part == null:
 		return
+	var orig_part_xform: Transform3D = part.global_transform
 	_held_item = part
 	_held_rot_euler = Vector3.ZERO
 	_is_rotating_item = false
 	part.pickup(_hold_point)
+	_begin_held_item_tracking(part, orig_part_xform)
 	AudioManager.play_sfx("box_pickup", -8.0, 1.12)
+
+
+func _begin_held_item_tracking(item: RigidBody3D, orig_xform: Transform3D) -> void:
+	_held_query_shape = null
+	_held_shape_local_offset = Vector3.ZERO
+	var cs_node: CollisionShape3D = null
+	for ch: Node in item.get_children():
+		if ch is CollisionShape3D:
+			cs_node = ch as CollisionShape3D
+			break
+	if cs_node == null:
+		cs_node = item.find_child("*", true, false) as CollisionShape3D
+	if cs_node != null and cs_node.shape != null:
+		_held_query_shape = cs_node.shape.duplicate() as Shape3D
+		_held_shape_local_offset = cs_node.position
+	if _held_query_shape == null:
+		var fb: BoxShape3D = BoxShape3D.new()
+		if item is CargoItem:
+			fb.size = (item as CargoItem).box_size
+		else:
+			fb.size = Vector3(0.32, 0.24, 0.32)
+		_held_query_shape = fb
+	_held_query_params = PhysicsShapeQueryParameters3D.new()
+	_held_query_params.shape = _held_query_shape
+	_held_query_params.collision_mask = HOLD_COLLISION_MASK
+	_held_query_params.exclude = [get_rid(), item.get_rid()]
+	_held_query_params.margin = 0.002
+
+	item.top_level = true
+	_held_world_basis = orig_xform.basis.orthonormalized()
+	_held_world_pos = orig_xform.origin + Vector3(0.0, 0.015, 0.0)
+	_held_local_basis = (_camera.global_basis.inverse() * _held_world_basis).orthonormalized()
+	item.global_transform = Transform3D(_held_world_basis, _held_world_pos)
+	item.reset_physics_interpolation()
+
+
+func _clear_held_item_tracking(item: RigidBody3D) -> void:
+	if is_instance_valid(item):
+		item.top_level = false
+	_held_query_shape = null
+	_held_query_params = null
+	_held_shape_local_offset = Vector3.ZERO
+
+
+func _depenetrate_held_pose(
+	space: PhysicsDirectSpaceState3D,
+	start_pos: Vector3,
+	basis_val: Basis,
+	max_iters: int,
+	max_shift: float
+) -> Dictionary:
+	var p: Vector3 = start_pos
+	var shifted: Vector3 = Vector3.ZERO
+	_held_query_params.motion = Vector3.ZERO
+	for _i: int in range(max_iters):
+		_held_query_params.transform = Transform3D(basis_val, p + basis_val * _held_shape_local_offset)
+		var rest: Dictionary = space.get_rest_info(_held_query_params)
+		if rest.is_empty():
+			return {"pos": p, "clear": true}
+		var n: Vector3 = rest.get("normal", Vector3.ZERO) as Vector3
+		if n.length_squared() < 0.0001:
+			break
+		n = n.normalized()
+		var depth_est: float = 0.018
+		var rest_pt: Variant = rest.get("point")
+		if rest_pt is Vector3:
+			depth_est = clampf((rest_pt as Vector3).distance_to(p + basis_val * _held_shape_local_offset) * 0.08, 0.008, 0.045)
+		var step_v: Vector3 = n * (depth_est + 0.002)
+		if (shifted + step_v).length() > max_shift:
+			return {"pos": p, "clear": false}
+		p += step_v
+		shifted += step_v
+	_held_query_params.transform = Transform3D(basis_val, p + basis_val * _held_shape_local_offset)
+	return {"pos": p, "clear": space.intersect_shape(_held_query_params, 1).is_empty()}
+
+
+func _update_held_item_physics(delta: float) -> void:
+	if _held_item == null or _held_query_params == null:
+		return
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	_held_query_params.shape = _held_query_shape
+	_held_query_params.collision_mask = HOLD_COLLISION_MASK
+	_held_query_params.exclude = [get_rid(), _held_item.get_rid()]
+
+	var cur_pos: Vector3 = _held_world_pos
+	var cur_basis: Basis = _held_world_basis
+
+	# Step A: depenetrate starting pose if a moving vehicle/door touched the item
+	var start_res: Dictionary = _depenetrate_held_pose(space, cur_pos, cur_basis, 4, 0.22)
+	cur_pos = start_res["pos"] as Vector3
+
+	# Step B: collision-safe multi-axis rotation
+	var target_local_basis: Basis = Basis.from_euler(_held_rot_euler).orthonormalized()
+	var rot_alpha: float = clampf(delta * 14.0, 0.0, 1.0)
+	var next_local: Basis = _held_local_basis.slerp(target_local_basis, rot_alpha).orthonormalized()
+	var desired_basis: Basis = (_camera.global_basis * next_local).orthonormalized()
+	if not desired_basis.is_equal_approx(cur_basis):
+		var rot_res: Dictionary = _depenetrate_held_pose(space, cur_pos, desired_basis, 4, 0.14)
+		if bool(rot_res["clear"]):
+			cur_pos = rot_res["pos"] as Vector3
+			cur_basis = desired_basis
+			_held_local_basis = next_local
+		else:
+			var half_local: Basis = _held_local_basis.slerp(target_local_basis, rot_alpha * 0.35).orthonormalized()
+			var half_basis: Basis = (_camera.global_basis * half_local).orthonormalized()
+			var half_res: Dictionary = _depenetrate_held_pose(space, cur_pos, half_basis, 3, 0.10)
+			if bool(half_res["clear"]):
+				cur_pos = half_res["pos"] as Vector3
+				cur_basis = half_basis
+				_held_local_basis = half_local
+			else:
+				var cur_eul: Vector3 = _held_local_basis.get_euler()
+				_held_rot_euler = _held_rot_euler.lerp(cur_eul, clampf(delta * 10.0, 0.0, 1.0))
+
+	# Step C: 3-iteration swept shape-cast with tangent surface sliding
+	var cam_pos: Vector3 = _camera.global_position
+	var desired_pos: Vector3 = _camera.global_transform * Vector3(_hold_default_local.x, _hold_default_local.y, -_hold_depth)
+	var remaining: Vector3 = (desired_pos - cur_pos) * clampf(delta * 18.0, 0.0, 1.0)
+	var offset_world: Vector3 = cur_basis * _held_shape_local_offset
+
+	for _iter: int in range(3):
+		if remaining.length_squared() < 0.000001:
+			break
+		_held_query_params.transform = Transform3D(cur_basis, cur_pos + offset_world)
+		_held_query_params.motion = remaining
+		var fracs: PackedFloat32Array = space.cast_motion(_held_query_params)
+		if fracs.size() >= 1 and fracs[0] < 0.999:
+			var safe_f: float = maxf(0.0, fracs[0] - 0.002)
+			cur_pos += remaining * safe_f
+			var hit_f: float = clampf(fracs[1] if fracs.size() >= 2 else fracs[0], fracs[0], 1.0)
+			_held_query_params.transform = Transform3D(cur_basis, cur_pos + offset_world + remaining * maxf(0.0, hit_f - safe_f))
+			_held_query_params.motion = Vector3.ZERO
+			var rest: Dictionary = space.get_rest_info(_held_query_params)
+			var n: Vector3 = rest.get("normal", Vector3.ZERO) as Vector3
+			if n.length_squared() < 0.0001:
+				break
+			n = n.normalized()
+			cur_pos += n * 0.002
+			var leftover: Vector3 = remaining * (1.0 - safe_f)
+			var into_n: float = leftover.dot(n)
+			if into_n < 0.0:
+				leftover -= n * into_n
+			remaining = leftover
+		else:
+			cur_pos += remaining
+			break
+
+	# Step D: final light depenetration & tether safety
+	var end_res: Dictionary = _depenetrate_held_pose(space, cur_pos, cur_basis, 2, 0.08)
+	cur_pos = end_res["pos"] as Vector3
+	if cur_pos.distance_to(cam_pos) > HOLD_DEPTH_MAX + 0.65:
+		var pull_dir: Vector3 = (cam_pos - cur_pos).normalized()
+		cur_pos = cam_pos - pull_dir * (HOLD_DEPTH_MAX + 0.55)
+
+	_held_world_pos = cur_pos
+	_held_world_basis = cur_basis
+	_held_item.global_transform = Transform3D(cur_basis, cur_pos)
 
 
 func _install_held_upgrade(slot: InteractablePart) -> void:
@@ -691,6 +844,7 @@ func _install_held_upgrade(slot: InteractablePart) -> void:
 	if car == null:
 		return
 	if car.apply_upgrade(part.upgrade_id):
+		_clear_held_item_tracking(part)
 		_held_item = null
 		_active_engine_slot = null
 		if car.has_method("set_held_upgrade_hint"):
@@ -724,6 +878,7 @@ func _try_store_held_item_in_glovebox() -> bool:
 		if car_gb != null and car_gb.is_glovebox_open and car_gb.can_fit_in_glovebox(_held_item) and car_gb.can_player_reach_cabin_control("toggle_glovebox", self, col as Node3D):
 			var stored_item: RigidBody3D = _held_item
 			if car_gb.store_item_in_glovebox(stored_item):
+				_clear_held_item_tracking(stored_item)
 				_held_item = null
 				_hold_depth = HOLD_DEPTH_DEFAULT
 				_hold_point.position = _hold_default_local
@@ -741,55 +896,28 @@ func _drop_held_item(throw_forward: bool) -> void:
 
 	var cam_pos: Vector3 = _camera.global_position
 	var cam_fwd: Vector3 = -_camera.global_basis.z
-	var desired_pos: Vector3 = _hold_point.global_position
+	var desired_pos: Vector3 = _held_world_pos if _held_query_params != null else _hold_point.global_position
+	var drop_basis: Basis = _held_world_basis if _held_query_params != null else _held_item.global_transform.basis
 
 	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
-	var shape_query: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
-	shape_query.shape = _hold_probe_shape
-	shape_query.transform = Transform3D(Basis.IDENTITY, cam_pos)
-	shape_query.motion = desired_pos - cam_pos
-	shape_query.collision_mask = 1 # World only — allows gentle placement inside trunk & cabin
-	shape_query.exclude = [get_rid()]
-	var fractions: PackedFloat32Array = space.cast_motion(shape_query)
-	if fractions.size() >= 1 and fractions[0] < 0.99:
-		desired_pos = cam_pos + (desired_pos - cam_pos) * clampf(fractions[0] * 0.92, 0.30, 1.0)
-
-	var drop_basis: Basis = _held_item.global_transform.basis
-	if not throw_forward:
-		# Overlap-safe placement solver: pull back toward camera / lift slightly so items never launch out of overlapping seats/walls
-		var test_box: BoxShape3D = BoxShape3D.new()
-		var item_sz: Vector3 = Vector3(0.32, 0.24, 0.32)
-		if _held_item is CargoItem:
-			item_sz = (_held_item as CargoItem).box_size
-		elif _held_item is RoadGearItem:
-			var cs_n: CollisionShape3D = _held_item.find_child("*", true, false) as CollisionShape3D
-			if cs_n != null and cs_n.shape is BoxShape3D:
-				item_sz = (cs_n.shape as BoxShape3D).size
-		test_box.size = Vector3(maxf(0.08, item_sz.x - 0.01), maxf(0.08, item_sz.y - 0.01), maxf(0.08, item_sz.z - 0.01))
-		var ov_q: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
-		ov_q.shape = test_box
-		ov_q.collision_mask = 1 | 4 | 8
-		ov_q.exclude = [get_rid(), _held_item.get_rid()]
-		var found_free: bool = false
-		var candidate: Vector3 = desired_pos
-		var pull_dir: Vector3 = (cam_pos - desired_pos)
-		if pull_dir.length_squared() > 0.0001:
-			pull_dir = pull_dir.normalized()
-		else:
-			pull_dir = -cam_fwd
-		for step_i: int in range(8):
-			var try_pos: Vector3 = desired_pos + pull_dir * (float(step_i) * 0.075)
-			if step_i >= 4:
-				try_pos.y += float(step_i - 3) * 0.05
-			ov_q.transform = Transform3D(drop_basis, try_pos)
-			if space.intersect_shape(ov_q, 1).is_empty():
-				candidate = try_pos
-				found_free = true
-				break
-		if found_free:
-			desired_pos = candidate
-		else:
-			desired_pos = desired_pos + pull_dir * 0.14 + Vector3.UP * 0.08
+	if not throw_forward and _held_query_params != null:
+		# Already collision-resolved while held; run one light final check
+		_held_query_params.shape = _held_query_shape
+		_held_query_params.collision_mask = HOLD_COLLISION_MASK
+		_held_query_params.exclude = [get_rid(), _held_item.get_rid()]
+		_held_query_params.motion = Vector3.ZERO
+		var final_res: Dictionary = _depenetrate_held_pose(space, desired_pos, drop_basis, 3, 0.14)
+		desired_pos = final_res["pos"] as Vector3
+	elif throw_forward:
+		var shape_query: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
+		shape_query.shape = _hold_probe_shape
+		shape_query.transform = Transform3D(Basis.IDENTITY, cam_pos)
+		shape_query.motion = desired_pos - cam_pos
+		shape_query.collision_mask = 1
+		shape_query.exclude = [get_rid()]
+		var fractions: PackedFloat32Array = space.cast_motion(shape_query)
+		if fractions.size() >= 1 and fractions[0] < 0.99:
+			desired_pos = cam_pos + (desired_pos - cam_pos) * clampf(fractions[0] * 0.92, 0.30, 1.0)
 
 	var drop_transform: Transform3D = Transform3D(drop_basis, desired_pos)
 
@@ -802,6 +930,7 @@ func _drop_held_item(throw_forward: bool) -> void:
 			drop_vel = near_car.linear_velocity
 
 	var item: RigidBody3D = _held_item
+	_clear_held_item_tracking(item)
 	_held_item = null
 	_hold_depth = HOLD_DEPTH_DEFAULT
 	_hold_point.position = _hold_default_local

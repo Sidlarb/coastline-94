@@ -533,9 +533,55 @@ def build_front_door(mats: dict[str, bpy.types.Material], side: float) -> bpy.ty
     mb.add_strut(rel(side * 0.634, 0.485, 0.942), rel(side * 0.634, -0.210, 0.942), 0.034, 0.034, "dark", bevel=0.003)
     mb.add_strut(rel(side * 0.744, -0.210, 0.515), rel(side * 0.634, -0.210, 0.942), 0.034, 0.036, "dark", bevel=0.003)
 
-    # Side mirror housing (stalk anchored cleanly into flush door; outer mirror aligned to CarSpec)
-    mb.box(rel(side * 0.835, 0.58, 0.55), (0.16, 0.05, 0.045), "dark")
-    mb.box(rel(side * 0.96, 0.58, 0.56), (0.15, 0.08, 0.11), "body", bevel=0.012, segments=2, smooth=True)
+    # Sleek 90s oval recessed side mirror (painted outer cap, dark bezel/recess; L: +22°, R: -35°)
+    mirror_rim_world = (side * 0.935, 0.56, 0.570)
+    stalk_base_world = (side * 0.752, 0.605, 0.515)
+    cant_deg = 22.0 if side < 0 else -35.0
+    cant_rad = math.radians(cant_deg)
+    rx, rz = 0.082, 0.052
+    cos_c, sin_c = math.cos(cant_rad), math.sin(cant_rad)
+
+    def _m_pt(mx: float, my: float, mz: float) -> tuple[float, float, float]:
+        wx = mirror_rim_world[0] + mx * cos_c - my * sin_c
+        wy = mirror_rim_world[1] + mx * sin_c + my * cos_c
+        wz = mirror_rim_world[2] + mz
+        return rel(wx, wy, wz)
+
+    # Flush door sail pad & contoured slim stalk entering inner-bottom of oval shell
+    mb.box(rel(*stalk_base_world), (0.026, 0.095, 0.068), "dark", bevel=0.006, segments=2, smooth=True)
+    stalk_end = _m_pt(-side * rx * 0.68, 0.024, -rz * 0.36)
+    mb.add_strut(rel(*stalk_base_world), stalk_end, 0.022, 0.020, "dark", bevel=0.004)
+
+    segs = 16
+    ring_defs = [
+        (0.855, 0.015),  # 0: recessed backplate rim (dark)
+        (0.855, 0.002),  # 1: inner recessed wall (dark)
+        (0.880, 0.000),  # 2: inner bezel lip (dark)
+        (1.000, 0.000),  # 3: outer bezel rim (body painted)
+        (1.020, 0.014),  # 4: outer shoulder (body painted)
+        (0.920, 0.034),  # 5: aero taper mid (body painted)
+        (0.680, 0.049),  # 6: aero dome ring (body painted)
+        (0.320, 0.056),  # 7: front dome cap (body painted)
+    ]
+    rings = []
+    for scl, ym in ring_defs:
+        rings.append([
+            mb.bm.verts.new(_m_pt(rx * scl * math.cos(2.0 * math.pi * i / segs), ym, rz * scl * math.sin(2.0 * math.pi * i / segs)))
+            for i in range(segs)
+        ])
+    shell_dark_faces = []
+    shell_body_faces = []
+    for r_i in range(len(rings) - 1):
+        ra, rb = rings[r_i], rings[r_i + 1]
+        target_list = shell_dark_faces if r_i < 3 else shell_body_faces
+        for i in range(segs):
+            j = (i + 1) % segs
+            target_list.append(mb.bm.faces.new([ra[i], ra[j], rb[j], rb[i]]))
+    shell_dark_faces.append(mb.bm.faces.new(list(reversed(rings[0]))))
+    shell_body_faces.append(mb.bm.faces.new(rings[-1]))
+    bmesh.ops.recalc_face_normals(mb.bm, faces=shell_dark_faces + shell_body_faces)
+    mb._assign(shell_dark_faces, "dark", smooth=True)
+    mb._assign(shell_body_faces, "body", smooth=True)
 
     glass_pts = [
         (side * 0.738, 0.665, 0.525),

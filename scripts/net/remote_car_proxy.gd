@@ -1025,12 +1025,46 @@ func _build_remote_interior(spec: Resource) -> void:
 	_visual_root.add_child(rvm)
 
 
+func _build_oval_mirror_mesh(size: Vector2, segs: int = 24) -> ArrayMesh:
+	var rx: float = size.x * 0.5
+	var ry: float = size.y * 0.5
+	var verts: PackedVector3Array = PackedVector3Array()
+	var normals: PackedVector3Array = PackedVector3Array()
+	var uvs: PackedVector2Array = PackedVector2Array()
+	verts.resize(segs * 3)
+	normals.resize(segs * 3)
+	uvs.resize(segs * 3)
+	var n_fwd: Vector3 = Vector3(0.0, 0.0, 1.0)
+	var c_uv: Vector2 = Vector2(0.5, 0.5)
+	for i: int in range(segs):
+		var a0: float = float(i) * TAU / float(segs)
+		var a1: float = float(i + 1) * TAU / float(segs)
+		var p0: Vector3 = Vector3(cos(a0) * rx, sin(a0) * ry, 0.0)
+		var p1: Vector3 = Vector3(cos(a1) * rx, sin(a1) * ry, 0.0)
+		var base_i: int = i * 3
+		verts[base_i] = Vector3.ZERO
+		verts[base_i + 1] = p1
+		verts[base_i + 2] = p0
+		normals[base_i] = n_fwd
+		normals[base_i + 1] = n_fwd
+		normals[base_i + 2] = n_fwd
+		uvs[base_i] = c_uv
+		uvs[base_i + 1] = Vector2(0.5 + p1.x / size.x, 0.5 - p1.y / size.y)
+		uvs[base_i + 2] = Vector2(0.5 + p0.x / size.x, 0.5 - p0.y / size.y)
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	var mesh: ArrayMesh = ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
 func _build_door_mirror_glass(door_pivot: Node3D, local_pos: Vector3, rot_deg: Vector3) -> void:
 	var glass: MeshInstance3D = MeshInstance3D.new()
 	glass.name = "MirrorGlass"
-	var qm: BoxMesh = BoxMesh.new()
-	qm.size = Vector3(0.10, 0.072, 0.008)
-	glass.mesh = qm
+	glass.mesh = _build_oval_mirror_mesh(Vector2(0.140, 0.084), 24)
 	glass.position = local_pos
 	glass.rotation_degrees = rot_deg
 	var m: StandardMaterial3D = StandardMaterial3D.new()

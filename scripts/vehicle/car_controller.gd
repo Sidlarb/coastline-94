@@ -3728,9 +3728,9 @@ func _build_working_mirrors() -> void:
 	_mirror_mode = str(GRAPHICS_SETTINGS_REF.call("get_mirror_mode"))
 
 	_mirror_off_mat = StandardMaterial3D.new()
-	_mirror_off_mat.albedo_color = Color(0.14, 0.18, 0.22)
-	_mirror_off_mat.metallic = 0.88
-	_mirror_off_mat.roughness = 0.16
+	_mirror_off_mat.albedo_color = Color(0.28, 0.36, 0.44)
+	_mirror_off_mat.metallic = 0.92
+	_mirror_off_mat.roughness = 0.14
 
 	var chassis: Node3D = get_node_or_null("ChassisVisuals") as Node3D
 	var rear_mount: Node3D = chassis.get_node_or_null("RearviewMirrorMount") as Node3D if chassis != null else null
@@ -3756,35 +3756,40 @@ func _build_working_mirrors() -> void:
 			54.0,
 			rear_far
 		)
+	var side_glass_sz: Vector2 = car_spec.mirror_glass_size if car_spec != null else Vector2(0.140, 0.084)
+	var ml_rot: Vector3 = car_spec.mirror_l_rot_deg if car_spec != null else Vector3(0.0, 22.0, 0.0)
+	var mr_rot: Vector3 = car_spec.mirror_r_rot_deg if car_spec != null else Vector3(0.0, -35.0, 0.0)
 	if _door_pivot_l != null:
-		var ml_pos: Vector3 = car_spec.mirror_l_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(-0.108, 0.335, 0.198)
+		var ml_pos: Vector3 = car_spec.mirror_l_pos if car_spec != null else Vector3(-0.139, 0.335, 0.160)
 		_add_mirror_unit(
 			"SideMirrorL",
 			_door_pivot_l,
 			ml_pos,
-			Vector3(0.0, 2.0, 0.0),
-			Vector2(0.096, 0.068),
+			ml_rot,
+			side_glass_sz,
 			_door_pivot_l,
 			ml_pos + ml_off,
 			Vector3(-2.5, 180.0 - out_yaw, 0.0),
 			side_sz,
 			58.0,
-			side_far
+			side_far,
+			true
 		)
 	if _door_pivot_r != null:
-		var mr_pos: Vector3 = car_spec.mirror_r_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.108, 0.335, 0.198)
+		var mr_pos: Vector3 = car_spec.mirror_r_pos if car_spec != null else Vector3(0.141, 0.335, 0.161)
 		_add_mirror_unit(
 			"SideMirrorR",
 			_door_pivot_r,
 			mr_pos,
-			Vector3(0.0, -2.0, 0.0),
-			Vector2(0.096, 0.068),
+			mr_rot,
+			side_glass_sz,
 			_door_pivot_r,
 			mr_pos + mr_off,
 			Vector3(-2.5, -(180.0 - out_yaw), 0.0),
 			side_sz,
 			58.0,
-			side_far
+			side_far,
+			true
 		)
 	apply_mirror_quality(_mirror_mode)
 
@@ -3848,6 +3853,44 @@ func _sync_mirror_environments(force: bool = false) -> void:
 	m_env.tonemap_exposure = w_env.tonemap_exposure
 
 
+func _build_oval_mirror_mesh(size: Vector2, segs: int = 24) -> ArrayMesh:
+	var rx: float = size.x * 0.5
+	var ry: float = size.y * 0.5
+	var verts: PackedVector3Array = PackedVector3Array()
+	var normals: PackedVector3Array = PackedVector3Array()
+	var uvs: PackedVector2Array = PackedVector2Array()
+	verts.resize(segs * 3)
+	normals.resize(segs * 3)
+	uvs.resize(segs * 3)
+	var n_fwd: Vector3 = Vector3(0.0, 0.0, 1.0)
+	var c_uv: Vector2 = Vector2(0.5, 0.5)
+	for i: int in range(segs):
+		var a0: float = float(i) * TAU / float(segs)
+		var a1: float = float(i + 1) * TAU / float(segs)
+		var p0: Vector3 = Vector3(cos(a0) * rx, sin(a0) * ry, 0.0)
+		var p1: Vector3 = Vector3(cos(a1) * rx, sin(a1) * ry, 0.0)
+		var uv0: Vector2 = Vector2(0.5 + p0.x / size.x, 0.5 - p0.y / size.y)
+		var uv1: Vector2 = Vector2(0.5 + p1.x / size.x, 0.5 - p1.y / size.y)
+		var base_i: int = i * 3
+		verts[base_i] = Vector3.ZERO
+		verts[base_i + 1] = p1
+		verts[base_i + 2] = p0
+		normals[base_i] = n_fwd
+		normals[base_i + 1] = n_fwd
+		normals[base_i + 2] = n_fwd
+		uvs[base_i] = c_uv
+		uvs[base_i + 1] = uv1
+		uvs[base_i + 2] = uv0
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	var mesh: ArrayMesh = ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
 func _add_mirror_unit(
 	unit_name: String,
 	glass_parent: Node3D,
@@ -3859,7 +3902,8 @@ func _add_mirror_unit(
 	cam_rot_deg: Vector3,
 	vp_size: Vector2i,
 	fov_deg: float,
-	far_dist: float
+	far_dist: float,
+	is_oval: bool = false
 ) -> void:
 	var vp: SubViewport = SubViewport.new()
 	vp.name = unit_name + "Viewport"
@@ -3901,9 +3945,12 @@ func _add_mirror_unit(
 
 	var quad: MeshInstance3D = MeshInstance3D.new()
 	quad.name = unit_name + "Glass"
-	var qm: QuadMesh = QuadMesh.new()
-	qm.size = glass_size
-	quad.mesh = qm
+	if is_oval:
+		quad.mesh = _build_oval_mirror_mesh(glass_size, 24)
+	else:
+		var qm: QuadMesh = QuadMesh.new()
+		qm.size = glass_size
+		quad.mesh = qm
 	quad.position = glass_pos
 	quad.rotation_degrees = glass_rot_deg
 	quad.layers = 1 << 9 # Layer 10: visible to cockpit camera, excluded from mirror cameras
@@ -3969,10 +4016,17 @@ func _update_mirrors(delta: float) -> void:
 		return
 	if _mirror_mode == "off" or (not is_occupied and not is_passenger_occupied) or use_third_person:
 		_mirror_prime_remaining = 0
-		for vp: SubViewport in _mirror_viewports:
+		for i: int in range(count):
+			var vp: SubViewport = _mirror_viewports[i]
 			if vp.render_target_update_mode != SubViewport.UPDATE_DISABLED:
 				vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+			if i < _mirror_quads.size() and is_instance_valid(_mirror_quads[i]) and _mirror_quads[i].material_override != _mirror_off_mat:
+				_mirror_quads[i].material_override = _mirror_off_mat
 		return
+
+	for i: int in range(_mirror_quads.size()):
+		if is_instance_valid(_mirror_quads[i]) and i < _mirror_live_mats.size() and _mirror_quads[i].material_override != _mirror_live_mats[i]:
+			_mirror_quads[i].material_override = _mirror_live_mats[i]
 
 	_mirror_env_sync_accum += delta
 	if _mirror_env_sync_accum >= 1.0:
