@@ -95,6 +95,48 @@ func is_bay_open(bay_index: int) -> bool:
 	return bay_open[bay_index]
 
 
+func is_point_inside_garage(world_pos: Vector3, margin: float = 0.55) -> bool:
+	var lp: Vector3 = to_local(world_pos)
+	return (
+		absf(lp.x) <= (5.58 + margin)
+		and lp.z >= (SHUTTER_FRONT_Z - margin)
+		and lp.z <= (3.18 + margin)
+		and lp.y >= -0.6
+		and lp.y <= 3.8
+	)
+
+
+func get_bay_index_containing(world_pos: Vector3) -> int:
+	var lp: Vector3 = to_local(world_pos)
+	if lp.z < (SHUTTER_FRONT_Z - 1.4) or lp.z > 3.8 or absf(lp.x) > 5.8:
+		return -1
+	if lp.x > 1.8:
+		return 0
+	elif lp.x < -1.8:
+		return 2
+	return 1
+
+
+func get_forecourt_player_spawn() -> Dictionary:
+	var world_pos: Vector3 = global_transform * Vector3(0.0, 0.25, -9.5)
+	var to_garage: Vector3 = global_position - world_pos
+	to_garage.y = 0.0
+	var face_yaw: float = atan2(-to_garage.x, -to_garage.z)
+	return {"pos": world_pos, "yaw": face_yaw}
+
+
+func close_all_bays_instant() -> void:
+	for i: int in range(3):
+		bay_open[i] = false
+		bay_progress[i] = 0.0
+		if i < _shutters.size() and is_instance_valid(_shutters[i]):
+			_shutters[i].scale.y = 1.0
+		if i < _shutter_colliders.size() and is_instance_valid(_shutter_colliders[i]):
+			_shutter_colliders[i].disabled = false
+		if i < _bay_lights.size() and is_instance_valid(_bay_lights[i]):
+			_bay_lights[i].light_energy = 0.25
+
+
 func _build_shell_and_colliders() -> void:
 	var shell: Node3D = SHELL_MODEL.instantiate() as Node3D
 	shell.name = "GarageShell"

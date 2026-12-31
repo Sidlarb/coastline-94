@@ -352,10 +352,13 @@ func _ready() -> void:
 	_update_tree_shadow_gating()
 	_rebuild_traffic_corridor()
 
-	_setup_starter_trio()
+	_spawn_starter_trio_nodes()
 
+	var restored_snapshot: bool = false
 	if not GameState._is_audit_mode():
-		GameState.apply_loaded_world_snapshot()
+		restored_snapshot = GameState.apply_loaded_world_snapshot()
+
+	_finalize_starter_garage_and_player_spawn(restored_snapshot)
 
 	if ResourceLoader.exists("res://scripts/core/graphics_settings.gd"):
 		var gs_script: Script = load("res://scripts/core/graphics_settings.gd") as Script
@@ -538,7 +541,7 @@ func _process(delta: float) -> void:
 		_road_furniture.call("flush_batches", 2)
 
 
-func _setup_starter_trio() -> void:
+func _spawn_starter_trio_nodes() -> Array[CarController]:
 	var wagon: CarController = get_node_or_null("Car") as CarController
 	var sedan: CarController = get_node_or_null("CarSedan") as CarController
 	if sedan == null:
@@ -553,25 +556,45 @@ func _setup_starter_trio() -> void:
 		c4x4.car_spec_id = "compact_4x4"
 		add_child(c4x4)
 
+	var seen_specs: Dictionary = {}
+	var trio: Array[CarController] = []
+	for cand: CarController in [wagon, sedan, c4x4]:
+		if cand == null:
+			continue
+		if seen_specs.has(cand.car_spec_id):
+			cand.queue_free()
+			continue
+		seen_specs[cand.car_spec_id] = true
+		trio.append(cand)
+	return trio
+
+
+func _finalize_starter_garage_and_player_spawn(restored_snapshot: bool) -> void:
+	var wagon: CarController = get_node_or_null("Car") as CarController
+	var sedan: CarController = get_node_or_null("CarSedan") as CarController
+	var c4x4: CarController = get_node_or_null("CarCompact4x4") as CarController
+	var trio: Array[CarController] = []
+	for cand: CarController in [wagon, sedan, c4x4]:
+		if is_instance_valid(cand):
+			trio.append(cand)
+
 	if _starter_garage == null:
 		return
 
 	if GameState._is_audit_mode():
 		if wagon != null:
 			GameState.set_active_vehicle(wagon)
-		_starter_garage.assign_car_to_bay(1, sedan)
-		_starter_garage.assign_car_to_bay(2, c4x4)
+		if sedan != null:
+			_starter_garage.assign_car_to_bay(1, sedan)
+		if c4x4 != null:
+			_starter_garage.assign_car_to_bay(2, c4x4)
 		return
 
-	var has_saved_car: bool = (not GameState._loaded_world_snapshot.is_empty()) and GameState._loaded_world_snapshot.has("car_pos")
-	var trio: Array[CarController] = []
-	if wagon != null:
-		trio.append(wagon)
-	trio.append(sedan)
-	trio.append(c4x4)
+	var player: CharacterBody3D = get_node_or_null("Player") as CharacterBody3D
 
-	if not has_saved_car:
-		# Fresh run: randomly shuffle all 3 cars behind the 3 closed shutters!
+	if not restored_snapshot:
+		# Fresh run or after confirmed Reset: close all shutters & randomly shuffle all 3 cars without replacement
+		_starter_garage.close_all_bays_instant()
 		var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 		rng.seed = int(Time.get_ticks_usec()) ^ int(GameState.world_seed)
 		for i: int in range(trio.size() - 1, 0, -1):
@@ -579,22 +602,62 @@ func _setup_starter_trio() -> void:
 			var tmp: CarController = trio[i]
 			trio[i] = trio[j]
 			trio[j] = tmp
-		for bi: int in range(trio.size()):
+		for bi: int in range(mini(trio.size(), 3)):
 			_starter_garage.assign_car_to_bay(bi, trio[bi])
-		var player: Node3D = get_node_or_null("Player") as Node3D
 		if player != null:
-			# Place player on the flat paved forecourt facing the 3 closed garage shutters (+X)
-			var g_front: Vector3 = _starter_garage.global_transform * Vector3(0.0, 0.25, -9.5)
-			player.global_position = g_front
-			player.rotation.y = -PI * 0.5
+			var sp: Dictionary = _starter_garage.get_forecourt_player_spawn()
+			player.global_position = sp["pos"] as Vector3
+			player.rotation.y = float(sp["yaw"])
+			player.velocity = Vector3.ZERO
 			player.reset_physics_interpolation()
 		if wagon != null:
 			GameState.set_active_vehicle(wagon)
-	else:
-		# Continuing a saved trip: park the two other cars in Bays 2 & 3 so none overlap
-		var others: Array[CarController] = [sedan, c4x4]
-		for bi2: int in range(others.size()):
-			_starter_garage.assign_car_to_bay(bi2 + 1, others[bi2])
+		elif not trio.is_empty():
+			GameState.set_active_vehicle(trio[0])
+		return
+
+	# Continuing a valid saved trip: never place another car onto the saved car's bay
+	var saved_car: CarController = GameState.get_active_vehicle()
+	if saved_car == null and wagon != null:
+		saved_car = wagon
+	var used_bay: int = _starter_garage.get_bay_index_containing(saved_car.global_position) if saved_car != null else -1
+	if used_bay >= 0 and saved_car != null:
+		_starter_garage.assign_car_to_bay(used_bay, saved_car)
+
+	var free_bays: Array[int] = []
+	for bi_chk: int in range(3):
+		if bi_chk != used_bay:
+			free_bays.append(bi_chk)
+	var free_idx: int = 0
+	for car_c: CarController in trio:
+		if car_c == saved_car:
+			continue
+		if free_idx < free_bays.size():
+			_starter_garage.assign_car_to_bay(free_bays[free_idx], car_c)
+			free_idx += 1
+
+	# Strict anti-overlap invariant: if any pair is closer than 3.0m, cleanly seat all 3 into Bays 0, 1, 2
+	var overlap_found: bool = false
+	for ai: int in range(trio.size()):
+		for bi_o: int in range(ai + 1, trio.size()):
+			var pa: Vector3 = trio[ai].global_position
+			var pb: Vector3 = trio[bi_o].global_position
+			if Vector2(pa.x - pb.x, pa.z - pb.z).length() < 3.0:
+				overlap_found = true
+				break
+		if overlap_found:
+			break
+	if overlap_found:
+		for ci_fix: int in range(mini(trio.size(), 3)):
+			_starter_garage.assign_car_to_bay(ci_fix, trio[ci_fix])
+
+	# Anti-trap invariant: shutters always start closed on load, so never leave player inside a closed bay
+	if player != null and _starter_garage.is_point_inside_garage(player.global_position):
+		var sp_out: Dictionary = _starter_garage.get_forecourt_player_spawn()
+		player.global_position = sp_out["pos"] as Vector3
+		player.rotation.y = float(sp_out["yaw"])
+		player.velocity = Vector3.ZERO
+		player.reset_physics_interpolation()
 
 
 func _get_stream_anchor() -> Vector3:

@@ -3261,11 +3261,11 @@ func _update_cockpit_interaction() -> void:
 		var col: Object = hit.get("collider")
 		if col is InteractablePart:
 			var part: InteractablePart = col as InteractablePart
-			var allowed_actions: Array[String] = (
-				["toggle_handbrake", "toggle_glovebox", "cycle_radio", "toggle_door_r_latch"]
-				if is_passenger_occupied
-				else ["toggle_handbrake", "toggle_glovebox", "cycle_radio", "driver_window_switch", "toggle_door_l_latch"]
-			)
+			var allowed_actions: Array[String] = []
+			if is_passenger_occupied:
+				allowed_actions = ["toggle_handbrake", "toggle_glovebox", "cycle_radio", "toggle_door_r_latch"]
+			else:
+				allowed_actions = ["toggle_handbrake", "toggle_glovebox", "cycle_radio", "driver_window_switch", "toggle_door_l_latch"]
 			if part.part_action in allowed_actions:
 				if _cockpit_target != part:
 					_clear_cockpit_highlight()

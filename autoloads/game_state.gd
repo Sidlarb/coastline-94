@@ -386,7 +386,7 @@ func has_save_file(custom_path: String = "") -> bool:
 	return FileAccess.file_exists(path)
 
 
-func save_game(custom_path: String = "") -> bool:
+func save_game(custom_path: String = "", include_world_transforms: bool = true) -> bool:
 	if custom_path.is_empty() and _is_audit_mode():
 		return false
 	var path: String = SAVE_PATH if custom_path.is_empty() else custom_path
@@ -436,7 +436,7 @@ func save_game(custom_path: String = "") -> bool:
 			if r_save != null and "expedition_id" in r_save:
 				payload["expedition_id"] = str(r_save.get("expedition_id"))
 		var car_node: Node = get_active_vehicle()
-		if car_node is CarController:
+		if include_world_transforms and car_node is CarController:
 			var car: CarController = car_node as CarController
 			car_fuel = car.fuel
 			car_condition = car.engine_condition
@@ -452,7 +452,7 @@ func save_game(custom_path: String = "") -> bool:
 			payload["car_headlights"] = car.headlights_on
 			payload["car_drive_type"] = int(car.drive_type)
 		var player_node: Node = tree.get_first_node_in_group("player")
-		if player_node is Node3D:
+		if include_world_transforms and player_node is Node3D:
 			var pn: Node3D = player_node as Node3D
 			var pp: Vector3 = pn.global_position
 			payload["player_pos"] = [pp.x, pp.y, pp.z]
@@ -560,6 +560,7 @@ func load_game(custom_path: String = "", apply_world: bool = false) -> bool:
 		_loaded_world_snapshot["car_parking_brake"] = bool(data.get("car_parking_brake", false))
 		_loaded_world_snapshot["car_headlights"] = bool(data.get("car_headlights", false))
 		_loaded_world_snapshot["car_drive_type"] = int(data.get("car_drive_type", 0))
+		_loaded_world_snapshot["car_spec_id"] = str(data.get("car_spec_id", ""))
 	if data.has("player_pos") and data["player_pos"] is Array and (data["player_pos"] as Array).size() == 3:
 		_loaded_world_snapshot["player_pos"] = data["player_pos"]
 		_loaded_world_snapshot["player_yaw"] = float(data.get("player_yaw", 0.0))
@@ -583,12 +584,12 @@ func load_game(custom_path: String = "", apply_world: bool = false) -> bool:
 	return true
 
 
-func apply_loaded_world_snapshot() -> void:
+func apply_loaded_world_snapshot() -> bool:
 	if _loaded_world_snapshot.is_empty():
-		return
+		return false
 	var tree: SceneTree = get_tree()
 	if tree == null:
-		return
+		return false
 
 	var cur_scene: Node = tree.current_scene
 	var is_gt: bool = cur_scene != null and cur_scene.has_method("get_loaded_chunk_indices")
@@ -598,6 +599,7 @@ func apply_loaded_world_snapshot() -> void:
 	var apply_transforms: bool = (saved_mode == cur_mode)
 	var restored_car_pos: Vector3 = Vector3.ZERO
 	var has_valid_car_pos: bool = false
+	var applied_any_transform: bool = false
 
 	if apply_transforms and is_gt:
 		var rules_var: Variant = cur_scene.get("peninsula")
@@ -622,12 +624,13 @@ func apply_loaded_world_snapshot() -> void:
 
 	if apply_transforms and _loaded_world_snapshot.has("car_pos"):
 		var saved_spec_id: String = str(_loaded_world_snapshot.get("car_spec_id", ""))
+		if saved_spec_id.is_empty():
+			saved_spec_id = "wagon"
 		var car_node: Node = null
-		if not saved_spec_id.is_empty():
-			for cn: Node in tree.get_nodes_in_group("player_vehicle"):
-				if cn is CarController and (cn as CarController).car_spec_id == saved_spec_id:
-					car_node = cn
-					break
+		for cn: Node in tree.get_nodes_in_group("player_vehicle"):
+			if cn is CarController and (cn as CarController).car_spec_id == saved_spec_id:
+				car_node = cn
+				break
 		if car_node == null:
 			car_node = get_active_vehicle()
 		if car_node is CarController:
@@ -637,6 +640,7 @@ func apply_loaded_world_snapshot() -> void:
 			restored_car_pos = Vector3(float(cp_arr[0]), float(cp_arr[1]), float(cp_arr[2]))
 			var car_rot: Vector3 = Vector3(float(cr_arr[0]), float(cr_arr[1]), float(cr_arr[2]))
 			has_valid_car_pos = true
+			applied_any_transform = true
 			(car_node as CarController).apply_saved_transform(
 				restored_car_pos,
 				car_rot,
@@ -659,6 +663,7 @@ func apply_loaded_world_snapshot() -> void:
 			pn.rotation.y = float(_loaded_world_snapshot.get("player_yaw", 0.0))
 			pn.velocity = Vector3.ZERO
 			pn.reset_physics_interpolation()
+			applied_any_transform = true
 
 	var atm: Node = tree.get_first_node_in_group("atmosphere_controller")
 	if atm != null and atm.has_method("set_time_and_weather"):
@@ -666,6 +671,7 @@ func apply_loaded_world_snapshot() -> void:
 	var am: Node = get_node_or_null("/root/AudioManager")
 	if am != null and am.has_method("reset_radio_off"):
 		am.call("reset_radio_off")
+	return applied_any_transform
 
 
 func get_stage_name() -> String:
@@ -741,10 +747,12 @@ func reset_all_progress(exp_id: String = "", new_seed: int = -1) -> void:
 	pocket_updated.emit()
 
 	if not _is_audit_mode():
-		save_game()
+		save_game("", false)
 
 	if not exp_id.is_empty():
 		start_expedition(exp_id, new_seed if new_seed > 0 else world_seed)
+	elif not _is_audit_mode():
+		start_new_grand_tour(new_seed if new_seed > 0 else world_seed)
 
 
 func start_expedition(exp_id: String, new_seed: int) -> void:

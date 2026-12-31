@@ -912,9 +912,9 @@ func _on_confirm_reset_pressed() -> void:
 	var seed_val: int = _pending_reset_seed
 	_pending_reset_exp_id = ""
 	_pending_reset_seed = -1
+	close_menu()
 	GameState.reset_all_progress(exp_id, seed_val)
 	if exp_id.is_empty():
-		close_menu()
 		GameState.show_toast("Progress and all vehicle upgrades reset to stock.")
 
 
