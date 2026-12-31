@@ -304,6 +304,37 @@ class MeshBuilder:
         return obj
 
 
+def apply_smooth_polish(obj: bpy.types.Object, angle_deg: float = 38.0) -> None:
+    """Apply smooth shading with sharp crease preservation and Weighted Normal modifier."""
+    if obj.type != "MESH" or obj.data is None:
+        return
+    mesh = obj.data
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bm.edges.ensure_lookup_table()
+    bm.faces.ensure_lookup_table()
+    thresh = math.radians(angle_deg)
+    for f in bm.faces:
+        f.smooth = True
+    for e in bm.edges:
+        if len(e.link_faces) == 2:
+            f0, f1 = e.link_faces[0], e.link_faces[1]
+            ang = e.calc_face_angle(0.0)
+            is_sharp = (f0.material_index != f1.material_index) or (ang > thresh)
+            e.smooth = not is_sharp
+        else:
+            e.smooth = False
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.update()
+    try:
+        mod = obj.modifiers.new(name="WeightedNormal", type="WEIGHTED_NORMAL")
+        mod.keep_sharp = True
+        mod.weight = 50
+    except Exception as exc:
+        print(f"[WARN] WeightedNormal unavailable on {obj.name}: {exc}")
+
+
 def _outer_x_at_z(z: float, y: float = 0.0) -> float:
     """Sculpted Volvo 240 low-slung 3-tier side profile with subtle nose/tail taper."""
     # Gentle plan-view taper at front nose (y > 1.85) and rear tail (y < -1.85)
@@ -546,9 +577,10 @@ def build_wagon_body(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
     for sx in (-1.0, 1.0):
         mb.add_box((sx * 0.785, -2.16, 0.19), (0.075, 0.30, 0.102), "Mat_Dark", bevel_width=0.014)
         mb.add_box((sx * 0.795, -2.16, 0.245), (0.055, 0.28, 0.012), "Mat_Chrome")
-    # Single classic chrome exhaust pipe under right rear
-    mb.add_cylinder((0.44, -2.31, 0.065), 0.032, 0.032, 0.26, 8, "Mat_Chrome", rot_euler=(math.pi * 0.5, 0.0, 0.0), smooth=True)
-    mb.add_cylinder((0.44, -2.44, 0.065), 0.034, 0.034, 0.05, 8, "Mat_Rust", rot_euler=(math.pi * 0.5, 0.0, 0.0), smooth=True)
+    # Single classic chrome exhaust pipe & muffler tucked cleanly underneath floorpan (z <= -0.02)
+    mb.add_cylinder((0.44, -1.96, -0.068), 0.042, 0.042, 0.36, 10, "Mat_Dark", rot_euler=(math.pi * 0.5, 0.0, 0.0), smooth=True)
+    mb.add_cylinder((0.44, -2.28, -0.055), 0.028, 0.028, 0.34, 10, "Mat_Chrome", rot_euler=(math.pi * 0.5, 0.0, 0.0), smooth=True)
+    mb.add_cylinder((0.44, -2.445, -0.055), 0.030, 0.030, 0.05, 10, "Mat_Rust", rot_euler=(math.pi * 0.5, 0.0, 0.0), smooth=True)
 
     # Vertical 3-tier stacked Volvo taillights (Amber / Reverse White / Red!)
     for sx in (-1.0, 1.0):
@@ -604,30 +636,41 @@ def build_wagon_body(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
         "Mat_Glass",
     )
 
-    # Upper roof side rails + front/rear headers (sleek unified body color, NO SUV roof rails!)
-    mb.add_box((0.0, 0.38, 1.036), (1.29, 0.072, 0.044), "Mat_Body")
-    mb.add_box((0.0, -2.12, 1.036), (1.29, 0.076, 0.044), "Mat_Body")
+    # Upper roof side rails + front/rear headers (smoothly curved bevelled edges)
+    mb.add_box((0.0, 0.38, 1.036), (1.29, 0.072, 0.046), "Mat_Body", bevel_width=0.014, bevel_segments=2, smooth=True)
+    mb.add_box((0.0, -2.12, 1.036), (1.29, 0.076, 0.046), "Mat_Body", bevel_width=0.014, bevel_segments=2, smooth=True)
     for sx in (-1.0, 1.0):
-        mb.add_strut((sx * 0.642, 0.38, 1.038), (sx * 0.642, -2.12, 1.038), 0.050, 0.046, "Mat_Body", bevel_width=0.005)
+        mb.add_strut((sx * 0.642, 0.38, 1.038), (sx * 0.642, -2.12, 1.038), 0.052, 0.048, "Mat_Body", bevel_width=0.012)
         # Crisp vintage chrome rain-gutter drip rail running full roof edge
         mb.add_box((sx * 0.668, -0.87, 1.042), (0.022, 2.54, 0.016), "Mat_Chrome")
 
-    # Sleek gently crowned low-poly roof cap (z = 1.04 .. 1.08, zero bulky rack until upgraded!)
+    # Smooth domed Volvo 240 roof cap with curved brow transitions (replaces sharp 4-pt wedge)
     roof_pts = [
-        (-0.652, 1.042),
-        (-0.54, 1.082),
-        (0.54, 1.082),
-        (0.652, 1.042),
+        (-0.654, 1.036),
+        (-0.616, 1.064),
+        (-0.520, 1.082),
+        (-0.260, 1.090),
+        (0.260, 1.090),
+        (0.520, 1.082),
+        (0.616, 1.064),
+        (0.654, 1.036),
     ]
-    mb.add_loft_rings(
-        [(x, -2.14, z) for (x, z) in roof_pts],
-        [(x, 0.40, z) for (x, z) in roof_pts],
-        "Mat_Body",
-        cap_ends=True,
-    )
+    roof_y_slices = [
+        (-2.14, 0.992, -0.012),
+        (-2.06, 1.00, 0.0),
+        (-0.87, 1.00, 0.0),
+        (0.32, 1.00, 0.0),
+        (0.40, 0.992, -0.012),
+    ]
+    rings = [
+        [(x * x_scl, yv, z + z_off) for (x, z) in roof_pts]
+        for (yv, x_scl, z_off) in roof_y_slices
+    ]
+    for i in range(len(rings) - 1):
+        mb.add_loft_rings(rings[i], rings[i + 1], "Mat_Body", cap_ends=(i == 0 or i == len(rings) - 2), smooth=True)
     # Subtle vintage short chrome radio antenna stub near front roof edge
-    mb.add_box((0.0, 0.30, 1.092), (0.026, 0.044, 0.022), "Mat_Dark")
-    mb.add_strut((0.0, 0.30, 1.098), (0.0, 0.14, 1.24), 0.007, 0.007, "Mat_Chrome", bevel_width=0.0)
+    mb.add_box((0.0, 0.30, 1.096), (0.026, 0.044, 0.022), "Mat_Dark")
+    mb.add_strut((0.0, 0.30, 1.102), (0.0, 0.14, 1.24), 0.007, 0.007, "Mat_Chrome", bevel_width=0.0)
 
     # Interior dark headliner + rearview mirror mount (for hanging pine air freshener!)
     mb.add_box((0.0, -0.87, 1.022), (1.22, 2.44, 0.018), "Mat_Dark")
@@ -657,7 +700,9 @@ def build_wagon_body(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
     mb.add_box((0.0, -0.78, 0.20), (1.38, 0.44, 0.12), "Mat_Interior", bevel_width=0.016)
     mb.add_box((0.0, -0.96, 0.44), (1.38, 0.10, 0.40), "Mat_Interior", rot_euler=(0.12, 0.0, 0.0), bevel_width=0.014)
 
-    return mb.finalize()
+    obj = mb.finalize()
+    apply_smooth_polish(obj, angle_deg=38.0)
+    return obj
 
 
 def build_wagon_hood(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
@@ -669,8 +714,9 @@ def build_wagon_hood(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
         (1.48, 1.46, 0.048),
         "Mat_Body",
         rot_euler=(-0.045, 0.0, 0.0),
-        bevel_width=0.014,
-        bevel_segments=1,
+        bevel_width=0.018,
+        bevel_segments=2,
+        smooth=True,
     )
     # Iconic raised central Volvo hood crown plateau
     mb.add_box(
@@ -678,8 +724,9 @@ def build_wagon_hood(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
         (0.70, 1.36, 0.028),
         "Mat_Body",
         rot_euler=(-0.045, 0.0, 0.0),
-        bevel_width=0.012,
-        bevel_segments=1,
+        bevel_width=0.016,
+        bevel_segments=2,
+        smooth=True,
     )
     # Dark cowl vents near windshield base
     for sx in (-0.34, 0.34):
@@ -713,7 +760,9 @@ def build_wagon_hood(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
     mb.add_strut((frame_x, frame_y0, _hood_under_z(frame_y0, 0.018)), (-frame_x, frame_y1, _hood_under_z(frame_y1, 0.018)), 0.034, 0.012, "Mat_Body", bevel_width=0.002)
     # Center striker loop near front latch (aligns with radiator support latch at world y=2.22)
     mb.add_box((0.0, 1.36, _hood_under_z(1.36, 0.022)), (0.06, 0.04, 0.032), "Mat_Chrome", bevel_width=0.003)
-    return mb.finalize()
+    obj = mb.finalize()
+    apply_smooth_polish(obj, angle_deg=38.0)
+    return obj
 
 
 def build_wagon_tailgate(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
@@ -742,7 +791,7 @@ def build_wagon_tailgate(mats: dict[str, bpy.types.Material]) -> bpy.types.Objec
     mb.add_box((0.12, -0.122, -0.39), (0.42, 0.016, 0.018), "Mat_Dark")
     mb.add_cylinder((0.0, -0.122, -0.41), 0.020, 0.020, 0.028, 8, "Mat_Dark", rot_euler=(math.pi * 0.5, 0.0, 0.0))
     # Lower sculpted tailgate panel (local z = -0.46 .. -0.80 -> world z = 0.58 .. 0.24)
-    mb.add_box((0.0, -0.108, -0.63), (1.42, 0.088, 0.34), "Mat_Body", bevel_width=0.014, bevel_segments=1)
+    mb.add_box((0.0, -0.108, -0.63), (1.42, 0.088, 0.34), "Mat_Body", bevel_width=0.016, bevel_segments=2, smooth=True)
     # Recessed license plate pocket, cream plate & chrome handle bar
     mb.add_box((0.0, -0.148, -0.64), (0.48, 0.024, 0.155), "Mat_Dark")
     mb.add_box((0.0, -0.160, -0.64), (0.40, 0.018, 0.118), "Mat_Trim")
@@ -751,7 +800,9 @@ def build_wagon_tailgate(mats: dict[str, bpy.types.Material]) -> bpy.types.Objec
     mb.add_box((-0.46, -0.154, -0.70), (0.22, 0.010, 0.082), "Mat_Sticker", rot_euler=(0.0, -0.06, 0.0))
     mb.add_box((-0.46, -0.157, -0.70), (0.18, 0.008, 0.022), "Mat_Body", rot_euler=(0.0, -0.06, 0.0))
     mb.add_box((0.44, -0.152, -0.785), (0.20, 0.012, 0.026), "Mat_Rust")
-    return mb.finalize()
+    obj = mb.finalize()
+    apply_smooth_polish(obj, angle_deg=38.0)
+    return obj
 
 
 def build_wagon_front_door(mats: dict[str, bpy.types.Material], side: float) -> bpy.types.Object:
@@ -764,16 +815,16 @@ def build_wagon_front_door(mats: dict[str, bpy.types.Material], side: float) -> 
     def rel(x: float, y: float, z: float) -> tuple[float, float, float]:
         return (x - px, y - py, z - pz)
 
-    # Sculpted outer & inner door skin (world y = -0.135 .. +0.755, z = 0.078 .. 0.560)
+    # Sculpted outer & inner door skin inset slightly (-0.004 m) for crisp flush panel gap
     def door_ring(yv: float) -> list[tuple[float, float, float]]:
         pts: list[tuple[float, float, float]] = [rel(side * 0.715, yv, 0.078)]
         for frac in (0.0, 0.25, 0.55, 0.80, 1.0):
             zl = 0.078 + (0.560 - 0.078) * frac
-            pts.append(rel(side * _outer_x_at_z(zl, yv), yv, zl))
+            pts.append(rel(side * (_outer_x_at_z(zl, yv) - 0.004), yv, zl))
         pts.append(rel(side * 0.715, yv, 0.560))
         return pts
 
-    mb.add_loft_rings(door_ring(-0.135), door_ring(0.755), "Mat_Body", cap_ends=True, smooth=False)
+    mb.add_loft_rings(door_ring(-0.135), door_ring(0.755), "Mat_Body", cap_ends=True, smooth=True)
 
     # Interior vintage tan door card + dark armrest & grab handle
     mb.add_box(rel(side * 0.706, 0.31, 0.32), (0.022, 0.85, 0.44), "Mat_Interior", bevel_width=0.005)
@@ -815,6 +866,7 @@ def build_wagon_front_door(mats: dict[str, bpy.types.Material], side: float) -> 
     ]
     if side < 0:
         door_obj = mb.finalize()
+        apply_smooth_polish(door_obj, angle_deg=38.0)
         glass_origin_world = Vector((-0.752, 0.30, 0.568))
         glass_mb = MeshBuilder("DriverWindowGlass", [mats["glass"]])
         glass_mb.add_slab_4pt(
@@ -840,7 +892,9 @@ def build_wagon_front_door(mats: dict[str, bpy.types.Material], side: float) -> 
         0.018,
         "Mat_Glass",
     )
-    return mb.finalize()
+    door_obj = mb.finalize()
+    apply_smooth_polish(door_obj, angle_deg=38.0)
+    return door_obj
 
 
 def build_wagon_wheel(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:

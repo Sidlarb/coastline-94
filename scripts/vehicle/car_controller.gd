@@ -3802,7 +3802,7 @@ func _build_performance_upgrade_nodes() -> void:
 
 	_sport_exhaust_node = MODEL_PART_EXHAUST.instantiate() as Node3D
 	_sport_exhaust_node.name = "InstalledSportExhaust"
-	_sport_exhaust_node.position = car_spec.exhaust_slot_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.44, 0.064, 2.28)
+	_sport_exhaust_node.position = car_spec.exhaust_slot_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.44, -0.050, 2.28)
 	_sport_exhaust_node.visible = false
 	chassis.add_child(_sport_exhaust_node)
 
@@ -3905,7 +3905,10 @@ func _update_engine_bay_animation(delta: float) -> void:
 
 	if _hood_prop_rod_node != null:
 		var hood_open_t: float = clampf(_hood_pivot.rotation.x / 1.08, 0.0, 1.0)
-		_hood_prop_rod_node.rotation.x = hood_open_t * 1.7736
+		var open_ang: float = car_spec.hood_prop_rod_open_angle if car_spec != null else 1.7736
+		var open_scl_z: float = car_spec.hood_prop_rod_open_scale_z if car_spec != null else 1.0
+		_hood_prop_rod_node.rotation.x = hood_open_t * open_ang
+		_hood_prop_rod_node.scale = Vector3(1.0, 1.0, lerpf(1.0, open_scl_z, hood_open_t))
 
 
 func _build_driver_window_controls() -> void:
@@ -4162,7 +4165,9 @@ func _apply_car_spec() -> void:
 			_interact_hood.position = car_spec.hood_interact_offset
 			var hcs: CollisionShape3D = _interact_hood.get_node_or_null("CollisionShape3D") as CollisionShape3D
 			if hcs != null and hcs.shape is BoxShape3D:
-				(hcs.shape as BoxShape3D).size = car_spec.hood_col_size
+				var hbox: BoxShape3D = (hcs.shape as BoxShape3D).duplicate() as BoxShape3D
+				hbox.size = car_spec.hood_col_size
+				hcs.shape = hbox
 
 	if _trunk_lid_pivot != null:
 		_trunk_lid_pivot.position = car_spec.trunk_pivot_pos
@@ -4210,7 +4215,9 @@ func _apply_car_spec() -> void:
 		_trunk_zone.position = car_spec.trunk_zone_pos
 		var tcs: CollisionShape3D = _trunk_zone.get_node_or_null("CollisionShape3D") as CollisionShape3D
 		if tcs != null and tcs.shape is BoxShape3D:
-			(tcs.shape as BoxShape3D).size = car_spec.trunk_zone_size
+			var tbox: BoxShape3D = (tcs.shape as BoxShape3D).duplicate() as BoxShape3D
+			tbox.size = car_spec.trunk_zone_size
+			tcs.shape = tbox
 	if _interact_engine_slot != null:
 		_interact_engine_slot.position = car_spec.engine_slot_pos
 	if _wiper_l != null:
@@ -4224,16 +4231,36 @@ func _apply_car_spec() -> void:
 
 	var col_floor: CollisionShape3D = get_node_or_null("ColFloor") as CollisionShape3D
 	if col_floor != null and col_floor.shape is BoxShape3D:
+		var fbox: BoxShape3D = (col_floor.shape as BoxShape3D).duplicate() as BoxShape3D
+		fbox.size = car_spec.chassis_floor_size
+		col_floor.shape = fbox
 		col_floor.position = car_spec.chassis_floor_pos
-		(col_floor.shape as BoxShape3D).size = car_spec.chassis_floor_size
 	var col_eng: CollisionShape3D = get_node_or_null("ColEngineBay") as CollisionShape3D
 	if col_eng != null and col_eng.shape is BoxShape3D:
+		var ebox: BoxShape3D = (col_eng.shape as BoxShape3D).duplicate() as BoxShape3D
+		ebox.size = car_spec.engine_col_size
+		col_eng.shape = ebox
 		col_eng.position = car_spec.engine_col_pos
-		(col_eng.shape as BoxShape3D).size = car_spec.engine_col_size
 	var col_roof: CollisionShape3D = get_node_or_null("ColRoof") as CollisionShape3D
 	if col_roof != null and col_roof.shape is BoxShape3D:
+		var rbox: BoxShape3D = (col_roof.shape as BoxShape3D).duplicate() as BoxShape3D
+		rbox.size = car_spec.roof_col_size
+		col_roof.shape = rbox
 		col_roof.position = car_spec.roof_col_pos
-		(col_roof.shape as BoxShape3D).size = car_spec.roof_col_size
+	var col_bulkhead: CollisionShape3D = get_node_or_null("ColFrontBulkhead") as CollisionShape3D
+	if col_bulkhead != null and col_bulkhead.shape is BoxShape3D:
+		col_bulkhead.disabled = not car_spec.bulkhead_enabled
+		var bbox: BoxShape3D = (col_bulkhead.shape as BoxShape3D).duplicate() as BoxShape3D
+		bbox.size = car_spec.bulkhead_size
+		col_bulkhead.shape = bbox
+		col_bulkhead.position = car_spec.bulkhead_pos
+	for side_pair: Array in [["ColTrunkLeft", -1.0], ["ColTrunkRight", 1.0]]:
+		var col_ts: CollisionShape3D = get_node_or_null(side_pair[0] as String) as CollisionShape3D
+		if col_ts != null and col_ts.shape is BoxShape3D:
+			var tsbox: BoxShape3D = (col_ts.shape as BoxShape3D).duplicate() as BoxShape3D
+			tsbox.size = car_spec.trunk_side_size
+			col_ts.shape = tsbox
+			col_ts.position = Vector3((side_pair[1] as float) * car_spec.trunk_side_x, car_spec.trunk_side_pos_yz.x, car_spec.trunk_side_pos_yz.y)
 	var col_lip: CollisionShape3D = get_node_or_null("ColTrunkLip") as CollisionShape3D
 	if col_lip != null:
 		col_lip.position = car_spec.trunk_lip_pos
