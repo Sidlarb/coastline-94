@@ -15,6 +15,7 @@ var _click_played: bool = false
 func _ready() -> void:
 	collision_layer = 16 # Layer 5: Interactable
 	collision_mask = 0
+	set_process(false)
 
 
 func _process(delta: float) -> void:
@@ -22,6 +23,8 @@ func _process(delta: float) -> void:
 		_toast_cooldown = maxf(0.0, _toast_cooldown - delta)
 	if _sfx_cooldown > 0.0:
 		_sfx_cooldown = maxf(0.0, _sfx_cooldown - delta)
+	if _toast_cooldown <= 0.0 and _sfx_cooldown <= 0.0:
+		set_process(false)
 
 
 func _get_nearby_car() -> CarController:
@@ -92,10 +95,12 @@ func apply_handheld_fuel(car: CarController, delta: float) -> bool:
 			if _toast_cooldown <= 0.0:
 				GameState.show_toast("Not enough cash!")
 				_toast_cooldown = 2.0
+				set_process(true)
 			return false
 	if _sfx_cooldown <= 0.0:
 		AudioManager.play_sfx("glug", -7.5, randf_range(0.96, 1.08))
 		_sfx_cooldown = 0.36
+		set_process(true)
 	return true
 
 

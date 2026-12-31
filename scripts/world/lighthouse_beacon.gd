@@ -5,6 +5,7 @@ extends Node3D
 
 var _spot_lights: Array[SpotLight3D] = []
 var _glow_meshes: Array[MeshInstance3D] = []
+var _last_boost: float = -1.0
 
 
 func _ready() -> void:
@@ -26,9 +27,11 @@ func _process(delta: float) -> void:
 	var is_dusk_or_night: bool = h < 7.2 or h > 17.4
 	var is_low_vis: bool = GameState.weather_mode == "mist" or GameState.weather_mode == "rain"
 	var boost: float = 1.0 if (is_dusk_or_night or is_low_vis) else 0.42
-	for spot: SpotLight3D in _spot_lights:
-		spot.light_energy = 11.5 * boost
-	for mi: MeshInstance3D in _glow_meshes:
-		var mat: StandardMaterial3D = mi.material_override as StandardMaterial3D
-		if mat != null:
-			mat.emission_energy_multiplier = 4.2 * boost + 1.2
+	if absf(boost - _last_boost) > 0.001:
+		_last_boost = boost
+		for spot: SpotLight3D in _spot_lights:
+			spot.light_energy = 11.5 * boost
+		for mi: MeshInstance3D in _glow_meshes:
+			var mat: StandardMaterial3D = mi.material_override as StandardMaterial3D
+			if mat != null:
+				mat.emission_energy_multiplier = 4.2 * boost + 1.2

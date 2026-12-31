@@ -874,6 +874,11 @@ func _apply_safe_join_separation(host_pos: Vector3) -> void:
 		var cp: Node3D = _car_proxies[pid_var] as Node3D
 		if is_instance_valid(cp) and cp.has_method("trigger_ghost_grace"):
 			cp.call("trigger_ghost_grace", 3.0)
+	var world_guest: Node = _get_current_world()
+	if world_guest != null and world_guest.has_method("relocate_local_trio_to_guest_garage"):
+		if bool(world_guest.call("relocate_local_trio_to_guest_garage", true)):
+			_join_sep_done = true
+			return
 	if host_pos.distance_to(car.global_position) > 5.5:
 		return
 	var right_dir: Vector3 = car.global_basis.x
@@ -1516,10 +1521,13 @@ func _apply_state_to_proxies(peer_id: int, state: Dictionary) -> void:
 		seated_owner_id = peer_id
 		seat_index = 1
 
+	var driving_own_car: bool = (not on_foot and seated_owner_id == peer_id and seat_index == 1)
 	if _car_proxies.has(peer_id):
 		var cp: Node3D = _car_proxies[peer_id] as Node3D
 		if is_instance_valid(cp):
 			cp.call("apply_snapshot", state, now_sec)
+			if cp.has_method("set_nametag_visible"):
+				cp.call("set_nametag_visible", driving_own_car)
 	if _player_proxies.has(peer_id):
 		var pp: Node3D = _player_proxies[peer_id] as Node3D
 		if is_instance_valid(pp):
@@ -1535,7 +1543,6 @@ func _apply_state_to_proxies(peer_id: int, state: Dictionary) -> void:
 					seated_veh = _car_proxies[seated_owner_id] as Node3D
 					if is_instance_valid(seated_veh):
 						veh_steer = float(seated_veh.get("_smoothed_steer"))
-			var hide_tag: bool = (not on_foot and seated_owner_id == peer_id and seat_index == 1)
 			pp.call(
 				"apply_convoy_state",
 				on_foot,
@@ -1546,7 +1553,7 @@ func _apply_state_to_proxies(peer_id: int, state: Dictionary) -> void:
 				seat_index,
 				head_yaw,
 				veh_steer,
-				hide_tag,
+				driving_own_car,
 				bool(state.get("window_arm", false)),
 				bool(state.get("handbrake_anim", false))
 			)

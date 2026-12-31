@@ -353,7 +353,7 @@ func _update_delivered(count: int) -> void:
 
 
 func _update_prompt(text: String) -> void:
-	if text.is_empty() or (GameState.is_driving and GameState.is_third_person_camera):
+	if text.is_empty():
 		_prompt_panel.visible = false
 		_set_crosshair_active(false)
 	else:

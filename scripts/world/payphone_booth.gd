@@ -39,6 +39,7 @@ var _call_counter: int = 0
 var _eerie_idx: int = 0
 var _day_idx: int = 0
 var _pulse_t: float = 0.0
+var _poll_timer: float = 0.0
 
 
 func _ready() -> void:
@@ -62,21 +63,33 @@ func _get_listener_position() -> Vector3:
 
 
 func _process(delta: float) -> void:
-	if _ring_cooldown > 0.0:
-		_ring_cooldown = maxf(0.0, _ring_cooldown - delta)
-
-	var night: bool = is_night_window()
-	var dist: float = _get_listener_position().distance_to(global_position)
-	if not night or dist > 28.0:
-		is_ringing = false
-		_ring_sfx_timer = 0.0
-		if _ring_audio_3d != null and _ring_audio_3d.playing:
-			_ring_audio_3d.stop()
-		return
-
-	if not is_ringing and _ring_cooldown <= 0.0 and dist <= 24.0:
-		is_ringing = true
-		_ring_sfx_timer = 0.1
+	if not is_ringing:
+		_poll_timer += delta
+		if _poll_timer < 0.5:
+			return
+		var dt_poll: float = _poll_timer
+		_poll_timer = 0.0
+		if _ring_cooldown > 0.0:
+			_ring_cooldown = maxf(0.0, _ring_cooldown - dt_poll)
+		var night: bool = is_night_window()
+		var dist: float = _get_listener_position().distance_to(global_position)
+		if not night or dist > 28.0:
+			_ring_sfx_timer = 0.0
+			if _ring_audio_3d != null and _ring_audio_3d.playing:
+				_ring_audio_3d.stop()
+			return
+		if _ring_cooldown <= 0.0 and dist <= 24.0:
+			is_ringing = true
+			_ring_sfx_timer = 0.1
+	else:
+		var night_r: bool = is_night_window()
+		var dist_r: float = _get_listener_position().distance_to(global_position)
+		if not night_r or dist_r > 28.0:
+			is_ringing = false
+			_ring_sfx_timer = 0.0
+			if _ring_audio_3d != null and _ring_audio_3d.playing:
+				_ring_audio_3d.stop()
+			return
 
 	if is_ringing:
 		_pulse_t += delta * 9.0
@@ -100,6 +113,7 @@ func is_night_window() -> bool:
 
 func force_ring_for_audit() -> void:
 	_ring_cooldown = 0.0
+	_poll_timer = 0.5
 	is_ringing = true
 	_ring_sfx_timer = 0.25
 

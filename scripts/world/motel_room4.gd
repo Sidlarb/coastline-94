@@ -23,13 +23,19 @@ func _ready() -> void:
 	_build_room_geometry()
 	_apply_lamp_state()
 	_apply_tv_state()
+	set_process(is_tv_on)
 
 
 func _process(delta: float) -> void:
+	var door_moving: bool = false
 	if _door_pivot != null:
 		# Hinge at (-2.80, 0.0, 1.95), leaf along -Z: -1.52 rad swings cleanly inward toward south wall
 		var target_y: float = -1.52 if is_door_open else 0.0
 		_door_pivot.rotation.y = lerpf(_door_pivot.rotation.y, target_y, clampf(delta * 6.5, 0.0, 1.0))
+		if absf(_door_pivot.rotation.y - target_y) < 0.002:
+			_door_pivot.rotation.y = target_y
+		else:
+			door_moving = true
 
 	if is_tv_on and _tv_screen_mat != null and _tv_light != null:
 		_tv_flicker_t += delta * 19.0
@@ -42,6 +48,8 @@ func _process(delta: float) -> void:
 			if player != null and player.global_position.distance_to(global_position) < 9.5:
 				AudioManager.play_sfx("static_crackle", -22.0, randf_range(0.84, 1.18))
 			_tv_crackle_cd = randf_range(3.8, 7.2)
+	elif not door_moving:
+		set_process(false)
 
 
 func get_prop_prompt(prop_id: String) -> String:
@@ -71,11 +79,13 @@ func interact_prop(prop_id: String, _player: Node3D) -> void:
 					return
 				room_paid = true
 				is_door_open = true
+				set_process(true)
 				AudioManager.play_sfx("cash", -7.0, 1.02)
 				AudioManager.play_sfx("door", -6.5, 0.96)
 				GameState.show_toast("Checked into Room 4! Make yourself at home.")
 			else:
 				is_door_open = not is_door_open
+				set_process(true)
 				AudioManager.play_sfx("door", -7.0, 1.02 if is_door_open else 0.88)
 		"bed":
 			var cm_bed: Node = get_tree().root.get_node_or_null("ConvoyNetManager")
@@ -90,6 +100,7 @@ func interact_prop(prop_id: String, _player: Node3D) -> void:
 				atm.rest_until_morning()
 			room_paid = false
 			is_door_open = true
+			set_process(true)
 			AudioManager.play_sfx("box_drop", -12.0, 0.68)
 			GameState.save_game()
 			GameState.show_toast("Slept deeply in Room 4. A fresh morning begins (07:30 • %s)." % GameState.get_weather_label())
@@ -101,6 +112,7 @@ func interact_prop(prop_id: String, _player: Node3D) -> void:
 			is_tv_on = not is_tv_on
 			_apply_tv_state()
 			_tv_crackle_cd = 2.5
+			set_process(true)
 			if is_tv_on:
 				AudioManager.play_sfx("tv_hum", -7.5, 1.0)
 				GameState.show_toast("Late-night static flickers across the CRT screen...")

@@ -215,10 +215,7 @@ func _attach_to_active_camera() -> void:
 	var cam: Camera3D = get_viewport().get_camera_3d()
 	if cam == null or _view_rig == null:
 		return
-	var is_3rd_person: bool = GameState.is_driving and GameState.is_third_person_camera
-	_view_rig.visible = not is_3rd_person
-	if is_3rd_person:
-		return
+	_view_rig.visible = true
 	if cam != _last_cam:
 		if _last_cam != null and is_instance_valid(_last_cam) and GameState.buzz_level <= 0.0:
 			_last_cam.rotation.z = 0.0
@@ -241,7 +238,7 @@ func _process(delta: float) -> void:
 	if GameState.buzz_level > 0.0:
 		GameState.buzz_level = maxf(0.0, GameState.buzz_level - delta * 0.030)
 		_sway_time += delta
-		if _last_cam != null and is_instance_valid(_last_cam) and not (GameState.is_driving and GameState.is_third_person_camera):
+		if _last_cam != null and is_instance_valid(_last_cam):
 			_last_cam.rotation.z = sin(_sway_time * 1.9) * 0.055 * GameState.buzz_level
 	elif _last_cam != null and is_instance_valid(_last_cam) and absf(_last_cam.rotation.z) > 0.0005:
 		_last_cam.rotation.z = lerpf(_last_cam.rotation.z, 0.0, clampf(delta * 8.0, 0.0, 1.0))

@@ -29,6 +29,8 @@ var _last_sky_weather: String = ""
 var _last_sky_hour: float = -99.0
 var _day_lights_cleared: bool = false
 var _day_lights_sync_timer: float = 0.0
+var _last_road_wetness: float = -1.0
+var _wet_sync_timer: float = 0.0
 var _lightning_timer: float = 9.0
 var _lightning_flash: float = 0.0
 var _thunder_delay: float = -1.0
@@ -257,6 +259,7 @@ func _process(delta: float) -> void:
 	# Throttle group-scanning atmosphere updates to ~8.3 Hz to keep driving frame pacing silky
 	_sky_update_timer += delta
 	_day_lights_sync_timer += delta
+	_wet_sync_timer += delta
 	_atm_timer += delta
 	if _atm_timer >= 0.12 or _lightning_flash > 0.01:
 		_atm_timer = 0.0
@@ -585,16 +588,17 @@ func _apply_atmosphere() -> void:
 			_day_lights_sync_timer = 0.0
 		else:
 			_day_lights_cleared = false
-	for bnode: Node in get_tree().get_nodes_in_group("lighthouse_beams"):
-		var bmi: MeshInstance3D = bnode as MeshInstance3D
-		if bmi != null and bmi.material_override is ShaderMaterial:
-			var bmat: ShaderMaterial = bmi.material_override as ShaderMaterial
-			var alpha: float = lerpf(0.06, 0.36, night_factor)
-			if GameState.weather_mode == "mist" or GameState.weather_mode == "rain" or GameState.weather_mode == "storm":
-				alpha = minf(0.52, alpha + 0.12)
-			bmat.set_shader_parameter("beam_color", Color(1.0, 0.86, 0.46, alpha))
+	if get_tree().get_node_count_in_group("lighthouse_beams") > 0:
+		for bnode: Node in get_tree().get_nodes_in_group("lighthouse_beams"):
+			var bmi: MeshInstance3D = bnode as MeshInstance3D
+			if bmi != null and bmi.material_override is ShaderMaterial:
+				var bmat: ShaderMaterial = bmi.material_override as ShaderMaterial
+				var alpha: float = lerpf(0.06, 0.36, night_factor)
+				if GameState.weather_mode == "mist" or GameState.weather_mode == "rain" or GameState.weather_mode == "storm":
+					alpha = minf(0.52, alpha + 0.12)
+				bmat.set_shader_parameter("beam_color", Color(1.0, 0.86, 0.46, alpha))
 
-	# Smoothly modulate wetness on all coastline_road ShaderMaterials (and legacy StandardMaterial3D fallback)
+	# Smoothly modulate wetness on coastline_road ShaderMaterials (only when changed or periodic chunk sync)
 	if _parent_world != null:
 		var target_wet: float = 0.0
 		if GameState.weather_mode == "storm":
@@ -617,30 +621,33 @@ func _apply_atmosphere() -> void:
 			elif wsz in ["cedar_valley", "riverbend_road"]:
 				forest_damp = 0.10
 			target_wet = maxf(target_wet, forest_damp)
-		var r_mats_var: Variant = _parent_world.get("_road_mats")
-		if r_mats_var is Dictionary:
-			var r_mats: Dictionary = r_mats_var as Dictionary
-			for rk: Variant in r_mats.keys():
-				var rm: Variant = r_mats[rk]
-				if rm is ShaderMaterial:
-					(rm as ShaderMaterial).set_shader_parameter("wetness", target_wet)
-		var sh_mats_var: Variant = _parent_world.get("_shoulder_mats")
-		if sh_mats_var is Dictionary:
-			var sh_mats: Dictionary = sh_mats_var as Dictionary
-			for sk: Variant in sh_mats.keys():
-				var sm_i: Variant = sh_mats[sk]
-				if sm_i is ShaderMaterial:
-					(sm_i as ShaderMaterial).set_shader_parameter("wetness", target_wet * 0.75)
-		var lot_mat: Variant = _parent_world.get("_mat_parking_lot")
-		if lot_mat is ShaderMaterial:
-			(lot_mat as ShaderMaterial).set_shader_parameter("wetness", target_wet)
-		var road_mat: Variant = _parent_world.get("_mat_asphalt")
-		if road_mat is ShaderMaterial:
-			(road_mat as ShaderMaterial).set_shader_parameter("wetness", target_wet)
-		elif road_mat is StandardMaterial3D:
-			var rm_std: StandardMaterial3D = road_mat as StandardMaterial3D
-			rm_std.roughness = lerpf(lerpf(0.88, 0.68, night_factor), 0.26, target_wet)
-			rm_std.metallic_specular = lerpf(0.50, 0.78, target_wet)
+		if absf(target_wet - _last_road_wetness) > 0.005 or _wet_sync_timer >= 2.5:
+			_last_road_wetness = target_wet
+			_wet_sync_timer = 0.0
+			var r_mats_var: Variant = _parent_world.get("_road_mats")
+			if r_mats_var is Dictionary:
+				var r_mats: Dictionary = r_mats_var as Dictionary
+				for rk: Variant in r_mats.keys():
+					var rm: Variant = r_mats[rk]
+					if rm is ShaderMaterial:
+						(rm as ShaderMaterial).set_shader_parameter("wetness", target_wet)
+			var sh_mats_var: Variant = _parent_world.get("_shoulder_mats")
+			if sh_mats_var is Dictionary:
+				var sh_mats: Dictionary = sh_mats_var as Dictionary
+				for sk: Variant in sh_mats.keys():
+					var sm_i: Variant = sh_mats[sk]
+					if sm_i is ShaderMaterial:
+						(sm_i as ShaderMaterial).set_shader_parameter("wetness", target_wet * 0.75)
+			var lot_mat: Variant = _parent_world.get("_mat_parking_lot")
+			if lot_mat is ShaderMaterial:
+				(lot_mat as ShaderMaterial).set_shader_parameter("wetness", target_wet)
+			var road_mat: Variant = _parent_world.get("_mat_asphalt")
+			if road_mat is ShaderMaterial:
+				(road_mat as ShaderMaterial).set_shader_parameter("wetness", target_wet)
+			elif road_mat is StandardMaterial3D:
+				var rm_std: StandardMaterial3D = road_mat as StandardMaterial3D
+				rm_std.roughness = lerpf(lerpf(0.88, 0.68, night_factor), 0.26, target_wet)
+				rm_std.metallic_specular = lerpf(0.50, 0.78, target_wet)
 
 	if _world_env == null or _world_env.environment == null:
 		return
@@ -683,59 +690,47 @@ func _apply_atmosphere() -> void:
 	if clim_canyon > 0.2:
 		cloud_cov = lerpf(cloud_cov, 0.28, clim_canyon * 0.65)
 
-	if sky_shader_mat != null:
-		if _is_sky3d_mat:
-			# Throttle Sky3D uniform pushes (~3.5 Hz; instant on weather/time/lightning/teleport)
-			var need_sky_push: bool = (
-				(_sky_update_timer >= 0.28)
-				or (GameState.weather_mode != _last_sky_weather)
-				or (absf(h - _last_sky_hour) > 0.04)
-				or (_lightning_flash > 0.01)
-				or teleported
-			)
-			if need_sky_push:
-				_sky_update_timer = 0.0
-				_last_sky_weather = GameState.weather_mode
-				_last_sky_hour = h
-				# Hybrid Sky3D volumetric cumulus/cirrus + Milky Way + Moon synced to Coastline '94 Color Script
-				var day_tint: Color = Color(0.72, 0.86, 1.0).lerp(day_top.lightened(0.35), 0.45)
-				if GameState.weather_mode == "storm":
-					day_tint = day_tint.lerp(Color(0.20, 0.26, 0.34), 0.86)
-				elif GameState.weather_mode == "rain":
-					day_tint = day_tint.lerp(Color(0.36, 0.43, 0.52), 0.76)
-				var hor_tint: Color = hor_col.lerp(Color(1.0, 0.56, 0.30), golden * 0.72)
-				var dusk_cloud_dim: float = smoothstep(0.10, 0.85, night_factor)
-				sky_shader_mat.set_shader_parameter("atm_day_tint", day_tint)
-				sky_shader_mat.set_shader_parameter("atm_horizon_light_tint", hor_tint)
-				sky_shader_mat.set_shader_parameter("atm_night_tint", Color(0.045, 0.062, 0.11, 0.34).lerp(Color(0.008, 0.012, 0.022, 0.12), deep_night))
-				sky_shader_mat.set_shader_parameter("atm_darkness", lerpf(0.46, 0.72, deep_night))
-				sky_shader_mat.set_shader_parameter("sun_light_color", sun_col_eff)
-				sky_shader_mat.set_shader_parameter("ground_color", night_top.lerp(ground_bounce, sun_up))
-				sky_shader_mat.set_shader_parameter("cumulus_coverage", clampf(lerpf(0.36, 0.88, cloud_cov) * lerpf(1.0, 0.58, dusk_cloud_dim), 0.22, 0.90))
-				sky_shader_mat.set_shader_parameter("cumulus_intensity", lerpf(0.56, 0.24, clampf(1.0 - weather_dim, 0.0, 1.0)) * lerpf(1.0, 0.08, dusk_cloud_dim))
-				sky_shader_mat.set_shader_parameter("cumulus_position", _cloud_drift)
-				sky_shader_mat.set_shader_parameter("cirrus_coverage", clampf(cloud_cov * 0.78, 0.18, 0.72))
-				sky_shader_mat.set_shader_parameter("cirrus_intensity", lerpf(1.8, 0.14, dusk_cloud_dim))
-				sky_shader_mat.set_shader_parameter("cirrus_position1", _cloud_drift * 0.35)
-				sky_shader_mat.set_shader_parameter("cirrus_position2", _cloud_drift * 0.22 + Vector2(0.18, 0.09))
-				sky_shader_mat.set_shader_parameter("clouds_night_color", Color(0.055, 0.068, 0.115).lerp(Color(0.008, 0.012, 0.022), dusk_cloud_dim))
-				sky_shader_mat.set_shader_parameter("starmap_color", Color(0.84, 0.88, 1.0, lerpf(0.95, 0.18, 1.0 - weather_dim)))
-				sky_shader_mat.set_shader_parameter("star_field_color", Color(1.0, 1.0, 1.0, lerpf(1.0, 0.22, 1.0 - weather_dim)))
-				sky_shader_mat.set_shader_parameter("star_scintillation_offset", fposmod(_cloud_drift.x * 4.0, 100.0))
-				sky_shader_mat.set_shader_parameter("starmap_matrix", Basis.from_euler(Vector3(2.6555, -0.23935 + h * 0.08, 0.4505)))
-				if _moon_light != null:
-					sky_shader_mat.set_shader_parameter("moon_matrix", _moon_light.global_basis.inverse())
-		else:
-			sky_shader_mat.set_shader_parameter("sky_top_color", top_col)
-			sky_shader_mat.set_shader_parameter("sky_horizon_color", hor_col)
-			sky_shader_mat.set_shader_parameter("ground_bottom_color", night_top.lerp(ground_bounce, sun_up))
-			sky_shader_mat.set_shader_parameter("ground_horizon_color", hor_col.darkened(0.06))
-			sky_shader_mat.set_shader_parameter("sun_dir", sun_vec)
-			sky_shader_mat.set_shader_parameter("sun_color", sun_col_eff)
-			sky_shader_mat.set_shader_parameter("cloud_coverage", clampf(cloud_cov, 0.0, 1.0))
-			sky_shader_mat.set_shader_parameter("cloud_warmth", lerpf(0.28, 0.88, golden) * (1.0 - night_factor * 0.85))
-			sky_shader_mat.set_shader_parameter("star_intensity", smoothstep(0.45, 0.95, night_factor) * (1.0 - (0.75 if GameState.weather_mode in ["rain", "storm"] else 0.0)))
-			sky_shader_mat.set_shader_parameter("haze_strength", lerpf(0.32, 0.58, maxf(highland_t, 0.65 if GameState.weather_mode == "mist" else 0.0)))
+	if sky_shader_mat != null and _is_sky3d_mat:
+		# Throttle Sky3D uniform pushes (~3.5 Hz; instant on weather/time/lightning/teleport)
+		var need_sky_push: bool = (
+			(_sky_update_timer >= 0.28)
+			or (GameState.weather_mode != _last_sky_weather)
+			or (absf(h - _last_sky_hour) > 0.04)
+			or (_lightning_flash > 0.01)
+			or teleported
+		)
+		if need_sky_push:
+			_sky_update_timer = 0.0
+			_last_sky_weather = GameState.weather_mode
+			_last_sky_hour = h
+			# Hybrid Sky3D volumetric cumulus/cirrus + Milky Way + Moon synced to Coastline '94 Color Script
+			var day_tint: Color = Color(0.72, 0.86, 1.0).lerp(day_top.lightened(0.35), 0.45)
+			if GameState.weather_mode == "storm":
+				day_tint = day_tint.lerp(Color(0.20, 0.26, 0.34), 0.86)
+			elif GameState.weather_mode == "rain":
+				day_tint = day_tint.lerp(Color(0.36, 0.43, 0.52), 0.76)
+			var hor_tint: Color = hor_col.lerp(Color(1.0, 0.56, 0.30), golden * 0.72)
+			var dusk_cloud_dim: float = smoothstep(0.10, 0.85, night_factor)
+			sky_shader_mat.set_shader_parameter("atm_day_tint", day_tint)
+			sky_shader_mat.set_shader_parameter("atm_horizon_light_tint", hor_tint)
+			sky_shader_mat.set_shader_parameter("atm_night_tint", Color(0.045, 0.062, 0.11, 0.34).lerp(Color(0.008, 0.012, 0.022, 0.12), deep_night))
+			sky_shader_mat.set_shader_parameter("atm_darkness", lerpf(0.46, 0.72, deep_night))
+			sky_shader_mat.set_shader_parameter("sun_light_color", sun_col_eff)
+			sky_shader_mat.set_shader_parameter("ground_color", night_top.lerp(ground_bounce, sun_up))
+			sky_shader_mat.set_shader_parameter("cumulus_coverage", clampf(lerpf(0.36, 0.88, cloud_cov) * lerpf(1.0, 0.58, dusk_cloud_dim), 0.22, 0.90))
+			sky_shader_mat.set_shader_parameter("cumulus_intensity", lerpf(0.56, 0.24, clampf(1.0 - weather_dim, 0.0, 1.0)) * lerpf(1.0, 0.08, dusk_cloud_dim))
+			sky_shader_mat.set_shader_parameter("cumulus_position", _cloud_drift)
+			sky_shader_mat.set_shader_parameter("cirrus_coverage", clampf(cloud_cov * 0.78, 0.18, 0.72))
+			sky_shader_mat.set_shader_parameter("cirrus_intensity", lerpf(1.8, 0.14, dusk_cloud_dim))
+			sky_shader_mat.set_shader_parameter("cirrus_position1", _cloud_drift * 0.35)
+			sky_shader_mat.set_shader_parameter("cirrus_position2", _cloud_drift * 0.22 + Vector2(0.18, 0.09))
+			sky_shader_mat.set_shader_parameter("clouds_night_color", Color(0.055, 0.068, 0.115).lerp(Color(0.008, 0.012, 0.022), dusk_cloud_dim))
+			sky_shader_mat.set_shader_parameter("starmap_color", Color(0.84, 0.88, 1.0, lerpf(0.95, 0.18, 1.0 - weather_dim)))
+			sky_shader_mat.set_shader_parameter("star_field_color", Color(1.0, 1.0, 1.0, lerpf(1.0, 0.22, 1.0 - weather_dim)))
+			sky_shader_mat.set_shader_parameter("star_scintillation_offset", fposmod(_cloud_drift.x * 4.0, 100.0))
+			sky_shader_mat.set_shader_parameter("starmap_matrix", Basis.from_euler(Vector3(2.6555, -0.23935 + h * 0.08, 0.4505)))
+			if _moon_light != null:
+				sky_shader_mat.set_shader_parameter("moon_matrix", _moon_light.global_basis.inverse())
 	elif sky_mat != null:
 		sky_mat.sky_top_color = top_col
 		sky_mat.sky_horizon_color = hor_col

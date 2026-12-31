@@ -1881,10 +1881,14 @@ func sample_world_terrain(wx: float, wz: float) -> Dictionary:
 
 	# Flatten clean service stop apron on +X & -X shoulders
 	if is_stop:
-		var in_apron: bool = (lat_signed >= -16.0 and lat_signed <= 38.0)
+		var is_start_apron: bool = (wz > -75.0 and wz < 15.0 and absf(wx) < 60.0)
+		var is_timber_start: bool = is_start_apron and expedition_id == "timber_ridge_highway"
+		var min_lat: float = -36.0 if is_timber_start else -16.0
+		var in_apron: bool = (lat_signed >= min_lat and lat_signed <= 38.0)
 		if in_apron:
-			var is_start_apron: bool = (wz > -75.0 and wz < 15.0 and absf(wx) < 60.0)
 			var fw: float = (1.0 - smoothstep(32.0, 44.0, _cl_stop_d[best_i])) if is_start_apron else (1.0 - smoothstep(28.0, 42.0, _cl_stop_d[best_i]))
+			if is_timber_start and lat_signed < -26.0:
+				fw *= smoothstep(-36.0, -26.0, lat_signed)
 			y = lerpf(y, ref_p.y - 0.30, clampf(fw, 0.0, 1.0))
 
 	# Flatten clean town plaza / tea garden terrace apron strictly BELOW flat hub elevation

@@ -1500,8 +1500,11 @@ func enter_remote_vehicle_seat(proxy: Node3D, owner_peer_id: int, seat_index: in
 	_collision_shape.disabled = true
 	visible = false
 	velocity = Vector3.ZERO
+	_camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_camera.top_level = true
 	_camera.current = true
+	_update_remote_vehicle_seat(0.0)
+	_camera.reset_physics_interpolation()
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	var owner_name: String = str(proxy.get("display_name"))
@@ -1537,10 +1540,12 @@ func exit_remote_vehicle_seat(force_exit: bool = false) -> void:
 	remote_vehicle_seat_index = 0
 	_remote_vehicle_proxy = null
 	_remote_seat_cooldown = 0.30
+	_camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_INHERIT
 	_camera.top_level = false
 	_camera.position = Vector3(0.0, _default_cam_y, 0.0)
 	_camera.rotation = Vector3.ZERO
 	_camera.current = true
+	_camera.reset_physics_interpolation()
 	global_position = exit_pos
 	rotation = Vector3(0.0, exit_yaw, 0.0)
 	velocity = Vector3.ZERO
@@ -1569,6 +1574,7 @@ func _update_remote_vehicle_seat(_delta: float) -> void:
 	)
 	_camera.global_transform = cam_xform
 	global_position = cam_xform.origin - Vector3(0.0, _default_cam_y, 0.0)
+	reset_physics_interpolation()
 
 	_interact_ray.force_raycast_update()
 	if _interact_ray.is_colliding():

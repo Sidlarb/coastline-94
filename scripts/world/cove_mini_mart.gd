@@ -10,6 +10,7 @@ var _door_pivot: Node3D = null
 
 func _ready() -> void:
 	_build_mart_geometry()
+	set_process(false)
 
 
 func _process(delta: float) -> void:
@@ -17,6 +18,11 @@ func _process(delta: float) -> void:
 		# Hinge at (-2.60, 0.0, 1.85), leaf along -Z: -1.52 rad swings cleanly inward
 		var target_y: float = -1.52 if is_door_open else 0.0
 		_door_pivot.rotation.y = lerpf(_door_pivot.rotation.y, target_y, clampf(delta * 6.5, 0.0, 1.0))
+		if absf(_door_pivot.rotation.y - target_y) < 0.002:
+			_door_pivot.rotation.y = target_y
+			set_process(false)
+	else:
+		set_process(false)
 
 
 func get_prop_prompt(prop_id: String) -> String:
@@ -28,6 +34,7 @@ func get_prop_prompt(prop_id: String) -> String:
 func interact_prop(prop_id: String, _player: Node3D) -> void:
 	if prop_id == "door":
 		is_door_open = not is_door_open
+		set_process(true)
 		AudioManager.play_sfx("door", -7.5, 1.08 if is_door_open else 0.90)
 
 

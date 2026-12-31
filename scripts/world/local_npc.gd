@@ -11,6 +11,9 @@ var _line_idx: int = 0
 var _visual: Node3D = null
 var _base_yaw: float = 0.0
 var _bob_t: float = 0.0
+var _cached_player: Node3D = null
+var _scan_timer: float = 0.0
+var _near_player: bool = false
 
 
 func _ready() -> void:
@@ -39,12 +42,24 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if _visual == null:
 		return
+	_scan_timer += delta
+	if _scan_timer >= 0.25:
+		_scan_timer = 0.0
+		if not is_instance_valid(_cached_player):
+			_cached_player = get_tree().get_first_node_in_group("player") as Node3D
+		if is_instance_valid(_cached_player):
+			var d_sq: float = _cached_player.global_position.distance_squared_to(global_position)
+			_near_player = d_sq <= 625.0
+		else:
+			_near_player = false
+	if not _near_player:
+		return
+
 	_bob_t += delta * 1.9
 	_visual.position.y = sin(_bob_t) * 0.012
 
-	var player: Node3D = get_tree().get_first_node_in_group("player") as Node3D
-	if is_instance_valid(player):
-		var to_p: Vector3 = player.global_position - global_position
+	if is_instance_valid(_cached_player):
+		var to_p: Vector3 = _cached_player.global_position - global_position
 		to_p.y = 0.0
 		var dist_sq: float = to_p.length_squared()
 		if dist_sq < 25.0 and dist_sq > 0.25:

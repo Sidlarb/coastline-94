@@ -42,6 +42,10 @@ var _arm_l_rest_pos: Vector3 = Vector3.ZERO
 var _arm_r_rest_pos: Vector3 = Vector3.ZERO
 var _smoothed_steer: float = 0.0
 var _window_arm_blend: float = 0.0
+var _vice_blend_l: float = 0.0
+var _vice_blend_r: float = 0.0
+var _last_vice_l_veh: Vector3 = Vector3.ZERO
+var _last_vice_r_veh: Vector3 = Vector3.ZERO
 
 # On-foot rig
 var _attached_player: CharacterBody3D = null
@@ -152,6 +156,8 @@ func _process(delta: float) -> void:
 	if is_instance_valid(_driver_root):
 		_driver_root.visible = false
 	_window_arm_blend = 0.0
+	_vice_blend_l = 0.0
+	_vice_blend_r = 0.0
 	if is_instance_valid(player):
 		if player != _attached_player or not is_instance_valid(_foot_root):
 			_rebuild_on_player(player)
@@ -424,7 +430,6 @@ func _update_vehicle_body(veh: Node3D, seat_idx: int, delta: float) -> void:
 	if veh.has_method("get_seat_anchor_local"):
 		_driver_root.position = veh.call("get_seat_anchor_local", seat_idx) as Vector3
 
-	var is_3p: bool = (seat_idx == 1) and (_attached_spec_id != "remote") and GameState.is_third_person_camera
 	if is_instance_valid(_drv_head):
 		_drv_head.visible = true
 	if is_instance_valid(_drv_torso):
@@ -449,7 +454,7 @@ func _update_vehicle_body(veh: Node3D, seat_idx: int, delta: float) -> void:
 	var target_steer: float = float(steer_raw) if (steer_raw is float or steer_raw is int) else 0.0
 	_smoothed_steer = lerpf(_smoothed_steer, target_steer, clampf(delta * 10.0, 0.0, 1.0))
 
-	if is_3p and is_instance_valid(_drv_head):
+	if is_instance_valid(_drv_head):
 		_drv_head.rotation.y = lerpf(_drv_head.rotation.y, clampf(_smoothed_steer * 0.55, -0.32, 0.32), clampf(delta * 7.0, 0.0, 1.0))
 
 	# Smoothly blend window-sill arm rest
@@ -469,17 +474,35 @@ func _update_vehicle_body(veh: Node3D, seat_idx: int, delta: float) -> void:
 		else:
 			hb_blend = 1.0 - smoothstep(0.66, 1.0, t_norm)
 
+	# Compute active vice prop targets (cigarette/bottle on right hand, coffee mug on left hand)
+	var vice_l: Dictionary = _get_vice_prop_target_veh(veh, false)
+	var vice_r: Dictionary = _get_vice_prop_target_veh(veh, true)
+	var active_l: bool = bool(vice_l["active"])
+	var active_r: bool = bool(vice_r["active"])
+	if active_l:
+		_last_vice_l_veh = vice_l["veh_pos"] as Vector3
+	if active_r:
+		_last_vice_r_veh = vice_r["veh_pos"] as Vector3
+	_vice_blend_l = move_toward(_vice_blend_l, 1.0 if active_l else 0.0, delta * 10.0)
+	_vice_blend_r = move_toward(_vice_blend_r, 1.0 if active_r else 0.0, delta * 10.0)
+
 	var sh_l: Vector3 = _arm_l_rest_pos + Vector3(0.0, -0.005, 0.064)
 	var sh_r: Vector3 = _arm_r_rest_pos + Vector3(0.0, -0.005, 0.064)
 	var spec: Variant = veh.get("car_spec")
 	var hip_v: Vector3 = _driver_root.position
 
 	if seat_idx == 2:
-		# Passenger seat: relaxed bent arms resting naturally on lap/thighs
+		# Passenger seat: relaxed bent arms resting naturally on lap/thighs (or holding vice prop / pulling handbrake)
 		var lap_l_v: Vector3 = hip_v + Vector3(-0.11, 0.075, -0.28)
 		var lap_r_v: Vector3 = hip_v + Vector3(0.11, 0.075, -0.28)
 		var pole_pl_v: Vector3 = hip_v + Vector3(-0.30, 0.14, -0.06)
 		var pole_pr_v: Vector3 = hip_v + Vector3(0.30, 0.14, -0.06)
+		if _vice_blend_l > 0.001:
+			lap_l_v = lap_l_v.lerp(_last_vice_l_veh, _vice_blend_l)
+			pole_pl_v = pole_pl_v.lerp(hip_v + Vector3(-0.32, 0.04, -0.10), _vice_blend_l)
+		if _vice_blend_r > 0.001:
+			lap_r_v = lap_r_v.lerp(_last_vice_r_veh, _vice_blend_r)
+			pole_pr_v = pole_pr_v.lerp(hip_v + Vector3(0.32, 0.04, -0.10), _vice_blend_r)
 		if hb_blend > 0.001 and veh.has_method("get_handbrake_grip_local"):
 			var hb_v: Vector3 = veh.call("get_handbrake_grip_local") as Vector3
 			lap_l_v = lap_l_v.lerp(hb_v, hb_blend)
@@ -518,7 +541,15 @@ func _update_vehicle_body(veh: Node3D, seat_idx: int, delta: float) -> void:
 		grip_l_v = grip_l_v.lerp(sill_hand, _window_arm_blend)
 		pole_l_v = pole_l_v.lerp(sill_elbow, _window_arm_blend)
 
-	# Handbrake lever pull/release animation (driver's right arm)
+	# Active vice prop grip (cigarette/bottle on right hand, coffee mug on left hand)
+	if _vice_blend_l > 0.001:
+		grip_l_v = grip_l_v.lerp(_last_vice_l_veh, _vice_blend_l)
+		pole_l_v = pole_l_v.lerp(hip_v + Vector3(-0.32, 0.02, -0.10), _vice_blend_l)
+	if _vice_blend_r > 0.001:
+		grip_r_v = grip_r_v.lerp(_last_vice_r_veh, _vice_blend_r)
+		pole_r_v = pole_r_v.lerp(hip_v + Vector3(0.32, 0.02, -0.10), _vice_blend_r)
+
+	# Handbrake lever pull/release animation (driver's right arm takes priority over vice prop)
 	if hb_blend > 0.001 and veh.has_method("get_handbrake_grip_local"):
 		var hb_grip_v: Vector3 = veh.call("get_handbrake_grip_local") as Vector3
 		grip_r_v = grip_r_v.lerp(hb_grip_v, hb_blend)
@@ -526,6 +557,37 @@ func _update_vehicle_body(veh: Node3D, seat_idx: int, delta: float) -> void:
 
 	_solve_arm_from_vehicle(veh, _drv_arm_l, _drv_forearm_l, sh_l, grip_l_v, pole_l_v)
 	_solve_arm_from_vehicle(veh, _drv_arm_r, _drv_forearm_r, sh_r, grip_r_v, pole_r_v)
+
+
+func _get_vice_prop_target_veh(veh: Node3D, is_right_hand: bool) -> Dictionary:
+	var rv: Node = get_tree().get_first_node_in_group("road_vices")
+	if rv == null or not is_instance_valid(veh):
+		return {"active": false}
+	if is_right_hand:
+		if bool(rv.get("is_smoking")):
+			var cig: Node3D = rv.get("_cig_root") as Node3D
+			if is_instance_valid(cig) and cig.visible:
+				var world_cig: Vector3 = cig.to_global(Vector3(0.032, -0.058, 0.048))
+				return {"active": true, "veh_pos": _clamp_cockpit_hand_veh(veh.to_local(world_cig), true)}
+		var bottle: Node3D = rv.get("_bottle_node") as Node3D
+		if is_instance_valid(bottle) and bottle.visible:
+			var world_btl: Vector3 = bottle.to_global(Vector3(0.028, -0.055, 0.040))
+			return {"active": true, "veh_pos": _clamp_cockpit_hand_veh(veh.to_local(world_btl), true)}
+	else:
+		var mug: Node3D = rv.get("_mug_node") as Node3D
+		if is_instance_valid(mug) and mug.visible:
+			var world_mug: Vector3 = mug.to_global(Vector3(-0.028, -0.050, 0.040))
+			return {"active": true, "veh_pos": _clamp_cockpit_hand_veh(veh.to_local(world_mug), false)}
+	return {"active": false}
+
+
+func _clamp_cockpit_hand_veh(raw_veh: Vector3, is_right_hand: bool) -> Vector3:
+	var base: Vector3 = _driver_root.position if is_instance_valid(_driver_root) else Vector3.ZERO
+	var rel: Vector3 = raw_veh - base
+	rel.x = clampf(rel.x, -0.10, 0.55) if is_right_hand else clampf(rel.x, -0.55, 0.10)
+	rel.y = clampf(rel.y, 0.18, 0.76)
+	rel.z = clampf(rel.z, -0.68, -0.14)
+	return base + rel
 
 
 func _solve_arm_from_vehicle(veh: Node3D, arm: Node3D, forearm: Node3D, sh_p: Vector3, target_veh: Vector3, pole_veh: Vector3) -> void:
