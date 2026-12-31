@@ -9,6 +9,13 @@ extends CharacterBody3D
 
 var _gravity: float = 9.8
 var _in_vehicle: bool = false
+var is_in_remote_vehicle: bool = false
+var remote_vehicle_owner_id: int = 0
+var remote_vehicle_seat_index: int = 0
+var _remote_vehicle_proxy: Node3D = null
+var _remote_seat_yaw: float = 0.0
+var _remote_seat_pitch: float = -0.04
+var _remote_seat_cooldown: float = 0.0
 const HOLD_DEPTH_DEFAULT: float = 1.35
 const HOLD_DEPTH_MIN: float = 0.72
 const HOLD_DEPTH_MAX: float = 2.35
@@ -92,6 +99,11 @@ func _process(delta: float) -> void:
 		_nozzle_sfx_cooldown = maxf(0.0, _nozzle_sfx_cooldown - delta)
 	if _nozzle_toast_cooldown > 0.0:
 		_nozzle_toast_cooldown = maxf(0.0, _nozzle_toast_cooldown - delta)
+	if _remote_seat_cooldown > 0.0:
+		_remote_seat_cooldown = maxf(0.0, _remote_seat_cooldown - delta)
+	if is_in_remote_vehicle:
+		_update_remote_vehicle_seat(delta)
+		return
 	if is_pushing_car and is_instance_valid(_push_car):
 		_sync_push_visuals(delta)
 	if active_nozzle_kind != "" and not _in_vehicle:
@@ -148,6 +160,24 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 
 	if _in_vehicle:
+		return
+
+	if is_in_remote_vehicle:
+		if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			var mm_rem: InputEventMouseMotion = event as InputEventMouseMotion
+			_remote_seat_yaw = clampf(_remote_seat_yaw - mm_rem.relative.x * mouse_sensitivity, -1.55, 1.55)
+			_remote_seat_pitch = clampf(_remote_seat_pitch - mm_rem.relative.y * mouse_sensitivity, -0.95, 0.95)
+			return
+		if event.is_action_pressed("interact") and _remote_seat_cooldown <= 0.0:
+			if _active_target != null and _active_target is InteractablePart:
+				var rem_act: String = (_active_target as InteractablePart).part_action
+				if rem_act in ["toggle_door_l", "toggle_door_r", "driver_window_switch"]:
+					_active_target.call("interact", self)
+					_remote_seat_cooldown = 0.22
+					get_viewport().set_input_as_handled()
+					return
+			exit_remote_vehicle_seat(false)
+			get_viewport().set_input_as_handled()
 		return
 
 	if not is_pushing_car and not GameState.is_seated_on_bench:
@@ -267,7 +297,7 @@ func _physics_process(delta: float) -> void:
 		if active_nozzle_kind != "":
 			release_nozzle(false)
 		return
-	if _in_vehicle or GameState.is_seated_on_bench:
+	if _in_vehicle or is_in_remote_vehicle or GameState.is_seated_on_bench:
 		if GameState.is_seated_on_bench:
 			velocity = Vector3.ZERO
 			GameState.set_interaction_prompt("[E / Space] Stand  •  [F] Light • [G] Smoke • [J] Coffee • [K] Drink • [Tab] Map")
@@ -471,6 +501,9 @@ func _trigger_interact(target: Node) -> void:
 		_is_rotating_item = false
 		item.pickup(_hold_point)
 		AudioManager.play_sfx("box_pickup", -8.0, 1.0)
+		var cnm_pick: Node = get_tree().root.get_node_or_null("ConvoyNetManager")
+		if cnm_pick != null and cnm_pick.has_method("on_local_cargo_picked_up"):
+			cnm_pick.call("on_local_cargo_picked_up", item)
 		if was_in_trunk:
 			var car: Node = GameState.get_active_vehicle(global_position)
 			if car != null and car.has_method("notify_cargo_removed"):
@@ -663,6 +696,10 @@ func _drop_held_item(throw_forward: bool) -> void:
 		item.call("drop", world_parent, drop_transform, drop_vel)
 	if not throw_forward and item.has_method("begin_soft_settle"):
 		item.call("begin_soft_settle", 0.35)
+	if item is CargoItem:
+		var cnm_drop: Node = get_tree().root.get_node_or_null("ConvoyNetManager")
+		if cnm_drop != null and cnm_drop.has_method("on_local_cargo_dropped"):
+			cnm_drop.call("on_local_cargo_dropped", item, drop_transform, drop_vel)
 	AudioManager.play_sfx("box_drop", -8.0, 1.0)
 
 
@@ -1324,3 +1361,134 @@ func set_in_vehicle(in_vehicle: bool) -> void:
 		_camera.rotation = Vector3.ZERO
 		if DisplayServer.get_name() != "headless":
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func enter_remote_vehicle_seat(proxy: Node3D, owner_peer_id: int, seat_index: int) -> void:
+	if proxy == null or _in_vehicle or is_in_remote_vehicle:
+		return
+	if is_pushing_car:
+		exit_car_push()
+	if active_nozzle_kind != "":
+		release_nozzle(false)
+	if _held_item != null:
+		_drop_held_item(false)
+	if GameState.is_seated_on_bench:
+		stand_up_from_bench()
+
+	_set_highlighted_target(null)
+	_active_target = null
+	is_in_remote_vehicle = true
+	remote_vehicle_owner_id = owner_peer_id
+	remote_vehicle_seat_index = seat_index
+	_remote_vehicle_proxy = proxy
+	_remote_seat_yaw = 0.0
+	_remote_seat_pitch = -0.04
+	_remote_seat_cooldown = 0.30
+	_collision_shape.disabled = true
+	visible = false
+	velocity = Vector3.ZERO
+	_camera.top_level = true
+	_camera.current = true
+	if DisplayServer.get_name() != "headless":
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	var owner_name: String = str(proxy.get("display_name"))
+	if seat_index == 1:
+		GameState.show_toast("Driving %s's car — [W/A/S/D] Drive • [E] Open Door / Exit" % owner_name)
+	else:
+		GameState.show_toast("Riding shotgun with %s — [E] Open Door / Exit" % owner_name)
+
+
+func exit_remote_vehicle_seat(force_exit: bool = false) -> void:
+	if not is_in_remote_vehicle:
+		return
+	if not force_exit and is_instance_valid(_remote_vehicle_proxy):
+		if _remote_vehicle_proxy.has_method("is_door_open_for_seat") and not bool(_remote_vehicle_proxy.call("is_door_open_for_seat", remote_vehicle_seat_index)):
+			AudioManager.play_sfx("radio_click", -8.0, 0.78)
+			GameState.show_toast("Open the door first ([E] on door) to exit.")
+			return
+
+	var old_owner_id: int = remote_vehicle_owner_id
+	var old_seat: int = remote_vehicle_seat_index
+	var exit_pos: Vector3 = global_position
+	var exit_yaw: float = rotation.y
+	if is_instance_valid(_remote_vehicle_proxy):
+		var exit_local: Vector3 = Vector3(-1.82, 0.25, 0.16) if old_seat == 1 else Vector3(1.68, 0.25, -0.08)
+		if _remote_vehicle_proxy.has_method("get_exit_local"):
+			exit_local = _remote_vehicle_proxy.call("get_exit_local", old_seat) as Vector3
+		exit_pos = _remote_vehicle_proxy.global_transform * exit_local
+		exit_pos.y = _sample_ground_y(exit_pos, exit_pos.y)
+		exit_yaw = _remote_vehicle_proxy.global_rotation.y
+
+	is_in_remote_vehicle = false
+	remote_vehicle_owner_id = 0
+	remote_vehicle_seat_index = 0
+	_remote_vehicle_proxy = null
+	_remote_seat_cooldown = 0.30
+	_camera.top_level = false
+	_camera.position = Vector3(0.0, _default_cam_y, 0.0)
+	_camera.rotation = Vector3.ZERO
+	_camera.current = true
+	global_position = exit_pos
+	rotation = Vector3(0.0, exit_yaw, 0.0)
+	velocity = Vector3.ZERO
+	_collision_shape.disabled = false
+	visible = true
+	reset_physics_interpolation()
+	GameState.set_interaction_prompt("")
+	if DisplayServer.get_name() != "headless":
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+	var cnm: Node = get_tree().root.get_node_or_null("ConvoyNetManager")
+	if cnm != null and cnm.has_method("notify_local_left_remote_seat"):
+		cnm.call("notify_local_left_remote_seat", old_owner_id, old_seat)
+
+
+func _update_remote_vehicle_seat(_delta: float) -> void:
+	if not is_instance_valid(_remote_vehicle_proxy):
+		exit_remote_vehicle_seat(true)
+		return
+	var eye_local: Vector3 = Vector3(-0.36, 0.84, -0.02) if remote_vehicle_seat_index == 1 else Vector3(0.36, 0.84, -0.02)
+	if _remote_vehicle_proxy.has_method("get_seat_eye_local"):
+		eye_local = _remote_vehicle_proxy.call("get_seat_eye_local", remote_vehicle_seat_index) as Vector3
+	var cam_xform: Transform3D = _remote_vehicle_proxy.global_transform * Transform3D(
+		Basis.from_euler(Vector3(_remote_seat_pitch, _remote_seat_yaw, 0.0)),
+		eye_local
+	)
+	_camera.global_transform = cam_xform
+	global_position = cam_xform.origin - Vector3(0.0, _default_cam_y, 0.0)
+
+	_interact_ray.force_raycast_update()
+	if _interact_ray.is_colliding():
+		var col: Object = _interact_ray.get_collider()
+		if col is InteractablePart and (col as InteractablePart).part_action in ["toggle_door_l", "toggle_door_r", "driver_window_switch"]:
+			_active_target = col as Node
+			_set_highlighted_target(_active_target)
+			GameState.set_interaction_prompt(str(_active_target.call("get_interaction_prompt")))
+			return
+	_active_target = null
+	_set_highlighted_target(null)
+	if remote_vehicle_seat_index == 1:
+		GameState.set_interaction_prompt("[W/A/S/D] Drive  •  [Space] Brake  •  [E] Door / Exit")
+	else:
+		GameState.set_interaction_prompt("Riding Shotgun  •  Aim at Door [E] Open / Exit")
+
+
+func get_remote_seat_look_yaw() -> float:
+	return _remote_seat_yaw
+
+
+func get_remote_drive_inputs() -> Dictionary:
+	if not is_in_remote_vehicle or remote_vehicle_seat_index != 1 or GameState.is_map_editor_active:
+		return {"throttle": 0.0, "brake": 0.0, "steer": 0.0, "handbrake": false, "horn": false}
+	var fwd: float = Input.get_action_strength("move_forward")
+	var back: float = Input.get_action_strength("move_backward")
+	var steer: float = Input.get_action_strength("move_left") - Input.get_action_strength("move_right")
+	var hb: bool = Input.is_action_pressed("jump_handbrake")
+	var horn: bool = DisplayServer.get_name() != "headless" and get_viewport().gui_get_focus_owner() == null and Input.is_physical_key_pressed(KEY_X)
+	return {
+		"throttle": fwd - back,
+		"brake": 0.0,
+		"steer": steer,
+		"handbrake": hb,
+		"horn": horn
+	}

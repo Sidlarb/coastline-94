@@ -24,7 +24,9 @@ const DEFAULT_COLLISION_MASK: int = LAYER_WORLD | LAYER_VEHICLE | LAYER_CARGO
 @export var destination_id: String = "pinecrest_motel"
 @export var box_size: Vector3 = Vector3(0.55, 0.4, 0.45)
 @export var box_color: Color = Color(0.76, 0.58, 0.36)
+@export var net_cargo_id: String = ""
 
+var net_owner_peer_id: int = 0
 var integrity: float = 100.0
 var freshness_left: float = 180.0
 var is_held: bool = false
@@ -262,3 +264,17 @@ func begin_soft_settle(duration: float = 0.35) -> void:
 	angular_damp = 7.0
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
+
+
+func serialize_cargo_spec() -> Dictionary:
+	return {
+		"name": cargo_name,
+		"type": cargo_type,
+		"weight": weight_kg,
+		"payout": base_payout,
+		"dest": destination_id,
+		"size": box_size,
+		"color": box_color,
+		"integrity": integrity,
+		"freshness_left": freshness_left
+	}

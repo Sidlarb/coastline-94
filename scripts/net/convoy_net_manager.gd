@@ -11,6 +11,7 @@ const TRANSPORT_SCRIPT: Script = preload("res://scripts/net/convoy_transport.gd"
 const PACKET_SCRIPT: Script = preload("res://scripts/net/convoy_packet.gd")
 const REMOTE_CAR_SCRIPT: Script = preload("res://scripts/net/remote_car_proxy.gd")
 const REMOTE_PLAYER_SCRIPT: Script = preload("res://scripts/net/remote_player_proxy.gd")
+const CARGO_SCENE: PackedScene = preload("res://scenes/cargo/cargo_box.tscn")
 
 const PREFS_PATH: String = "user://coastline94_net.json"
 const DEFAULT_PORT: int = 24594
@@ -72,6 +73,8 @@ var _peer_names: Dictionary = {}        # peer_id (int) -> String
 var _car_proxies: Dictionary = {}       # peer_id (int) -> RemoteCarProxy (AnimatableBody3D)
 var _player_proxies: Dictionary = {}    # peer_id (int) -> RemotePlayerProxy (Node3D)
 var _last_peer_states: Dictionary = {}  # peer_id (int) -> Dictionary
+var _net_cargo_registry: Dictionary = {} # net_cargo_id (String) -> CargoItem
+var _cargo_seq: int = 0
 var _tx_kbs: float = 0.0
 var _rx_kbs: float = 0.0
 
@@ -478,6 +481,9 @@ func disconnect_convoy() -> void:
 	_clear_all_proxies()
 	_peer_names.clear()
 	_last_peer_states.clear()
+	_net_cargo_registry.clear()
+	_eject_local_from_remote_seat_if_needed(0)
+	_clear_remote_occupants_on_local_car(0)
 	_tx_kbs = 0.0
 	_rx_kbs = 0.0
 
@@ -714,6 +720,20 @@ func _process(delta: float) -> void:
 					rx_state_packet.rpc_id(1, my_id, raw)
 					_transport.call("record_tx", raw.size())
 
+			# Relay driving inputs when locally driving a teammate's car
+			var lplayer: Node = get_tree().get_first_node_in_group("player")
+			if lplayer != null and bool(lplayer.get("is_in_remote_vehicle")) and int(lplayer.get("remote_vehicle_seat_index")) == 1:
+				var target_owner: int = int(lplayer.get("remote_vehicle_owner_id"))
+				var dinp: Dictionary = lplayer.call("get_remote_drive_inputs") as Dictionary
+				var thr: float = float(dinp.get("throttle", 0.0))
+				var str_v: float = float(dinp.get("steer", 0.0))
+				var hb_v: bool = bool(dinp.get("handbrake", false))
+				var hrn_v: bool = bool(dinp.get("horn", false))
+				if is_host() or target_owner == 1:
+					rx_remote_drive_input.rpc_id(target_owner, target_owner, thr, 0.0, str_v, hb_v, hrn_v)
+				else:
+					rx_remote_drive_input.rpc_id(1, target_owner, thr, 0.0, str_v, hb_v, hrn_v)
+
 		if is_host():
 			_world_sync_accum += delta
 			var tod_changed: bool = absf(GameState.time_of_day - _last_sync_tod) > 0.25
@@ -937,6 +957,7 @@ func rx_hello(sender_name: String) -> void:
 				if _peer_names.has(other_id):
 					rx_peer_name.rpc_id(rpc_sender, other_id, str(_peer_names[other_id]))
 		_broadcast_world_sync(rpc_sender)
+	_sync_local_car_and_cargo_to_peer(rpc_sender)
 	GameState.show_toast("%s joined the convoy!" % clean_name)
 	_refresh_hud_pill()
 
@@ -1004,6 +1025,8 @@ func _on_peer_disconnected(peer_id: int) -> void:
 	_peer_names.erase(peer_id)
 	_peer_rtts.erase(peer_id)
 	_last_peer_states.erase(peer_id)
+	_eject_local_from_remote_seat_if_needed(peer_id)
+	_clear_remote_occupants_on_local_car(peer_id)
 	_remove_peer_proxies(peer_id)
 	if _sleep_vote_active:
 		if is_host():
@@ -1298,10 +1321,15 @@ func _build_local_state_dict() -> Dictionary:
 	var door_r: bool = false
 	var hood: bool = false
 	var trunk: bool = false
+	var driver_window_open: float = 0.0
+	var seated_owner_id: int = 0
+	var seat_index: int = 0
+	var head_yaw: float = 0.0
 	var overheat_steam: bool = false
 	var horn: bool = false
 	var spec_id: String = "wagon"
 	var paint_color: Color = GameState.get_paint_color(GameState.car_paint_id)
+	var my_id: int = multiplayer.get_unique_id() if multiplayer != null else 1
 
 	if is_instance_valid(car):
 		pos = car.global_position
@@ -1314,11 +1342,16 @@ func _build_local_state_dict() -> Dictionary:
 		door_r = bool(car.get("is_door_r_open"))
 		hood = bool(car.get("is_hood_open"))
 		trunk = bool(car.get("is_trunk_open"))
+		driver_window_open = float(car.get("driver_window_open"))
 		spec_id = str(car.get("car_spec_id"))
 		var temp_c: float = float(car.get("engine_temp"))
 		overheat_steam = bool(car.get("engine_overheat_stalled")) or temp_c >= 105.0
 		braking = bool(car.get("_is_braking_lights"))
 		if bool(car.get("is_occupied")) and not GameState.is_map_editor_active:
+			on_foot = false
+			seated_owner_id = my_id
+			seat_index = 1
+			head_yaw = float(car.call("get_cockpit_look_yaw")) if car.has_method("get_cockpit_look_yaw") else 0.0
 			var fwd_spd: float = vel.dot(-car.global_basis.z)
 			if Input.is_action_pressed("jump_handbrake") or (Input.is_action_pressed("move_backward") and fwd_spd > 0.35) or (Input.is_action_pressed("move_forward") and fwd_spd < -0.35):
 				braking = true
@@ -1340,6 +1373,11 @@ func _build_local_state_dict() -> Dictionary:
 		var pn: Node3D = player as Node3D
 		p_pos = pn.global_position
 		p_yaw = pn.rotation.y
+		if bool(player.get("is_in_remote_vehicle")):
+			on_foot = false
+			seated_owner_id = int(player.get("remote_vehicle_owner_id"))
+			seat_index = int(player.get("remote_vehicle_seat_index"))
+			head_yaw = float(player.call("get_remote_seat_look_yaw")) if player.has_method("get_remote_seat_look_yaw") else 0.0
 	var rv: Node = get_tree().get_first_node_in_group("road_vices")
 	if rv != null:
 		flashlight = bool(rv.get("flashlight_on"))
@@ -1356,6 +1394,10 @@ func _build_local_state_dict() -> Dictionary:
 		"door_r": door_r,
 		"hood": hood,
 		"trunk": trunk,
+		"driver_window_open": driver_window_open,
+		"seated_owner_id": seated_owner_id,
+		"seat_index": seat_index,
+		"head_yaw": head_yaw,
 		"on_foot": on_foot,
 		"overheat_steam": overheat_steam,
 		"horn": horn,
@@ -1385,6 +1427,14 @@ func _apply_state_to_proxies(peer_id: int, state: Dictionary) -> void:
 	var pname: String = str(_peer_names.get(peer_id, "Driver %d" % peer_id))
 	_ensure_peer_proxies(peer_id, pname)
 	var now_sec: float = float(Time.get_ticks_msec()) * 0.001
+	var on_foot: bool = bool(state.get("on_foot", false))
+	var seated_owner_id: int = int(state.get("seated_owner_id", 0))
+	var seat_index: int = int(state.get("seat_index", 0))
+	var head_yaw: float = float(state.get("head_yaw", 0.0))
+	if not on_foot and seated_owner_id == 0:
+		seated_owner_id = peer_id
+		seat_index = 1
+
 	if _car_proxies.has(peer_id):
 		var cp: Node3D = _car_proxies[peer_id] as Node3D
 		if is_instance_valid(cp):
@@ -1392,13 +1442,32 @@ func _apply_state_to_proxies(peer_id: int, state: Dictionary) -> void:
 	if _player_proxies.has(peer_id):
 		var pp: Node3D = _player_proxies[peer_id] as Node3D
 		if is_instance_valid(pp):
+			var my_id: int = multiplayer.get_unique_id() if multiplayer != null else 1
+			var seated_veh: Node3D = null
+			var veh_steer: float = float(state.get("steer", 0.0))
+			if not on_foot and seat_index > 0:
+				if seated_owner_id == my_id:
+					seated_veh = GameState.get_active_vehicle() as Node3D
+					if is_instance_valid(seated_veh):
+						veh_steer = float(seated_veh.get("_steer_angle"))
+				elif _car_proxies.has(seated_owner_id):
+					seated_veh = _car_proxies[seated_owner_id] as Node3D
+					if is_instance_valid(seated_veh):
+						veh_steer = float(seated_veh.get("_smoothed_steer"))
+			var hide_tag: bool = (not on_foot and seated_owner_id == peer_id and seat_index == 1)
 			pp.call(
-				"apply_snapshot",
-				bool(state.get("on_foot", false)),
+				"apply_convoy_state",
+				on_foot,
 				state.get("player_pos", state.get("pos", Vector3.ZERO)) as Vector3,
 				float(state.get("player_yaw", 0.0)),
-				bool(state.get("flashlight", false))
+				bool(state.get("flashlight", false)),
+				seated_veh,
+				seat_index,
+				head_yaw,
+				veh_steer,
+				hide_tag
 			)
+	_refresh_proxy_seat_occupants()
 
 
 func _ensure_proxy_root() -> Node3D:
@@ -1427,6 +1496,8 @@ func _ensure_peer_proxies(peer_id: int, peer_name: String) -> void:
 		cp.set("peer_id", peer_id)
 		cp.set("display_name", peer_name)
 		cp.connect("bump_detected", _on_proxy_bump_detected)
+		if cp.has_signal("part_interact_requested"):
+			cp.connect("part_interact_requested", _on_remote_car_part_interact)
 		root.add_child(cp)
 		_car_proxies[peer_id] = cp
 	if not _player_proxies.has(peer_id) or not is_instance_valid(_player_proxies[peer_id] as Node):
@@ -1642,3 +1713,469 @@ func _sanitize_name(raw_name: String) -> String:
 	if clean.is_empty():
 		return "Driver"
 	return clean.left(20)
+
+
+# --- Pass 3: Cross-Player Vehicle Interaction, Seats, Remote Drive & Synced Cargo ---
+
+func _refresh_proxy_seat_occupants() -> void:
+	var my_id: int = multiplayer.get_unique_id() if multiplayer != null else 1
+	var local_player: Node = get_tree().get_first_node_in_group("player")
+	var my_rem_owner: int = 0
+	var my_rem_seat: int = 0
+	if local_player != null and bool(local_player.get("is_in_remote_vehicle")):
+		my_rem_owner = int(local_player.get("remote_vehicle_owner_id"))
+		my_rem_seat = int(local_player.get("remote_vehicle_seat_index"))
+
+	for owner_var: Variant in _car_proxies.keys():
+		var owner_id: int = int(owner_var)
+		var cp: Node3D = _car_proxies[owner_id] as Node3D
+		if not is_instance_valid(cp) or not cp.has_method("set_seat_occupants"):
+			continue
+		var drv_id: int = 0
+		var pas_id: int = 0
+		if my_rem_owner == owner_id:
+			if my_rem_seat == 1:
+				drv_id = my_id
+			elif my_rem_seat == 2:
+				pas_id = my_id
+		for pid_var: Variant in _last_peer_states.keys():
+			var pid: int = int(pid_var)
+			var st: Dictionary = _last_peer_states[pid] as Dictionary
+			if bool(st.get("on_foot", false)):
+				continue
+			var s_owner: int = int(st.get("seated_owner_id", 0))
+			var s_idx: int = int(st.get("seat_index", 0))
+			if s_owner == 0:
+				s_owner = pid
+				s_idx = 1
+			if s_owner == owner_id:
+				if s_idx == 1:
+					drv_id = pid
+				elif s_idx == 2:
+					pas_id = pid
+		cp.call("set_seat_occupants", drv_id, pas_id)
+
+
+func _on_remote_car_part_interact(owner_peer_id: int, action: String) -> void:
+	if not is_online() or multiplayer == null:
+		return
+	if action == "enter_driver_seat":
+		_request_remote_seat(owner_peer_id, 1)
+		return
+	if action == "enter_passenger_seat":
+		_request_remote_seat(owner_peer_id, 2)
+		return
+	if is_host() or owner_peer_id == 1:
+		rx_vehicle_part_cmd.rpc_id(owner_peer_id, owner_peer_id, action)
+	else:
+		rx_vehicle_part_cmd.rpc_id(1, owner_peer_id, action)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func rx_vehicle_part_cmd(target_owner_id: int, action: String) -> void:
+	if not is_online() or multiplayer == null:
+		return
+	var my_id: int = multiplayer.get_unique_id()
+	if target_owner_id != my_id:
+		if is_host() and target_owner_id > 0:
+			rx_vehicle_part_cmd.rpc_id(target_owner_id, target_owner_id, action)
+		return
+	var car: Node = GameState.get_active_vehicle() as Node
+	if car == null or not car.has_method("apply_remote_part_command"):
+		return
+	if bool(car.call("apply_remote_part_command", action)):
+		_broadcast_local_part_state(car, 0)
+
+
+func _broadcast_local_part_state(car: Node, target_peer_id: int) -> void:
+	if not is_online() or multiplayer == null or car == null:
+		return
+	var my_id: int = multiplayer.get_unique_id()
+	var d_l: bool = bool(car.get("is_door_l_open"))
+	var d_r: bool = bool(car.get("is_door_r_open"))
+	var hd: bool = bool(car.get("is_hood_open"))
+	var tr: bool = bool(car.get("is_trunk_open"))
+	var win: float = float(car.get("driver_window_open"))
+	if target_peer_id > 0:
+		rx_vehicle_part_state.rpc_id(target_peer_id, my_id, d_l, d_r, hd, tr, win)
+	elif is_host():
+		for pid: int in multiplayer.get_peers():
+			rx_vehicle_part_state.rpc_id(pid, my_id, d_l, d_r, hd, tr, win)
+	else:
+		rx_vehicle_part_state.rpc_id(1, my_id, d_l, d_r, hd, tr, win)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func rx_vehicle_part_state(owner_id: int, door_l: bool, door_r: bool, hood: bool, trunk: bool, window_open: float) -> void:
+	if not is_online():
+		return
+	var rpc_sender: int = multiplayer.get_remote_sender_id()
+	if _car_proxies.has(owner_id):
+		var cp: Node3D = _car_proxies[owner_id] as Node3D
+		if is_instance_valid(cp) and cp.has_method("apply_immediate_part_state"):
+			cp.call("apply_immediate_part_state", door_l, door_r, hood, trunk, window_open)
+	if is_host() and rpc_sender == owner_id:
+		for other_id: int in multiplayer.get_peers():
+			if other_id != owner_id:
+				rx_vehicle_part_state.rpc_id(other_id, owner_id, door_l, door_r, hood, trunk, window_open)
+
+
+func _request_remote_seat(target_owner_id: int, seat_index: int) -> void:
+	if not is_online() or multiplayer == null:
+		return
+	var my_id: int = multiplayer.get_unique_id()
+	if target_owner_id == my_id or target_owner_id <= 0:
+		return
+	if is_host() or target_owner_id == 1:
+		rx_seat_request.rpc_id(target_owner_id, target_owner_id, my_id, seat_index)
+	else:
+		rx_seat_request.rpc_id(1, target_owner_id, my_id, seat_index)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func rx_seat_request(target_owner_id: int, requester_id: int, seat_index: int) -> void:
+	if not is_online() or multiplayer == null:
+		return
+	var rpc_sender: int = multiplayer.get_remote_sender_id()
+	var actual_req: int = requester_id if (is_host() == false and rpc_sender == 1) else rpc_sender
+	var my_id: int = multiplayer.get_unique_id()
+	if target_owner_id != my_id:
+		if is_host() and target_owner_id > 0:
+			rx_seat_request.rpc_id(target_owner_id, target_owner_id, actual_req, seat_index)
+		return
+
+	var car: Node = GameState.get_active_vehicle() as Node
+	if car == null:
+		_send_seat_grant(actual_req, my_id, seat_index, false, "Vehicle unavailable.")
+		return
+	var granted: bool = false
+	var reason: String = ""
+	if seat_index == 1:
+		if bool(car.get("is_occupied")) or int(car.get("remote_driver_peer_id")) != 0:
+			reason = "Driver seat is already occupied."
+		elif not bool(car.get("is_door_l_open")):
+			reason = "Open the driver door first."
+		else:
+			car.set("remote_driver_peer_id", actual_req)
+			granted = true
+	elif seat_index == 2:
+		if int(car.get("remote_passenger_peer_id")) != 0:
+			reason = "Passenger seat is already occupied."
+		elif not bool(car.get("is_door_r_open")):
+			reason = "Open the passenger door first."
+		else:
+			car.set("remote_passenger_peer_id", actual_req)
+			granted = true
+	else:
+		reason = "Invalid seat."
+	_send_seat_grant(actual_req, my_id, seat_index, granted, reason)
+
+
+func _send_seat_grant(requester_id: int, owner_id: int, seat_index: int, granted: bool, reason: String) -> void:
+	if is_host() or requester_id == 1:
+		rx_seat_grant.rpc_id(requester_id, owner_id, requester_id, seat_index, granted, reason)
+	else:
+		rx_seat_grant.rpc_id(1, owner_id, requester_id, seat_index, granted, reason)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func rx_seat_grant(owner_id: int, occupant_id: int, seat_index: int, granted: bool, reason: String) -> void:
+	if not is_online() or multiplayer == null:
+		return
+	var my_id: int = multiplayer.get_unique_id()
+	if occupant_id != my_id:
+		if is_host() and occupant_id > 0:
+			rx_seat_grant.rpc_id(occupant_id, owner_id, occupant_id, seat_index, granted, reason)
+		return
+	if not granted:
+		if not reason.is_empty():
+			GameState.show_toast(reason)
+		return
+	if not _car_proxies.has(owner_id):
+		return
+	var proxy: Node3D = _car_proxies[owner_id] as Node3D
+	var player: Node = get_tree().get_first_node_in_group("player")
+	if is_instance_valid(proxy) and player != null and player.has_method("enter_remote_vehicle_seat"):
+		player.call("enter_remote_vehicle_seat", proxy, owner_id, seat_index)
+		_refresh_proxy_seat_occupants()
+
+
+func notify_local_left_remote_seat(owner_peer_id: int, seat_index: int) -> void:
+	if not is_online() or multiplayer == null or owner_peer_id <= 0:
+		return
+	var my_id: int = multiplayer.get_unique_id()
+	if is_host() or owner_peer_id == 1:
+		rx_seat_leave.rpc_id(owner_peer_id, owner_peer_id, my_id, seat_index)
+	else:
+		rx_seat_leave.rpc_id(1, owner_peer_id, my_id, seat_index)
+	_refresh_proxy_seat_occupants()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func rx_seat_leave(target_owner_id: int, occupant_id: int, seat_index: int) -> void:
+	if not is_online() or multiplayer == null:
+		return
+	var rpc_sender: int = multiplayer.get_remote_sender_id()
+	var actual_occ: int = occupant_id if (is_host() == false and rpc_sender == 1) else rpc_sender
+	var my_id: int = multiplayer.get_unique_id()
+	if target_owner_id != my_id:
+		if is_host() and target_owner_id > 0:
+			rx_seat_leave.rpc_id(target_owner_id, target_owner_id, actual_occ, seat_index)
+		return
+	var car: Node = GameState.get_active_vehicle() as Node
+	if car == null:
+		return
+	if seat_index == 1 and int(car.get("remote_driver_peer_id")) == actual_occ:
+		if car.has_method("clear_remote_driver"):
+			car.call("clear_remote_driver")
+	elif seat_index == 2 and int(car.get("remote_passenger_peer_id")) == actual_occ:
+		car.set("remote_passenger_peer_id", 0)
+	_refresh_proxy_seat_occupants()
+
+
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func rx_remote_drive_input(target_owner_id: int, throttle: float, brake: float, steer: float, handbrake: bool, horn: bool) -> void:
+	if not is_online() or multiplayer == null:
+		return
+	var sender: int = multiplayer.get_remote_sender_id()
+	var my_id: int = multiplayer.get_unique_id()
+	if target_owner_id != my_id:
+		if is_host() and target_owner_id > 0:
+			rx_remote_drive_input.rpc_id(target_owner_id, target_owner_id, throttle, brake, steer, handbrake, horn)
+		return
+	var car: Node = GameState.get_active_vehicle() as Node
+	if car != null and car.has_method("set_remote_drive_input"):
+		car.call("set_remote_drive_input", sender, {
+			"throttle": clampf(throttle, -1.0, 1.0),
+			"brake": clampf(brake, 0.0, 1.0),
+			"steer": clampf(steer, -1.0, 1.0),
+			"handbrake": handbrake,
+			"horn": horn
+		})
+
+
+func _eject_local_from_remote_seat_if_needed(owner_peer_id: int) -> void:
+	var player: Node = get_tree().get_first_node_in_group("player")
+	if player == null or not bool(player.get("is_in_remote_vehicle")):
+		return
+	if owner_peer_id == 0 or int(player.get("remote_vehicle_owner_id")) == owner_peer_id:
+		if player.has_method("exit_remote_vehicle_seat"):
+			player.call("exit_remote_vehicle_seat", true)
+
+
+func _clear_remote_occupants_on_local_car(peer_id: int) -> void:
+	var car: Node = GameState.get_active_vehicle() as Node
+	if car == null:
+		return
+	if peer_id == 0 or int(car.get("remote_driver_peer_id")) == peer_id:
+		if car.has_method("clear_remote_driver"):
+			car.call("clear_remote_driver")
+	if peer_id == 0 or int(car.get("remote_passenger_peer_id")) == peer_id:
+		car.set("remote_passenger_peer_id", 0)
+
+
+func _ensure_cargo_net_id(item: Node) -> String:
+	var cid: String = str(item.get("net_cargo_id"))
+	if cid.is_empty():
+		_cargo_seq += 1
+		var my_id: int = multiplayer.get_unique_id() if multiplayer != null else 1
+		cid = "%d_%d_%d" % [my_id, Time.get_ticks_msec(), _cargo_seq]
+		item.set("net_cargo_id", cid)
+	_net_cargo_registry[cid] = item
+	return cid
+
+
+func on_local_cargo_picked_up(item: Node) -> void:
+	if not is_online() or multiplayer == null or item == null:
+		return
+	var cid: String = _ensure_cargo_net_id(item)
+	var prev_owner: int = int(item.get("net_owner_peer_id"))
+	item.set("net_owner_peer_id", 0)
+	_broadcast_cargo_pickup(cid, prev_owner)
+
+
+func on_local_cargo_secured_in_car(_car: Node, item: Node) -> void:
+	if not is_online() or multiplayer == null or item == null:
+		return
+	var my_id: int = multiplayer.get_unique_id()
+	var cid: String = _ensure_cargo_net_id(item)
+	item.set("net_owner_peer_id", my_id)
+	var spec: Dictionary = item.call("serialize_cargo_spec") as Dictionary
+	var item3d: Node3D = item as Node3D
+	_broadcast_cargo_sync(my_id, cid, true, item3d.position, item3d.rotation, spec)
+
+
+func on_local_cargo_dropped(item: Node, drop_transform: Transform3D, _drop_vel: Vector3) -> void:
+	if not is_online() or multiplayer == null or item == null:
+		return
+	var cid: String = _ensure_cargo_net_id(item)
+	var spec: Dictionary = item.call("serialize_cargo_spec") as Dictionary
+	for owner_var: Variant in _car_proxies.keys():
+		var owner_id: int = int(owner_var)
+		var cp: Node3D = _car_proxies[owner_id] as Node3D
+		if is_instance_valid(cp) and cp.has_method("is_point_in_cargo_volume") and bool(cp.call("is_point_in_cargo_volume", drop_transform.origin)):
+			var anchor: Node3D = cp.call("get_cargo_anchor") as Node3D
+			if anchor != null and item.has_method("secure_to_car"):
+				item.call("secure_to_car", anchor)
+				item.set("net_owner_peer_id", owner_id)
+				var item3d: Node3D = item as Node3D
+				var local_p: Vector3 = item3d.position
+				var local_r: Vector3 = item3d.rotation
+				if is_host() or owner_id == 1:
+					rx_cargo_transfer.rpc_id(owner_id, cid, owner_id, local_p, local_r, spec)
+				else:
+					rx_cargo_transfer.rpc_id(1, cid, owner_id, local_p, local_r, spec)
+				return
+	item.set("net_owner_peer_id", 0)
+	_broadcast_cargo_sync(0, cid, false, drop_transform.origin, drop_transform.basis.get_euler(), spec)
+
+
+func _broadcast_cargo_pickup(cid: String, prev_owner: int) -> void:
+	if not is_online() or multiplayer == null:
+		return
+	if is_host():
+		for pid: int in multiplayer.get_peers():
+			rx_cargo_pickup.rpc_id(pid, cid, prev_owner)
+	else:
+		rx_cargo_pickup.rpc_id(1, cid, prev_owner)
+
+
+func _broadcast_cargo_sync(owner_id: int, cid: String, secured: bool, pos: Vector3, rot: Vector3, spec: Dictionary, target_peer_id: int = 0) -> void:
+	if not is_online() or multiplayer == null:
+		return
+	if target_peer_id > 0:
+		rx_cargo_sync.rpc_id(target_peer_id, owner_id, cid, secured, pos, rot, spec)
+	elif is_host():
+		for pid: int in multiplayer.get_peers():
+			rx_cargo_sync.rpc_id(pid, owner_id, cid, secured, pos, rot, spec)
+	else:
+		rx_cargo_sync.rpc_id(1, owner_id, cid, secured, pos, rot, spec)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func rx_cargo_transfer(cid: String, target_owner_id: int, local_pos: Vector3, local_rot: Vector3, spec: Dictionary) -> void:
+	if not is_online() or multiplayer == null:
+		return
+	var my_id: int = multiplayer.get_unique_id()
+	if target_owner_id != my_id:
+		if is_host() and target_owner_id > 0:
+			rx_cargo_transfer.rpc_id(target_owner_id, cid, target_owner_id, local_pos, local_rot, spec)
+		return
+	var car: Node = GameState.get_active_vehicle() as Node
+	if car == null or not car.has_method("get_cargo_anchor_node"):
+		return
+	var anchor: Node3D = car.call("get_cargo_anchor_node") as Node3D
+	if anchor == null:
+		return
+	var item: Node = _get_or_spawn_net_cargo(cid, spec)
+	if item != null:
+		var i3d: Node3D = item as Node3D
+		if bool(item.get("is_secured_in_trunk")) and item.get_parent() != anchor:
+			item.call("unsecure_from_car", _get_current_world())
+		i3d.position = local_pos
+		i3d.rotation = local_rot
+		item.call("secure_to_car", anchor)
+		item.set("net_owner_peer_id", my_id)
+		if car.has_method("notify_cargo_removed"):
+			car.call("notify_cargo_removed")
+		_broadcast_cargo_sync(my_id, cid, true, local_pos, local_rot, spec)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func rx_cargo_pickup(cid: String, prev_owner: int) -> void:
+	if not is_online() or multiplayer == null:
+		return
+	var sender: int = multiplayer.get_remote_sender_id()
+	if _net_cargo_registry.has(cid):
+		var old_item: Node = _net_cargo_registry[cid] as Node
+		_net_cargo_registry.erase(cid)
+		if is_instance_valid(old_item):
+			old_item.queue_free()
+	var my_id: int = multiplayer.get_unique_id()
+	if prev_owner == my_id:
+		var car: Node = GameState.get_active_vehicle() as Node
+		if car != null and car.has_method("notify_cargo_removed"):
+			car.call("notify_cargo_removed")
+	if is_host():
+		for pid: int in multiplayer.get_peers():
+			if pid != sender:
+				rx_cargo_pickup.rpc_id(pid, cid, prev_owner)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func rx_cargo_sync(owner_id: int, cid: String, secured: bool, pos: Vector3, rot: Vector3, spec: Dictionary) -> void:
+	if not is_online() or multiplayer == null:
+		return
+	var sender: int = multiplayer.get_remote_sender_id()
+	var item: Node = _get_or_spawn_net_cargo(cid, spec)
+	if item == null:
+		return
+	item.set("net_owner_peer_id", owner_id)
+	var i3d: Node3D = item as Node3D
+	if secured and _car_proxies.has(owner_id):
+		var cp: Node3D = _car_proxies[owner_id] as Node3D
+		if is_instance_valid(cp) and cp.has_method("get_cargo_anchor"):
+			var anchor: Node3D = cp.call("get_cargo_anchor") as Node3D
+			if anchor != null:
+				if item.get_parent() != anchor:
+					item.call("unsecure_from_car", _get_current_world())
+				i3d.position = pos
+				i3d.rotation = rot
+				item.call("secure_to_car", anchor)
+	elif not secured:
+		var world_node: Node3D = _get_current_world() as Node3D
+		if world_node != null:
+			item.call("drop", world_node, Transform3D(Basis.from_euler(rot), pos), Vector3.ZERO)
+	if is_host():
+		for pid: int in multiplayer.get_peers():
+			if pid != sender:
+				rx_cargo_sync.rpc_id(pid, owner_id, cid, secured, pos, rot, spec)
+
+
+func _get_or_spawn_net_cargo(cid: String, spec: Dictionary) -> Node:
+	if _net_cargo_registry.has(cid):
+		var existing: Node = _net_cargo_registry[cid] as Node
+		if is_instance_valid(existing):
+			return existing
+	var world_node: Node = _get_current_world()
+	if world_node == null:
+		return null
+	var item: Node = CARGO_SCENE.instantiate() as Node
+	item.set("net_cargo_id", cid)
+	world_node.add_child(item)
+	item.call(
+		"configure",
+		str(spec.get("name", "Cargo")),
+		str(spec.get("type", "standard")),
+		float(spec.get("weight", 25.0)),
+		int(spec.get("payout", 50)),
+		str(spec.get("dest", "pinecrest_motel")),
+		spec.get("size", Vector3(0.55, 0.4, 0.45)) as Vector3,
+		spec.get("color", Color(0.76, 0.58, 0.36)) as Color
+	)
+	if spec.has("integrity"):
+		item.set("integrity", float(spec["integrity"]))
+	if spec.has("freshness_left"):
+		item.set("freshness_left", float(spec["freshness_left"]))
+	_net_cargo_registry[cid] = item
+	return item
+
+
+func _sync_local_car_and_cargo_to_peer(target_peer_id: int) -> void:
+	if not is_online() or multiplayer == null or target_peer_id <= 0:
+		return
+	var car: Node = GameState.get_active_vehicle() as Node
+	if car == null:
+		return
+	_broadcast_local_part_state(car, target_peer_id)
+	if car.has_method("get_cargo_anchor_node"):
+		var anchor: Node3D = car.call("get_cargo_anchor_node") as Node3D
+		if anchor != null:
+			var my_id: int = multiplayer.get_unique_id()
+			for child: Node in anchor.get_children():
+				if child is CargoItem and not bool(child.get("is_delivered")):
+					var cid: String = _ensure_cargo_net_id(child)
+					child.set("net_owner_peer_id", my_id)
+					var spec: Dictionary = child.call("serialize_cargo_spec") as Dictionary
+					var c3d: Node3D = child as Node3D
+					_broadcast_cargo_sync(my_id, cid, true, c3d.position, c3d.rotation, spec, target_peer_id)

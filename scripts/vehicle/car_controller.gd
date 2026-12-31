@@ -86,6 +86,9 @@ var is_trunk_open: bool = false
 var is_hood_open: bool = false
 var is_door_l_open: bool = false
 var is_door_r_open: bool = false
+var remote_driver_peer_id: int = 0
+var remote_passenger_peer_id: int = 0
+var _remote_drive_input: Dictionary = {}
 var _push_release_timer: float = 0.0
 var _push_hint_cooldown: float = 0.0
 var _push_sfx_cooldown: float = 0.0
@@ -770,6 +773,21 @@ func _physics_process(delta: float) -> void:
 				brake_input = back_in
 			else:
 				throttle_input = -back_in
+	elif remote_driver_peer_id > 0:
+		var rem_raw: float = clampf(float(_remote_drive_input.get("throttle", 0.0)), -1.0, 1.0)
+		steer_input = clampf(float(_remote_drive_input.get("steer", 0.0)), -1.0, 1.0)
+		handbrake_on = bool(_remote_drive_input.get("handbrake", false))
+		var fwd_est_r: float = linear_velocity.dot(-global_basis.z)
+		if rem_raw > 0.05:
+			if fwd_est_r < -0.6:
+				brake_input = rem_raw
+			else:
+				throttle_input = rem_raw
+		elif rem_raw < -0.05:
+			if fwd_est_r > 0.8:
+				brake_input = -rem_raw
+			else:
+				throttle_input = rem_raw
 	else:
 		if _is_being_pushed:
 			steer_input = _push_steer_input
@@ -1545,6 +1563,9 @@ func _process_cargo_zone(zone: Area3D, force_lock: bool, current_ids: Dictionary
 			item.secure_to_car(_cargo_anchor)
 			_trunk_settle_timers.erase(iid)
 			_recalculate_cargo_load()
+			var cnm_sec: Node = get_tree().root.get_node_or_null("ConvoyNetManager")
+			if cnm_sec != null and cnm_sec.has_method("on_local_cargo_secured_in_car"):
+				cnm_sec.call("on_local_cargo_secured_in_car", self, item)
 			var place_txt: String = "Roof rack" if is_roof else "Trunk"
 			GameState.show_toast("Loaded in %s: %s" % [place_txt, item.cargo_name])
 
@@ -1970,6 +1991,9 @@ func _sync_persistent_upgrades() -> void:
 
 func enter_car(player: Node3D) -> void:
 	if is_occupied or _enter_exit_cooldown > 0.0:
+		return
+	if remote_driver_peer_id > 0:
+		GameState.show_toast("A convoy teammate is currently driving this car.")
 		return
 	_enter_exit_cooldown = 0.30
 	_driver = player
@@ -4264,3 +4288,58 @@ func _apply_car_spec() -> void:
 	var col_lip: CollisionShape3D = get_node_or_null("ColTrunkLip") as CollisionShape3D
 	if col_lip != null:
 		col_lip.position = car_spec.trunk_lip_pos
+
+
+func set_remote_drive_input(peer_id: int, inp: Dictionary) -> void:
+	if peer_id <= 0 or peer_id != remote_driver_peer_id or is_occupied:
+		return
+	_remote_drive_input = inp
+	sleeping = false
+	parking_brake_engaged = false
+
+
+func clear_remote_driver() -> void:
+	remote_driver_peer_id = 0
+	_remote_drive_input.clear()
+	handbrake_on = parking_brake_engaged
+
+
+func apply_remote_part_command(action: String) -> bool:
+	match action:
+		"toggle_door_l", "toggle_door_l_latch":
+			is_door_l_open = not is_door_l_open
+			AudioManager.play_sfx("door", -7.5, 1.04 if is_door_l_open else 0.88)
+			return true
+		"toggle_door_r":
+			is_door_r_open = not is_door_r_open
+			AudioManager.play_sfx("door", -7.5, 1.04 if is_door_r_open else 0.88)
+			return true
+		"toggle_hood":
+			is_hood_open = not is_hood_open
+			AudioManager.play_sfx("door", -8.0, 1.04 if is_hood_open else 0.88)
+			return true
+		"toggle_trunk":
+			is_trunk_open = not is_trunk_open
+			AudioManager.play_sfx("door", -8.0, 0.96 if is_trunk_open else 0.86)
+			if not is_trunk_open:
+				_update_trunk_cargo(1.0)
+			return true
+		"driver_window_switch":
+			_window_auto_dir = -1 if driver_window_open > 0.5 else 1
+			AudioManager.play_sfx("radio_click", -10.0, 1.05 if _window_auto_dir > 0 else 0.92)
+			return true
+	return false
+
+
+func get_seat_anchor_local(seat_index: int) -> Vector3:
+	var eye: Vector3 = car_spec.cockpit_cam_pos if car_spec != null else Vector3(-0.36, 0.84, -0.02)
+	var x_pos: float = eye.x if seat_index == 1 else -eye.x
+	return Vector3(x_pos, eye.y - 0.68, eye.z + 0.06)
+
+
+func get_cockpit_look_yaw() -> float:
+	return _cockpit_yaw
+
+
+func get_cargo_anchor_node() -> Node3D:
+	return _cargo_anchor

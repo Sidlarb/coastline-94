@@ -3,20 +3,26 @@ extends RefCounted
 
 ## Compact binary StreamPeerBuffer codec for high-frequency convoy state snapshots.
 ## Layout (little-endian):
-##   Driving (32 bytes):
-##     pos          : 3x float32 (12B)
-##     vel          : 3x int16   (6B, *100 clamped)
-##     rot_euler    : 3x int16   (6B, *10000 wrapped [-PI, PI])
-##     steer_i8     : int8       (1B, *100 clamped)
-##     flags_u16    : uint16     (2B, bitfield incl. headlight_mode 2b & spec_idx 2b)
-##     paint_rgb    : 3x uint8   (3B)
-##     seq_u16      : uint16     (2B)
-##   On-foot extension (+14 bytes = 46 bytes total):
-##     player_pos     : 3x float32 (12B)
-##     player_yaw_i16 : int16      (2B, *10000 wrapped [-PI, PI])
+##   Driving / Seated (39 bytes):
+##     pos             : 3x float32 (12B)
+##     vel             : 3x int16   (6B, *100 clamped)
+##     rot_euler       : 3x int16   (6B, *10000 wrapped [-PI, PI])
+##     steer_i8        : int8       (1B, *100 clamped)
+##     flags_u16       : uint16     (2B, bitfield incl. headlight_mode 2b & spec_idx 2b)
+##     paint_rgb       : 3x uint8   (3B)
+##     seq_u16         : uint16     (2B)
+##     window_open_u8  : uint8      (1B, 0..255 -> 0.0..1.0)
+##     seated_owner_id : int32      (4B, 0 = not seated / on foot, else vehicle owner peer_id)
+##     seat_index_u8   : uint8      (1B, 0 = none, 1 = driver, 2 = passenger)
+##     head_yaw_i8     : int8       (1B, -127..127 -> [-PI*0.65, PI*0.65])
+##   On-foot extension (+14 bytes = 53 bytes total):
+##     player_pos      : 3x float32 (12B)
+##     player_yaw_i16  : int16      (2B, *10000 wrapped [-PI, PI])
 
-const BASE_SIZE: int = 32
-const ON_FOOT_SIZE: int = 46
+const LEGACY_BASE_SIZE: int = 32
+const BASE_SIZE: int = 39
+const ON_FOOT_SIZE: int = 53
+const HEAD_YAW_MAX_RAD: float = PI * 0.65
 
 const FLAG_HEADLIGHT_MASK: int = 0x0003
 const FLAG_BRAKING: int = 1 << 2
@@ -105,6 +111,16 @@ static func encode_state(d: Dictionary) -> PackedByteArray:
 
 	buf.put_u16(seq)
 
+	var win_open: float = clampf(float(d.get("driver_window_open", 0.0)), 0.0, 1.0)
+	var seated_owner_id: int = int(d.get("seated_owner_id", 0))
+	var seat_index: int = clampi(int(d.get("seat_index", 0)), 0, 2)
+	var head_yaw: float = clampf(_safe_float(float(d.get("head_yaw", 0.0))), -HEAD_YAW_MAX_RAD, HEAD_YAW_MAX_RAD)
+
+	buf.put_u8(clampi(int(round(win_open * 255.0)), 0, 255))
+	buf.put_32(seated_owner_id)
+	buf.put_u8(seat_index)
+	buf.put_8(clampi(int(round((head_yaw / HEAD_YAW_MAX_RAD) * 127.0)), -127, 127))
+
 	if on_foot:
 		var p_pos: Vector3 = d.get("player_pos", pos) as Vector3
 		var p_yaw: float = float(d.get("player_yaw", 0.0))
@@ -117,7 +133,7 @@ static func encode_state(d: Dictionary) -> PackedByteArray:
 
 
 static func decode_state(bytes: PackedByteArray) -> Dictionary:
-	if bytes.size() < BASE_SIZE:
+	if bytes.size() < LEGACY_BASE_SIZE:
 		return {}
 
 	var buf: StreamPeerBuffer = StreamPeerBuffer.new()
@@ -147,6 +163,17 @@ static func decode_state(bytes: PackedByteArray) -> Dictionary:
 
 	var seq: int = buf.get_u16()
 
+	var win_open: float = 0.0
+	var seated_owner_id: int = 0
+	var seat_index: int = 0
+	var head_yaw: float = 0.0
+	var has_ext: bool = bytes.size() >= BASE_SIZE
+	if has_ext:
+		win_open = float(buf.get_u8()) / 255.0
+		seated_owner_id = buf.get_32()
+		seat_index = clampi(buf.get_u8(), 0, 2)
+		head_yaw = (float(buf.get_8()) / 127.0) * HEAD_YAW_MAX_RAD
+
 	var on_foot: bool = (flags & FLAG_ON_FOOT) != 0
 	var spec_idx: int = (flags >> FLAG_SPEC_SHIFT) & FLAG_SPEC_MASK
 
@@ -170,12 +197,17 @@ static func decode_state(bytes: PackedByteArray) -> Dictionary:
 		"spec_id": idx_to_spec_id(spec_idx),
 		"paint_color": Color(pr, pg, pb),
 		"seq": seq,
+		"driver_window_open": win_open,
+		"seated_owner_id": seated_owner_id,
+		"seat_index": seat_index,
+		"head_yaw": head_yaw,
 		"player_pos": Vector3(px, py, pz),
 		"player_yaw": ry
 	}
 
 	if on_foot:
-		if bytes.size() < ON_FOOT_SIZE:
+		var min_on_foot_size: int = ON_FOOT_SIZE if has_ext else (LEGACY_BASE_SIZE + 14)
+		if bytes.size() < min_on_foot_size:
 			return {}
 		var fpx: float = buf.get_float()
 		var fpy: float = buf.get_float()
