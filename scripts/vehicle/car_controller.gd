@@ -237,10 +237,26 @@ const CABIN_CONTROL_ACTIONS: Array[String] = [
 	"toggle_door_l_latch",
 	"toggle_door_r_latch"
 ]
+const MIRROR_SIDE_SIZE: Vector2i = Vector2i(160, 96)
+const MIRROR_SIDE_SCALE: float = 0.75
+const MIRROR_SIDE_FAR: float = 60.0
+const MIRROR_REAR_SIZE: Vector2i = Vector2i(224, 96)
+const MIRROR_REAR_SCALE: float = 0.80
+const MIRROR_REAR_FAR: float = 78.0
+const MIRROR_LOD_THRESHOLD: float = 8.0
+const MIRROR_SLOT_INTERVAL: float = 1.0 / 66.0 # ~22 Hz per mirror across 3 staggered slots (max 1/frame)
+
 var _mirror_viewports: Array[SubViewport] = []
 var _mirror_cameras: Array[Camera3D] = []
 var _mirror_anchors: Array[Marker3D] = []
-var _mirror_update_accum: float = 0.0
+var _mirror_quads: Array[MeshInstance3D] = []
+var _mirror_envs: Array[Environment] = []
+var _mirror_rr_idx: int = 0
+var _mirror_slot_accum: float = 0.0
+var _mirror_env_sync_accum: float = 0.0
+var _mirror_prime_remaining: int = 0
+var _mirror_scheduled_idx: int = -1
+var _cached_world_env: WorldEnvironment = null
 var _interact_exhaust_slot: InteractablePart = null
 var _exhaust_slot_shape: CollisionShape3D = null
 var _engine_slot_beacon: MeshInstance3D = null
@@ -2124,6 +2140,7 @@ func enter_car(player: Node3D) -> void:
 	_chase_pivot.global_position = get_global_transform_interpolated().origin + Vector3(0.0, 1.35, 0.0)
 	_chase_pivot.reset_physics_interpolation()
 	_activate_current_camera()
+	_prime_mirrors_on_entry()
 	AudioManager.play_sfx("ignition", -5.5, 1.0)
 	GameState.show_toast("Engine running. [V] Drive • [M] Radio • [T] Wipers • [F] Lights • [L] Dome • [E] Exit")
 
@@ -2193,6 +2210,7 @@ func enter_passenger(player: Node3D) -> void:
 	GameState.set_interaction_prompt("")
 	use_third_person = false
 	_activate_current_camera()
+	_prime_mirrors_on_entry()
 	GameState.show_toast("Passenger seat. Open right door [E] to exit • Reach radio, handbrake & glovebox")
 
 
@@ -3614,6 +3632,13 @@ func _build_working_mirrors() -> void:
 	_mirror_viewports.clear()
 	_mirror_cameras.clear()
 	_mirror_anchors.clear()
+	_mirror_quads.clear()
+	_mirror_envs.clear()
+	_mirror_rr_idx = 0
+	_mirror_slot_accum = 0.0
+	_mirror_env_sync_accum = 0.0
+	_mirror_prime_remaining = 0
+	_mirror_scheduled_idx = -1
 	var chassis: Node3D = get_node_or_null("ChassisVisuals") as Node3D
 	var rear_mount: Node3D = chassis.get_node_or_null("RearviewMirrorMount") as Node3D if chassis != null else null
 	var rv_cam_pos: Vector3 = car_spec.rearview_cam_pos if car_spec != null else Vector3(0.0, 0.92, 2.28)
@@ -3630,9 +3655,10 @@ func _build_working_mirrors() -> void:
 			chassis,
 			rv_cam_pos,
 			Vector3(-3.0, 180.0, 0.0),
-			Vector2i(320, 128),
+			MIRROR_REAR_SIZE,
 			54.0,
-			140.0
+			MIRROR_REAR_FAR,
+			MIRROR_REAR_SCALE
 		)
 	if _door_pivot_l != null:
 		var ml_pos: Vector3 = car_spec.mirror_l_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(-0.108, 0.335, 0.198)
@@ -3645,9 +3671,10 @@ func _build_working_mirrors() -> void:
 			_door_pivot_l,
 			ml_pos + ml_off,
 			Vector3(-2.5, 180.0 - out_yaw, 0.0),
-			Vector2i(256, 160),
+			MIRROR_SIDE_SIZE,
 			58.0,
-			140.0
+			MIRROR_SIDE_FAR,
+			MIRROR_SIDE_SCALE
 		)
 	if _door_pivot_r != null:
 		var mr_pos: Vector3 = car_spec.mirror_r_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.108, 0.335, 0.198)
@@ -3660,10 +3687,66 @@ func _build_working_mirrors() -> void:
 			_door_pivot_r,
 			mr_pos + mr_off,
 			Vector3(-2.5, -(180.0 - out_yaw), 0.0),
-			Vector2i(256, 160),
+			MIRROR_SIDE_SIZE,
 			58.0,
-			140.0
+			MIRROR_SIDE_FAR,
+			MIRROR_SIDE_SCALE
 		)
+
+
+func _make_mirror_environment(far_dist: float) -> Environment:
+	var env: Environment = Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.76, 0.80, 0.84)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.62, 0.70, 0.82)
+	env.ambient_light_energy = 0.45
+	# Smooth distance fade-out right before camera.far (zero harsh pop-in, no Sky3D raymarching)
+	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_light_color = env.background_color
+	env.fog_light_energy = 1.0
+	env.fog_density = 1.0
+	env.fog_depth_begin = 28.0 if far_dist <= 65.0 else 32.0
+	env.fog_depth_end = maxf(env.fog_depth_begin + 10.0, far_dist - 3.0)
+	env.fog_depth_curve = 1.25
+	env.fog_aerial_perspective = 0.0
+	env.fog_sky_affect = 0.0
+	# Strip all expensive post-processing passes inside mirror viewports
+	env.ssao_enabled = false
+	env.ssil_enabled = false
+	env.ssr_enabled = false
+	env.sdfgi_enabled = false
+	env.glow_enabled = false
+	env.volumetric_fog_enabled = false
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	return env
+
+
+func _sync_mirror_environments(_force: bool = false) -> void:
+	if _mirror_envs.is_empty():
+		return
+	if not is_instance_valid(_cached_world_env):
+		var scene_root: Node = get_tree().current_scene
+		if scene_root != null:
+			_cached_world_env = scene_root.find_child("WorldEnvironment", true, false) as WorldEnvironment
+		if _cached_world_env == null:
+			_cached_world_env = get_tree().root.find_child("WorldEnvironment", true, false) as WorldEnvironment
+	if _cached_world_env == null or _cached_world_env.environment == null:
+		return
+	var w_env: Environment = _cached_world_env.environment
+	var fog_col: Color = w_env.fog_light_color
+	var amb_col: Color = w_env.ambient_light_color
+	var amb_e: float = w_env.ambient_light_energy
+	var exp_val: float = w_env.tonemap_exposure
+	for m_env: Environment in _mirror_envs:
+		if m_env == null:
+			continue
+		m_env.background_color = fog_col
+		m_env.fog_light_color = fog_col
+		m_env.ambient_light_color = amb_col
+		m_env.ambient_light_energy = amb_e
+		m_env.tonemap_exposure = exp_val
 
 
 func _add_mirror_unit(
@@ -3677,7 +3760,8 @@ func _add_mirror_unit(
 	cam_rot_deg: Vector3,
 	vp_size: Vector2i,
 	fov_deg: float,
-	far_dist: float
+	far_dist: float,
+	render_scale: float
 ) -> void:
 	var vp: SubViewport = SubViewport.new()
 	vp.name = unit_name + "Viewport"
@@ -3686,18 +3770,29 @@ func _add_mirror_unit(
 	vp.handle_input_locally = false
 	vp.use_hdr_2d = false
 	vp.msaa_3d = Viewport.MSAA_DISABLED
+	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+	vp.use_taa = false
+	vp.use_debanding = false
+	vp.mesh_lod_threshold = MIRROR_LOD_THRESHOLD
 	vp.positional_shadow_atlas_size = 0
-	vp.scaling_3d_scale = 0.85
+	vp.positional_shadow_atlas_quad_0 = Viewport.SHADOW_ATLAS_QUADRANT_SUBDIV_DISABLED
+	vp.positional_shadow_atlas_quad_1 = Viewport.SHADOW_ATLAS_QUADRANT_SUBDIV_DISABLED
+	vp.positional_shadow_atlas_quad_2 = Viewport.SHADOW_ATLAS_QUADRANT_SUBDIV_DISABLED
+	vp.positional_shadow_atlas_quad_3 = Viewport.SHADOW_ATLAS_QUADRANT_SUBDIV_DISABLED
+	vp.scaling_3d_scale = render_scale
 	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(vp)
 
+	var mirror_env: Environment = _make_mirror_environment(far_dist)
 	var cam: Camera3D = Camera3D.new()
 	cam.name = unit_name + "Camera"
 	cam.fov = fov_deg
 	cam.near = 0.16
 	cam.far = far_dist
+	cam.environment = mirror_env
 	cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
-	cam.cull_mask &= ~(1 << 9) # Exclude layer 10 (mirror glass quads) from reflecting themselves
+	# Exclude Layer 10 (mirror glass quads) and Layer 2 (car steam/splash particles)
+	cam.cull_mask &= ~((1 << 9) | (1 << 1))
 	cam.current = true
 	vp.add_child(cam)
 
@@ -3728,27 +3823,84 @@ func _add_mirror_unit(
 	_mirror_viewports.append(vp)
 	_mirror_cameras.append(cam)
 	_mirror_anchors.append(anchor)
+	_mirror_quads.append(quad)
+	_mirror_envs.append(mirror_env)
+
+
+func _prime_mirrors_on_entry() -> void:
+	_mirror_prime_remaining = _mirror_viewports.size()
+	_mirror_rr_idx = 0
+	_mirror_slot_accum = MIRROR_SLOT_INTERVAL
+	_mirror_env_sync_accum = 0.0
+	_sync_mirror_environments(true)
+
+
+func _is_mirror_in_cockpit_view(idx: int) -> bool:
+	if _cockpit_camera == null or idx < 0 or idx >= _mirror_quads.size():
+		return true
+	var q: MeshInstance3D = _mirror_quads[idx]
+	if not is_instance_valid(q):
+		return false
+	var qpos: Vector3 = q.global_position
+	if _cockpit_camera.is_position_in_frustum(qpos):
+		return true
+	var to_m: Vector3 = qpos - _cockpit_camera.global_position
+	if to_m.length_squared() < 0.0001:
+		return true
+	return (-_cockpit_camera.global_basis.z).dot(to_m.normalized()) > 0.35
 
 
 func _sync_mirror_cameras_interpolated() -> void:
-	if (not is_occupied and not is_passenger_occupied) or use_third_person or _mirror_cameras.is_empty():
+	if (not is_occupied and not is_passenger_occupied) or use_third_person:
 		return
-	for i: int in range(_mirror_cameras.size()):
-		if is_instance_valid(_mirror_cameras[i]) and is_instance_valid(_mirror_anchors[i]):
-			_mirror_cameras[i].global_transform = _mirror_anchors[i].get_global_transform_interpolated()
+	if _mirror_scheduled_idx < 0 or _mirror_scheduled_idx >= _mirror_cameras.size():
+		return
+	var cam: Camera3D = _mirror_cameras[_mirror_scheduled_idx]
+	var anc: Marker3D = _mirror_anchors[_mirror_scheduled_idx]
+	if is_instance_valid(cam) and is_instance_valid(anc):
+		cam.global_transform = anc.get_global_transform_interpolated()
 
 
-func _update_mirrors(_delta: float) -> void:
-	if _mirror_viewports.is_empty():
+func _update_mirrors(delta: float) -> void:
+	_mirror_scheduled_idx = -1
+	var count: int = _mirror_viewports.size()
+	if count == 0:
 		return
 	if (not is_occupied and not is_passenger_occupied) or use_third_person:
+		_mirror_prime_remaining = 0
 		for vp: SubViewport in _mirror_viewports:
 			if vp.render_target_update_mode != SubViewport.UPDATE_DISABLED:
 				vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		return
-	for vp_on: SubViewport in _mirror_viewports:
-		if vp_on.render_target_update_mode != SubViewport.UPDATE_ALWAYS:
-			vp_on.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+
+	_mirror_env_sync_accum += delta
+	if _mirror_env_sync_accum >= 0.25:
+		_mirror_env_sync_accum = 0.0
+		_sync_mirror_environments(false)
+
+	_mirror_slot_accum += delta
+	if _mirror_prime_remaining <= 0 and _mirror_slot_accum < MIRROR_SLOT_INTERVAL:
+		return
+
+	var selected: int = -1
+	if _mirror_prime_remaining > 0:
+		selected = _mirror_rr_idx % count
+		_mirror_rr_idx = (_mirror_rr_idx + 1) % count
+		_mirror_prime_remaining -= 1
+	else:
+		_mirror_slot_accum = fmod(_mirror_slot_accum, MIRROR_SLOT_INTERVAL)
+		for offset: int in range(count):
+			var cand: int = (_mirror_rr_idx + offset) % count
+			if _is_mirror_in_cockpit_view(cand):
+				selected = cand
+				_mirror_rr_idx = (cand + 1) % count
+				break
+
+	if selected < 0:
+		return
+
+	_mirror_viewports[selected].render_target_update_mode = SubViewport.UPDATE_ONCE
+	_mirror_scheduled_idx = selected
 	_sync_mirror_cameras_interpolated()
 
 
@@ -3815,6 +3967,7 @@ func _build_engine_steam_particles() -> void:
 	_steam_particles.emitting = false
 	_steam_particles.position = Vector3(0.0, 0.66, -1.62)
 	_steam_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_steam_particles.layers = 1 << 1 # Layer 2: excluded from mirror cameras
 	_steam_particles.visibility_aabb = AABB(Vector3(-2.0, -0.5, -2.0), Vector3(4.0, 5.0, 4.0))
 
 	var proc: ParticleProcessMaterial = ParticleProcessMaterial.new()
@@ -4059,6 +4212,7 @@ func _make_splash_emitter(node_name: String, col: Color, drop_radius: float) -> 
 	gp.emitting = false
 	gp.position = Vector3(0.0, 0.24, 0.0)
 	gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	gp.layers = 1 << 1 # Layer 2: excluded from mirror cameras
 	gp.visibility_aabb = AABB(Vector3(-3.0, -0.5, -3.5), Vector3(6.0, 3.5, 7.0))
 
 	var proc: ParticleProcessMaterial = ParticleProcessMaterial.new()
