@@ -78,6 +78,9 @@ func interact_prop(prop_id: String, _player: Node3D) -> void:
 				is_door_open = not is_door_open
 				AudioManager.play_sfx("door", -7.0, 1.02 if is_door_open else 0.88)
 		"bed":
+			var cm_bed: Node = get_tree().root.get_node_or_null("ConvoyNetManager")
+			if cm_bed != null and cm_bed.has_method("try_request_coop_sleep") and bool(cm_bed.call("try_request_coop_sleep", "motel", 0)):
+				return
 			GameState.reset_fatigue()
 			GameState.buzz_level = 0.0
 			GameState.buzz_changed.emit(0.0)

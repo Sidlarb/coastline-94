@@ -11,9 +11,14 @@ signal bump_detected(peer_id: int, impulse: Vector3)
 const CAR_SPEC_SCRIPT: Script = preload("res://scripts/vehicle/car_spec.gd")
 const WAGON_WEAR_SHADER: Shader = preload("res://resources/shaders/wagon_paint_wear.gdshader")
 
-const INTERP_TAU: float = 0.085
+const INTERP_DELAY_SEC: float = 0.095
+const MAX_EXTRAP_SEC: float = 0.14
+const SPAWN_GHOST_SEC: float = 3.0
+const TELEPORT_GHOST_SEC: float = 2.0
+const SAFE_CLEAR_DIST_XZ: float = 3.8
+const SAFE_CLEAR_DIST_Y: float = 2.4
 const SNAP_DISTANCE: float = 25.0
-const MAX_DEAD_RECKON_SEC: float = 0.25
+const MAX_SNAP_BUF: int = 12
 const BUMP_COOLDOWN_SEC: float = 0.25
 const MAX_BUMP_IMPULSE: float = 1400.0
 
@@ -39,6 +44,9 @@ var _target_horn: bool = false
 var _has_snapshot: bool = false
 var _last_seq: int = -1
 var _last_snapshot_time: float = 0.0
+var _snap_buf: Array[Dictionary] = []
+var _ghost_timer: float = SPAWN_GHOST_SEC
+var _is_ghosted: bool = true
 var _smoothed_steer: float = 0.0
 var _wheel_spin_angle: float = 0.0
 var _wheel_radius: float = 0.30
@@ -73,16 +81,21 @@ var _trunk_open_angle_x: float = -2.35
 
 
 func _ready() -> void:
-	sync_to_physics = true
-	collision_layer = 1
-	collision_mask = 1
+	# Update smoothly in _process (144 Hz) and stay ghosted on spawn so Jolt never explodes cars.
+	sync_to_physics = false
+	visible = false
+	collision_layer = 0
+	collision_mask = 0
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 
 	_build_collision_and_bump_area()
+	if _bump_area != null:
+		_bump_area.monitoring = false
 	_build_nametag()
 	_build_horn_audio()
 	_rebuild_visuals("wagon")
 	_apply_paint(_target_paint)
+	_set_ghost_mode(true)
 
 
 func _build_collision_and_bump_area() -> void:
@@ -191,9 +204,60 @@ func apply_snapshot(state: Dictionary, now_sec: float) -> void:
 		_target_paint = incoming_paint
 		_apply_paint(_target_paint)
 
+	var rot_q: Quaternion = Basis.from_euler(new_rot).get_rotation_quaternion().normalized()
 	if not _has_snapshot or global_position.distance_to(new_pos) > SNAP_DISTANCE:
-		global_transform = Transform3D(Basis.from_euler(new_rot), new_pos)
+		_snap_buf.clear()
+		_ghost_timer = SPAWN_GHOST_SEC if not _has_snapshot else TELEPORT_GHOST_SEC
+		_set_ghost_mode(true)
+		global_transform = Transform3D(Basis(rot_q), new_pos)
+		visible = true
 		_has_snapshot = true
+
+	_snap_buf.append({
+		"t": now_sec,
+		"pos": new_pos,
+		"vel": new_vel,
+		"rot_q": rot_q
+	})
+	while _snap_buf.size() > MAX_SNAP_BUF:
+		_snap_buf.pop_front()
+
+
+func trigger_ghost_grace(sec: float = 2.5) -> void:
+	_ghost_timer = maxf(_ghost_timer, sec)
+	_set_ghost_mode(true)
+
+
+func is_ghosted() -> bool:
+	return _is_ghosted
+
+
+func _set_ghost_mode(ghost: bool) -> void:
+	_is_ghosted = ghost
+	if ghost:
+		collision_layer = 0
+		collision_mask = 0
+		if _bump_area != null:
+			_bump_area.monitoring = false
+	else:
+		collision_layer = 1
+		collision_mask = 1
+		if _bump_area != null:
+			_bump_area.monitoring = true
+
+
+func _is_overlapping_any_local_car() -> bool:
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return false
+	for cn: Node in tree.get_nodes_in_group("player_vehicle"):
+		if cn is Node3D and is_instance_valid(cn):
+			var cp: Vector3 = (cn as Node3D).global_position
+			var dx: float = cp.x - global_position.x
+			var dz: float = cp.z - global_position.z
+			if (dx * dx + dz * dz) < (SAFE_CLEAR_DIST_XZ * SAFE_CLEAR_DIST_XZ) and absf(cp.y - global_position.y) < SAFE_CLEAR_DIST_Y:
+				return true
+	return false
 
 
 func get_target_world_position() -> Vector3:
@@ -212,22 +276,6 @@ func update_distance_label(local_ref_pos: Vector3) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if not _has_snapshot:
-		return
-	var now_sec: float = float(Time.get_ticks_msec()) * 0.001
-	var age: float = clampf(now_sec - _last_snapshot_time, 0.0, MAX_DEAD_RECKON_SEC)
-	var predicted_pos: Vector3 = _target_pos + _target_vel * age
-
-	if global_position.distance_to(predicted_pos) > SNAP_DISTANCE:
-		global_transform = Transform3D(Basis.from_euler(_target_rot), predicted_pos)
-	else:
-		var alpha: float = 1.0 - exp(-delta / INTERP_TAU)
-		var next_pos: Vector3 = global_position.lerp(predicted_pos, alpha)
-		var cur_q: Quaternion = global_basis.get_rotation_quaternion().normalized()
-		var tgt_q: Quaternion = Basis.from_euler(_target_rot).get_rotation_quaternion().normalized()
-		var next_q: Quaternion = cur_q.slerp(tgt_q, alpha).normalized()
-		global_transform = Transform3D(Basis(next_q), next_pos)
-
 	if _bump_cooldown > 0.0:
 		_bump_cooldown = maxf(0.0, _bump_cooldown - delta)
 
@@ -235,9 +283,81 @@ func _physics_process(delta: float) -> void:
 func _process(delta: float) -> void:
 	if _bump_cooldown > 0.0:
 		_bump_cooldown = maxf(0.0, _bump_cooldown - delta)
+	_update_interpolated_pose(delta)
 	_animate_hinges_and_wheels(delta)
 	_update_lights_and_steam(delta)
 	_update_horn_audio()
+
+
+func _update_interpolated_pose(delta: float) -> void:
+	if not _has_snapshot or _snap_buf.is_empty():
+		return
+	var now_sec: float = float(Time.get_ticks_msec()) * 0.001
+	var render_t: float = now_sec - INTERP_DELAY_SEC
+	var desired_pos: Vector3 = _target_pos
+	var desired_q: Quaternion = Basis.from_euler(_target_rot).get_rotation_quaternion().normalized()
+
+	var buf_cnt: int = _snap_buf.size()
+	var found_bracket: bool = false
+	if buf_cnt >= 2:
+		for i: int in range(buf_cnt - 1):
+			var s0: Dictionary = _snap_buf[i] as Dictionary
+			var s1: Dictionary = _snap_buf[i + 1] as Dictionary
+			var t0: float = float(s0["t"])
+			var t1: float = float(s1["t"])
+			if t0 <= render_t and render_t <= t1:
+				var dt: float = maxf(t1 - t0, 0.001)
+				var u: float = clampf((render_t - t0) / dt, 0.0, 1.0)
+				var p0: Vector3 = s0["pos"] as Vector3
+				var p1: Vector3 = s1["pos"] as Vector3
+				var v0: Vector3 = s0["vel"] as Vector3
+				var v1: Vector3 = s1["vel"] as Vector3
+				var q0: Quaternion = s0["rot_q"] as Quaternion
+				var q1: Quaternion = s1["rot_q"] as Quaternion
+				var u2: float = u * u
+				var u3: float = u2 * u
+				var h00: float = 2.0 * u3 - 3.0 * u2 + 1.0
+				var h10: float = u3 - 2.0 * u2 + u
+				var h01: float = -2.0 * u3 + 3.0 * u2
+				var h11: float = u3 - u2
+				var herm: Vector3 = p0 * h00 + v0 * (dt * h10) + p1 * h01 + v1 * (dt * h11)
+				var lin: Vector3 = p0.lerp(p1, u)
+				desired_pos = lin if herm.distance_to(lin) > 3.0 else herm
+				desired_q = q0.slerp(q1, u).normalized()
+				found_bracket = true
+				break
+
+	if not found_bracket:
+		var newest: Dictionary = _snap_buf[buf_cnt - 1] as Dictionary
+		var newest_t: float = float(newest["t"])
+		var newest_pos: Vector3 = newest["pos"] as Vector3
+		var newest_vel: Vector3 = newest["vel"] as Vector3
+		var newest_q: Quaternion = newest["rot_q"] as Quaternion
+		if render_t >= newest_t:
+			var extrap: float = clampf(render_t - newest_t, 0.0, MAX_EXTRAP_SEC)
+			desired_pos = newest_pos + newest_vel * (extrap * (1.0 - extrap * 2.2))
+			desired_q = newest_q
+		else:
+			var oldest: Dictionary = _snap_buf[0] as Dictionary
+			desired_pos = oldest["pos"] as Vector3
+			desired_q = oldest["rot_q"] as Quaternion
+
+	if global_position.distance_to(desired_pos) > SNAP_DISTANCE:
+		_ghost_timer = maxf(_ghost_timer, TELEPORT_GHOST_SEC)
+		_set_ghost_mode(true)
+		global_transform = Transform3D(Basis(desired_q), desired_pos)
+	else:
+		var blend: float = 1.0 - exp(-delta / 0.045)
+		var next_pos: Vector3 = global_position.lerp(desired_pos, blend)
+		var cur_q: Quaternion = global_basis.get_rotation_quaternion().normalized()
+		var next_q: Quaternion = cur_q.slerp(desired_q, blend).normalized()
+		global_transform = Transform3D(Basis(next_q), next_pos)
+
+	if _ghost_timer > 0.0:
+		_ghost_timer = maxf(0.0, _ghost_timer - delta)
+	var should_ghost: bool = (_ghost_timer > 0.0) or _is_overlapping_any_local_car()
+	if should_ghost != _is_ghosted:
+		_set_ghost_mode(should_ghost)
 
 
 func _animate_hinges_and_wheels(delta: float) -> void:
@@ -335,6 +455,8 @@ func _update_horn_audio() -> void:
 
 
 func _on_bump_body_entered(body: Node) -> void:
+	if _is_ghosted or _ghost_timer > 0.0 or collision_layer == 0:
+		return
 	if _bump_cooldown > 0.0:
 		return
 	if not (body is RigidBody3D) or not body.is_in_group("player_vehicle"):

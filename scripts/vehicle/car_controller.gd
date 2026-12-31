@@ -2165,6 +2165,9 @@ func trigger_car_nap() -> bool:
 	if GameState.fatigue_level < 0.25:
 		GameState.show_toast("Not tired enough to nap in the seat.")
 		return false
+	var cm_nap: Node = get_tree().root.get_node_or_null("ConvoyNetManager")
+	if cm_nap != null and cm_nap.has_method("try_request_coop_sleep") and bool(cm_nap.call("try_request_coop_sleep", "car_nap", 0)):
+		return true
 	var atm: AtmosphereController = get_tree().get_first_node_in_group("atmosphere_controller") as AtmosphereController
 	if atm != null and atm.has_method("advance_hours"):
 		atm.advance_hours(2.5)

@@ -14,6 +14,9 @@ func get_interaction_prompt() -> String:
 
 
 func interact(_player: Node3D) -> void:
+	var cm_door: Node = get_tree().root.get_node_or_null("ConvoyNetManager")
+	if cm_door != null and cm_door.has_method("try_request_coop_sleep") and bool(cm_door.call("try_request_coop_sleep", "motel", rest_cost)):
+		return
 	if not GameState.spend_money(rest_cost):
 		GameState.show_toast("Not enough cash! ($%d needed)" % rest_cost)
 		return

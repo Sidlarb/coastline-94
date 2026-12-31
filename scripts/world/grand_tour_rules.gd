@@ -277,6 +277,28 @@ func get_display_scale() -> float:
 	return float(_expedition_def.get("display_scale", 1.0))
 
 
+func get_route_checksum() -> int:
+	var canon_id: String = expedition_id
+	if canon_id == "safranbolu_bartin":
+		canon_id = "timber_ridge_highway"
+	var cnt: int = get_chunk_count()
+	if cnt <= 0:
+		return hash("%s|%d|0" % [canon_id, world_seed])
+	var sample_indices: Array[int] = [0, cnt / 2, cnt - 1]
+	var parts: Array[String] = [canon_id, str(world_seed), str(cnt)]
+	for si: int in sample_indices:
+		var ch: Dictionary = get_chunk(si)
+		if ch.has("end_pos"):
+			var ep: Vector3 = ch["end_pos"] as Vector3
+			parts.append("%d:%d:%d:%d" % [
+				si,
+				int(round(ep.x * 10.0)),
+				int(round(ep.y * 10.0)),
+				int(round(ep.z * 10.0))
+			])
+	return hash("|".join(parts))
+
+
 func get_leg_info_at_chunk(ci: int) -> Dictionary:
 	if not is_expedition_mode():
 		return {

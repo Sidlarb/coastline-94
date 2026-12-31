@@ -19,6 +19,8 @@ const MAX_PLAYERS: int = 4
 const SEND_INTERVAL_MOVING: float = 0.05   # 20 Hz
 const SEND_INTERVAL_IDLE: float = 0.25     # 4 Hz
 const WORLD_SYNC_INTERVAL: float = 5.0
+const PING_INTERVAL: float = 1.5
+const SLEEP_VOTE_TIMEOUT: float = 25.0
 const HUD_REFRESH_INTERVAL: float = 0.25
 const MAX_BUMP_IMPULSE: float = 1400.0
 const MAX_BUMP_DELTA_V: float = 2.6
@@ -30,11 +32,27 @@ var _last_port: int = DEFAULT_PORT
 var _seq: int = 0
 var _send_accum: float = 0.0
 var _world_sync_accum: float = 0.0
+var _ping_accum: float = 0.0
 var _hud_accum: float = 0.0
 var _last_sync_tod: float = -999.0
 var _last_sync_weather: String = ""
 var _last_local_pos: Vector3 = Vector3.ZERO
 var _joining_in_progress: bool = false
+var _pending_safe_join_sep: bool = false
+var _join_sep_done: bool = false
+var _route_mismatch_warned: bool = false
+var _measured_rtt_ms: int = 0
+var _peer_rtts: Dictionary = {} # peer_id (int) -> int ms
+
+var _sleep_vote_active: bool = false
+var _sleep_vote_kind: String = "" # "motel" or "car_nap"
+var _sleep_vote_cost: int = 0
+var _sleep_vote_requester_id: int = 0
+var _sleep_vote_requester_name: String = ""
+var _sleep_vote_approvals: Dictionary = {} # peer_id (int) -> true
+var _sleep_vote_timer: float = 0.0
+var _sleep_banner: PanelContainer = null
+var _sleep_banner_lbl: Label = null
 
 var _steam_initialized: bool = false
 var _steam_running: bool = false
@@ -447,6 +465,12 @@ func join_convoy(player_name: String, address: String, port: int = DEFAULT_PORT)
 func disconnect_convoy() -> void:
 	var was_active: bool = is_online()
 	_joining_in_progress = false
+	_pending_safe_join_sep = false
+	_join_sep_done = false
+	_route_mismatch_warned = false
+	_measured_rtt_ms = 0
+	_peer_rtts.clear()
+	_clear_sleep_vote_local()
 	_steam_pending_action = ""
 	_steam_pending_lobby_id = 0
 	var old_lobby: int = _steam_lobby_id
@@ -490,7 +514,7 @@ func get_status_summary() -> Dictionary:
 		var rtt_sum: int = 0
 		var rtt_count: int = 0
 		if not host_flag:
-			var host_rtt: int = int(_transport.call("get_peer_rtt_ms", 1))
+			var host_rtt: int = _measured_rtt_ms if _measured_rtt_ms > 0 else int(_transport.call("get_peer_rtt_ms", 1))
 			if host_rtt > 0:
 				avg_rtt = host_rtt
 		for pid_var: Variant in _peer_names.keys():
@@ -503,7 +527,9 @@ func get_status_summary() -> Dictionary:
 				on_foot = bool(st.get("on_foot", false))
 				var ref_target: Vector3 = (st.get("player_pos", st.get("pos", local_ref)) as Vector3) if on_foot else (st.get("pos", local_ref) as Vector3)
 				dist_m = int(round(local_ref.distance_to(ref_target)))
-			var prtt: int = int(_transport.call("get_peer_rtt_ms", pid))
+			var prtt: int = int(_peer_rtts.get(pid, 0))
+			if prtt <= 0:
+				prtt = int(_transport.call("get_peer_rtt_ms", pid))
 			if host_flag and prtt > 0:
 				rtt_sum += prtt
 				rtt_count += 1
@@ -608,6 +634,9 @@ func on_world_ready(world_node: Node) -> void:
 			if _last_peer_states.has(pid):
 				_apply_state_to_proxies(pid, _last_peer_states[pid] as Dictionary)
 		_set_world_traffic_suppressed(true)
+		if _pending_safe_join_sep and not is_host():
+			_pending_safe_join_sep = false
+			call_deferred("_apply_safe_join_separation", _last_local_pos)
 	else:
 		_set_world_traffic_suppressed(false)
 	_refresh_hud_pill()
@@ -692,12 +721,44 @@ func _process(delta: float) -> void:
 			if _world_sync_accum >= WORLD_SYNC_INTERVAL or tod_changed or w_changed:
 				_world_sync_accum = 0.0
 				_broadcast_world_sync(0)
+		elif not _joining_in_progress:
+			_ping_accum += delta
+			if _ping_accum >= PING_INTERVAL:
+				_ping_accum = 0.0
+				rx_ping.rpc_id(1, Time.get_ticks_msec())
+
+	if _sleep_vote_active:
+		_sleep_vote_timer -= delta
+		if is_host() and _sleep_vote_timer <= 0.0:
+			_broadcast_sleep_cancel("Sleep request timed out.")
+		else:
+			_refresh_sleep_banner()
 
 	_hud_accum += delta
 	if _hud_accum >= HUD_REFRESH_INTERVAL:
 		_hud_accum = 0.0
 		_refresh_distance_labels()
 		_refresh_hud_pill()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not _sleep_vote_active or not is_online():
+		return
+	if GameState.is_map_editor_active or get_tree().paused:
+		return
+	if get_viewport() != null and get_viewport().gui_get_focus_owner() != null:
+		return
+	if not (event is InputEventKey):
+		return
+	var ke: InputEventKey = event as InputEventKey
+	if not ke.pressed or ke.echo:
+		return
+	if ke.keycode == KEY_Y:
+		_submit_local_sleep_approval()
+		get_viewport().set_input_as_handled()
+	elif ke.keycode == KEY_BACKSPACE:
+		_cancel_local_sleep_vote()
+		get_viewport().set_input_as_handled()
 
 
 @rpc("any_peer", "call_remote", "unreliable_ordered")
@@ -731,24 +792,123 @@ func rx_state_packet(sender_id: int, raw: PackedByteArray) -> void:
 				_transport.call("record_tx", raw.size())
 
 
+func _canonical_expedition_id(raw_id: String) -> String:
+	return "timber_ridge_highway" if raw_id == "safranbolu_bartin" else raw_id
+
+
+func _get_local_route_checksum() -> int:
+	var world: Node = _get_current_world()
+	if world != null:
+		var rules: Variant = world.get("peninsula")
+		if rules != null and rules.has_method("get_route_checksum"):
+			return int(rules.call("get_route_checksum"))
+	return 0
+
+
+func _apply_safe_join_separation(host_pos: Vector3) -> void:
+	var car: RigidBody3D = GameState.get_active_vehicle() as RigidBody3D
+	if not is_instance_valid(car):
+		return
+	for pid_var: Variant in _car_proxies.keys():
+		var cp: Node3D = _car_proxies[pid_var] as Node3D
+		if is_instance_valid(cp) and cp.has_method("trigger_ghost_grace"):
+			cp.call("trigger_ghost_grace", 3.0)
+	if host_pos.distance_to(car.global_position) > 5.5:
+		return
+	var right_dir: Vector3 = car.global_basis.x
+	right_dir.y = 0.0
+	if right_dir.length_squared() < 0.001:
+		right_dir = Vector3(1.0, 0.0, 0.0)
+	right_dir = right_dir.normalized()
+	var back_dir: Vector3 = car.global_basis.z
+	back_dir.y = 0.0
+	if back_dir.length_squared() < 0.001:
+		back_dir = Vector3(0.0, 0.0, 1.0)
+	back_dir = back_dir.normalized()
+	var target_pos: Vector3 = host_pos + right_dir * 5.0 + back_dir * 6.5
+	var world: Node = _get_current_world()
+	if world != null:
+		var rules: Variant = world.get("peninsula")
+		if rules != null and rules.has_method("sample_terrain_y"):
+			var gy: float = float(rules.call("sample_terrain_y", target_pos.x, target_pos.z))
+			target_pos.y = maxf(gy + 0.55, host_pos.y + 0.35)
+		else:
+			target_pos.y = host_pos.y + 0.45
+		if world.has_method("force_stream_around"):
+			world.call("force_stream_around", target_pos)
+	else:
+		target_pos.y = host_pos.y + 0.45
+	var yaw: float = car.global_rotation.y
+	car.global_transform = Transform3D(Basis(Vector3.UP, yaw), target_pos)
+	car.linear_velocity = Vector3.ZERO
+	car.angular_velocity = Vector3.ZERO
+	car.sleeping = false
+	car.reset_physics_interpolation()
+	_join_sep_done = true
+
+
+@rpc("any_peer", "call_remote", "unreliable")
+func rx_ping(sent_msec: int) -> void:
+	if not is_host() or not is_online():
+		return
+	var sender: int = multiplayer.get_remote_sender_id()
+	if sender > 0:
+		rx_pong.rpc_id(sender, sent_msec)
+
+
+@rpc("authority", "call_remote", "unreliable")
+func rx_pong(sent_msec: int) -> void:
+	if is_host() or not is_online():
+		return
+	var sample_ms: int = clampi(Time.get_ticks_msec() - sent_msec, 1, 2000)
+	if _measured_rtt_ms <= 0:
+		_measured_rtt_ms = sample_ms
+	else:
+		_measured_rtt_ms = int(round(lerpf(float(_measured_rtt_ms), float(sample_ms), 0.35)))
+	rx_peer_rtt.rpc_id(1, _measured_rtt_ms)
+
+
+@rpc("any_peer", "call_remote", "unreliable")
+func rx_peer_rtt(rtt_ms: int) -> void:
+	if not is_host() or not is_online():
+		return
+	var sender: int = multiplayer.get_remote_sender_id()
+	if sender > 0:
+		_peer_rtts[sender] = clampi(rtt_ms, 1, 2000)
+
+
 @rpc("authority", "call_remote", "reliable")
-func rx_world_sync(expedition_id: String, world_seed: int, time_of_day: float, weather_mode: String, _host_pos: Vector3) -> void:
+func rx_world_sync(expedition_id: String, world_seed: int, time_of_day: float, weather_mode: String, host_pos: Vector3, route_checksum: int = 0) -> void:
 	if is_host():
 		return
+	var canon_exp_id: String = _canonical_expedition_id(expedition_id)
 	var world: Node = _get_current_world()
-	var cur_exp_id: String = GameState.expedition_id
+	var cur_exp_id: String = _canonical_expedition_id(GameState.expedition_id)
 	var cur_seed: int = GameState.world_seed
 	if world != null:
 		var rules: Variant = world.get("peninsula")
 		if rules != null:
-			cur_exp_id = str(rules.get("expedition_id"))
+			cur_exp_id = _canonical_expedition_id(str(rules.get("expedition_id")))
 			cur_seed = int(rules.get("world_seed"))
 
-	if cur_exp_id != expedition_id or cur_seed != world_seed:
+	if cur_exp_id != canon_exp_id or cur_seed != world_seed:
 		GameState.time_of_day = time_of_day
 		GameState.weather_mode = weather_mode
-		GameState.start_expedition(expedition_id, world_seed)
+		_last_local_pos = host_pos
+		_pending_safe_join_sep = true
+		_join_sep_done = false
+		_route_mismatch_warned = false
+		GameState.start_expedition(canon_exp_id, world_seed)
 		return
+
+	var local_checksum: int = _get_local_route_checksum()
+	if route_checksum != 0 and local_checksum != 0 and route_checksum != local_checksum and not _route_mismatch_warned:
+		_route_mismatch_warned = true
+		GameState.show_toast("Route geometry mismatch with host! Both players must be on the same git version.")
+
+	if not _join_sep_done:
+		_join_sep_done = true
+		_apply_safe_join_separation(host_pos)
 
 	GameState.time_of_day = time_of_day
 	GameState.weather_mode = weather_mode
@@ -842,8 +1002,14 @@ func _on_peer_connected(peer_id: int) -> void:
 func _on_peer_disconnected(peer_id: int) -> void:
 	var old_name: String = str(_peer_names.get(peer_id, "Driver"))
 	_peer_names.erase(peer_id)
+	_peer_rtts.erase(peer_id)
 	_last_peer_states.erase(peer_id)
 	_remove_peer_proxies(peer_id)
+	if _sleep_vote_active:
+		if is_host():
+			_broadcast_sleep_cancel("%s left — sleep cancelled." % old_name)
+		else:
+			_clear_sleep_vote_local()
 	if is_online():
 		GameState.show_toast("%s left the convoy." % old_name)
 	_refresh_hud_pill()
@@ -876,13 +1042,14 @@ func _on_server_disconnected() -> void:
 
 
 func _broadcast_world_sync(target_peer_id: int) -> void:
-	var exp_id: String = GameState.expedition_id
+	var exp_id: String = _canonical_expedition_id(GameState.expedition_id)
 	var seed_val: int = GameState.world_seed
+	var route_checksum: int = _get_local_route_checksum()
 	var world: Node = _get_current_world()
 	if world != null:
 		var rules: Variant = world.get("peninsula")
 		if rules != null:
-			exp_id = str(rules.get("expedition_id"))
+			exp_id = _canonical_expedition_id(str(rules.get("expedition_id")))
 			seed_val = int(rules.get("world_seed"))
 	var tod: float = GameState.time_of_day
 	var weather: String = GameState.weather_mode
@@ -891,9 +1058,230 @@ func _broadcast_world_sync(target_peer_id: int) -> void:
 	_last_sync_weather = weather
 
 	if target_peer_id > 0:
-		rx_world_sync.rpc_id(target_peer_id, exp_id, seed_val, tod, weather, host_pos)
+		rx_world_sync.rpc_id(target_peer_id, exp_id, seed_val, tod, weather, host_pos, route_checksum)
 	else:
-		rx_world_sync.rpc(exp_id, seed_val, tod, weather, host_pos)
+		rx_world_sync.rpc(exp_id, seed_val, tod, weather, host_pos, route_checksum)
+
+
+func is_local_player_stopped() -> bool:
+	if GameState.is_driving:
+		var car: RigidBody3D = GameState.get_active_vehicle() as RigidBody3D
+		if is_instance_valid(car) and car.linear_velocity.length() * 3.6 > 3.5:
+			return false
+		return true
+	var player: Node = get_tree().get_first_node_in_group("player")
+	if player is CharacterBody3D:
+		var hv: Vector3 = (player as CharacterBody3D).velocity
+		if Vector2(hv.x, hv.z).length() > 2.0:
+			return false
+	var parked_car: RigidBody3D = GameState.get_active_vehicle() as RigidBody3D
+	if is_instance_valid(parked_car) and parked_car.linear_velocity.length() * 3.6 > 3.5:
+		return false
+	return true
+
+
+func try_request_coop_sleep(sleep_kind: String, cost: int = 0) -> bool:
+	if not is_online() or multiplayer == null or multiplayer.get_peers().is_empty():
+		return false
+	if not is_local_player_stopped():
+		GameState.show_toast("Pull over and stop completely before requesting sleep!")
+		return true
+	if cost > 0 and GameState.money < cost:
+		GameState.show_toast("Not enough cash! ($%d needed)" % cost)
+		return true
+	var my_id: int = multiplayer.get_unique_id()
+	if _sleep_vote_active:
+		if not _sleep_vote_approvals.has(my_id):
+			_submit_local_sleep_approval()
+		else:
+			GameState.show_toast("Waiting for friend(s) to approve sleep (%d/%d)..." % [_sleep_vote_approvals.size(), 1 + multiplayer.get_peers().size()])
+		return true
+
+	if is_host():
+		_start_sleep_vote_as_host(my_id, _local_player_name, sleep_kind, cost)
+	else:
+		rx_sleep_propose.rpc_id(1, my_id, _local_player_name, sleep_kind, cost)
+	return true
+
+
+func _start_sleep_vote_as_host(requester_id: int, requester_name: String, sleep_kind: String, cost: int) -> void:
+	_sleep_vote_active = true
+	_sleep_vote_kind = sleep_kind
+	_sleep_vote_cost = cost
+	_sleep_vote_requester_id = requester_id
+	_sleep_vote_requester_name = _sanitize_name(requester_name)
+	_sleep_vote_approvals.clear()
+	_sleep_vote_approvals[requester_id] = true
+	_sleep_vote_timer = SLEEP_VOTE_TIMEOUT
+	for pid: int in multiplayer.get_peers():
+		rx_sleep_propose.rpc_id(pid, requester_id, _sleep_vote_requester_name, sleep_kind, cost)
+	_refresh_sleep_banner()
+	_check_sleep_vote_complete()
+
+
+func _submit_local_sleep_approval() -> void:
+	if not _sleep_vote_active or not is_online():
+		return
+	var my_id: int = multiplayer.get_unique_id()
+	if _sleep_vote_approvals.has(my_id):
+		return
+	if not is_local_player_stopped():
+		GameState.show_toast("Stop your car first to approve sleep!")
+		return
+	_sleep_vote_approvals[my_id] = true
+	if is_host():
+		for pid: int in multiplayer.get_peers():
+			rx_sleep_vote.rpc_id(pid, my_id, true)
+		_refresh_sleep_banner()
+		_check_sleep_vote_complete()
+	else:
+		rx_sleep_vote.rpc_id(1, my_id, true)
+		_refresh_sleep_banner()
+
+
+func _cancel_local_sleep_vote() -> void:
+	if not _sleep_vote_active or not is_online():
+		return
+	if is_host():
+		_broadcast_sleep_cancel("%s declined sleep." % _local_player_name)
+	else:
+		rx_sleep_vote.rpc_id(1, multiplayer.get_unique_id(), false)
+
+
+func _broadcast_sleep_cancel(reason: String) -> void:
+	_clear_sleep_vote_local()
+	if is_online():
+		for pid: int in multiplayer.get_peers():
+			rx_sleep_cancel.rpc_id(pid, reason)
+	GameState.show_toast(reason)
+
+
+func _clear_sleep_vote_local() -> void:
+	_sleep_vote_active = false
+	_sleep_vote_kind = ""
+	_sleep_vote_cost = 0
+	_sleep_vote_requester_id = 0
+	_sleep_vote_requester_name = ""
+	_sleep_vote_approvals.clear()
+	_sleep_vote_timer = 0.0
+	if _sleep_banner != null:
+		_sleep_banner.visible = false
+
+
+func _check_sleep_vote_complete() -> void:
+	if not is_host() or not _sleep_vote_active:
+		return
+	var needed: int = 1 + multiplayer.get_peers().size()
+	if _sleep_vote_approvals.size() < needed:
+		return
+	var kind: String = _sleep_vote_kind
+	var cost: int = _sleep_vote_cost
+	var payer_id: int = _sleep_vote_requester_id
+	var target_tod: float = 7.5 if kind == "motel" else fposmod(GameState.time_of_day + 2.5, 24.0)
+	var new_weather: String = GameState.weather_mode
+	if kind == "motel":
+		var morning_pool: Array[String] = ["sunny", "sunny", "mist"]
+		new_weather = morning_pool[randi() % morning_pool.size()]
+	_clear_sleep_vote_local()
+	for pid: int in multiplayer.get_peers():
+		rx_sleep_execute.rpc_id(pid, kind, target_tod, new_weather, cost, payer_id)
+	_apply_sleep_execution(kind, target_tod, new_weather, cost, payer_id)
+
+
+func _apply_sleep_execution(sleep_kind: String, target_tod: float, new_weather: String, cost: int, payer_id: int) -> void:
+	if multiplayer != null and payer_id == multiplayer.get_unique_id() and cost > 0:
+		GameState.spend_money(cost)
+	GameState.time_of_day = target_tod
+	GameState.weather_mode = new_weather
+	_last_sync_tod = target_tod
+	_last_sync_weather = new_weather
+	var atm: Node = get_tree().get_first_node_in_group("atmosphere_controller")
+	if atm != null and atm.has_method("set_time_and_weather"):
+		atm.call("set_time_and_weather", target_tod, new_weather)
+	if sleep_kind == "motel":
+		GameState.reset_fatigue()
+		GameState.buzz_level = 0.0
+		GameState.buzz_changed.emit(0.0)
+		GameState.request_nap_fade(1.1)
+		AudioManager.play_sfx("box_drop", -12.0, 0.68)
+		GameState.save_game()
+		GameState.show_toast("All drivers rested! A fresh morning begins (07:30).")
+	else:
+		GameState.fatigue_level = maxf(0.35, GameState.fatigue_level - 0.45)
+		GameState.fatigue_changed.emit(GameState.fatigue_level)
+		GameState.reduce_buzz(0.35)
+		GameState.request_nap_fade(0.95)
+		AudioManager.play_sfx("box_drop", -12.0, 0.72)
+		GameState.show_toast("Convoy seat nap complete (+2.5h).")
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func rx_sleep_propose(requester_id: int, requester_name: String, sleep_kind: String, cost: int) -> void:
+	if not is_online():
+		return
+	var sender: int = multiplayer.get_remote_sender_id()
+	if is_host():
+		if _sleep_vote_active:
+			return
+		var actual_name: String = str(_peer_names.get(sender, requester_name))
+		_start_sleep_vote_as_host(sender, actual_name, sleep_kind, cost)
+	elif sender == 1:
+		_sleep_vote_active = true
+		_sleep_vote_kind = sleep_kind
+		_sleep_vote_cost = cost
+		_sleep_vote_requester_id = requester_id
+		_sleep_vote_requester_name = _sanitize_name(requester_name)
+		_sleep_vote_approvals.clear()
+		_sleep_vote_approvals[requester_id] = true
+		_sleep_vote_timer = SLEEP_VOTE_TIMEOUT
+		_refresh_sleep_banner()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func rx_sleep_vote(voter_id: int, approved: bool) -> void:
+	if not is_online() or not _sleep_vote_active:
+		return
+	var sender: int = multiplayer.get_remote_sender_id()
+	if is_host():
+		if not approved:
+			var dname: String = str(_peer_names.get(sender, "Driver"))
+			_broadcast_sleep_cancel("%s declined sleep." % dname)
+			return
+		_sleep_vote_approvals[sender] = true
+		for pid: int in multiplayer.get_peers():
+			if pid != sender:
+				rx_sleep_vote.rpc_id(pid, sender, true)
+		_refresh_sleep_banner()
+		_check_sleep_vote_complete()
+	elif sender == 1 and approved:
+		_sleep_vote_approvals[voter_id] = true
+		_refresh_sleep_banner()
+
+
+@rpc("authority", "call_remote", "reliable")
+func rx_sleep_cancel(reason: String) -> void:
+	if is_host():
+		return
+	_clear_sleep_vote_local()
+	GameState.show_toast(reason)
+
+
+@rpc("authority", "call_remote", "reliable")
+func rx_sleep_execute(sleep_kind: String, target_tod: float, new_weather: String, cost: int, payer_id: int) -> void:
+	if is_host():
+		return
+	_clear_sleep_vote_local()
+	_apply_sleep_execution(sleep_kind, target_tod, new_weather, cost, payer_id)
+
+
+func get_sleep_vote_state() -> Dictionary:
+	return {
+		"active": _sleep_vote_active,
+		"kind": _sleep_vote_kind,
+		"requester_name": _sleep_vote_requester_name,
+		"approvals": _sleep_vote_approvals.size(),
+		"needed": (1 + multiplayer.get_peers().size()) if (is_online() and multiplayer != null) else 1
+	}
 
 
 func _build_local_state_dict() -> Dictionary:
@@ -1138,8 +1526,8 @@ func _build_hud_pill() -> void:
 	_hud_panel.anchor_bottom = 0.0
 	_hud_panel.offset_left = -336.0
 	_hud_panel.offset_right = -16.0
-	_hud_panel.offset_top = 14.0
-	_hud_panel.offset_bottom = 68.0
+	_hud_panel.offset_top = 48.0
+	_hud_panel.offset_bottom = 102.0
 	_hud_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hud_panel.visible = false
 
@@ -1170,6 +1558,54 @@ func _build_hud_pill() -> void:
 	_hud_peers_lbl.add_theme_font_size_override("font_size", 11)
 	_hud_peers_lbl.add_theme_color_override("font_color", Color(0.84, 0.88, 0.92, 0.92))
 	vbox.add_child(_hud_peers_lbl)
+
+	# Top-center co-op sleep consensus banner
+	_sleep_banner = PanelContainer.new()
+	_sleep_banner.name = "SleepConsensusBanner"
+	_sleep_banner.anchor_left = 0.5
+	_sleep_banner.anchor_right = 0.5
+	_sleep_banner.anchor_top = 0.0
+	_sleep_banner.anchor_bottom = 0.0
+	_sleep_banner.offset_left = -270.0
+	_sleep_banner.offset_right = 270.0
+	_sleep_banner.offset_top = 56.0
+	_sleep_banner.offset_bottom = 98.0
+	_sleep_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sleep_banner.visible = false
+	var s_style: StyleBoxFlat = StyleBoxFlat.new()
+	s_style.bg_color = Color(0.10, 0.12, 0.17, 0.92)
+	s_style.border_color = Color(0.98, 0.78, 0.36, 0.92)
+	s_style.set_border_width_all(2)
+	s_style.set_corner_radius_all(8)
+	s_style.content_margin_left = 14.0
+	s_style.content_margin_right = 14.0
+	s_style.content_margin_top = 8.0
+	s_style.content_margin_bottom = 8.0
+	_sleep_banner.add_theme_stylebox_override("panel", s_style)
+	_hud_layer.add_child(_sleep_banner)
+
+	_sleep_banner_lbl = Label.new()
+	_sleep_banner_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_sleep_banner_lbl.add_theme_font_size_override("font_size", 13)
+	_sleep_banner_lbl.add_theme_color_override("font_color", Color(1.0, 0.92, 0.72))
+	_sleep_banner.add_child(_sleep_banner_lbl)
+
+
+func _refresh_sleep_banner() -> void:
+	if _sleep_banner == null or _sleep_banner_lbl == null:
+		return
+	if not _sleep_vote_active or not is_online():
+		_sleep_banner.visible = false
+		return
+	_sleep_banner.visible = true
+	var kind_lbl: String = "Motel Rest" if _sleep_vote_kind == "motel" else "Car Seat Nap"
+	var needed: int = 1 + multiplayer.get_peers().size()
+	var got: int = _sleep_vote_approvals.size()
+	var my_id: int = multiplayer.get_unique_id()
+	if _sleep_vote_approvals.has(my_id):
+		_sleep_banner_lbl.text = "%s (%d/%d) — Waiting for friend... [Backspace] Cancel" % [kind_lbl, got, needed]
+	else:
+		_sleep_banner_lbl.text = "%s wants to sleep (%s, %d/%d) — Stop & press [Y] Approve • [Backspace] Decline" % [_sleep_vote_requester_name, kind_lbl, got, needed]
 
 
 func _refresh_hud_pill() -> void:

@@ -5,7 +5,7 @@ extends Node3D
 ## Visible ONLY when that peer's on_foot flag is true (while their RemoteCarProxy stays parked).
 
 const NPC_MODEL_PATH: String = "res://assets/models/npc_mechanic.glb"
-const INTERP_TAU: float = 0.085
+const INTERP_TAU: float = 0.075
 const SNAP_DISTANCE: float = 25.0
 
 var peer_id: int = 0

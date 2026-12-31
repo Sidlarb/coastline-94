@@ -27,6 +27,11 @@ var _nap_fade_t: float = 0.0
 var _nap_fade_dur: float = 0.85
 var _drowsy_toast_cd: float = 0.0
 var _eyelid_closure: float = 0.0
+var _perf_pill: PanelContainer = null
+var _perf_label: Label = null
+var _perf_pill_enabled: bool = true
+var _perf_accum: float = 0.0
+var _smoothed_frame_ms: float = 6.9
 
 @onready var _crosshair: ColorRect = $Crosshair
 @onready var _prompt_panel: PanelContainer = $PromptPanel
@@ -160,9 +165,73 @@ func _ready() -> void:
 
 	_update_driving_state(GameState.is_driving)
 	_update_atmosphere(GameState.format_clock(), GameState.get_weather_label(), "Aegean Coast" if _is_grand_tour else "Cove Coast")
+	_build_perf_pill()
+
+
+func _build_perf_pill() -> void:
+	_perf_pill = PanelContainer.new()
+	_perf_pill.name = "PerfPill"
+	_perf_pill.anchor_left = 1.0
+	_perf_pill.anchor_right = 1.0
+	_perf_pill.anchor_top = 0.0
+	_perf_pill.anchor_bottom = 0.0
+	_perf_pill.offset_left = -260.0
+	_perf_pill.offset_right = -16.0
+	_perf_pill.offset_top = 14.0
+	_perf_pill.offset_bottom = 42.0
+	_perf_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var ps: StyleBoxFlat = StyleBoxFlat.new()
+	ps.bg_color = Color(0.07, 0.09, 0.12, 0.78)
+	ps.border_color = Color(0.62, 0.72, 0.78, 0.42)
+	ps.set_border_width_all(1)
+	ps.set_corner_radius_all(6)
+	ps.content_margin_left = 10.0
+	ps.content_margin_right = 10.0
+	ps.content_margin_top = 4.0
+	ps.content_margin_bottom = 4.0
+	_perf_pill.add_theme_stylebox_override("panel", ps)
+	add_child(_perf_pill)
+
+	_perf_label = Label.new()
+	_perf_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_perf_label.add_theme_font_size_override("font_size", 12)
+	_perf_label.add_theme_color_override("font_color", Color(0.72, 0.96, 0.76))
+	_perf_label.text = "FPS --"
+	_perf_pill.add_child(_perf_label)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var ke: InputEventKey = event as InputEventKey
+		if ke.pressed and not ke.echo and ke.keycode == KEY_F3:
+			_perf_pill_enabled = not _perf_pill_enabled
+			if _perf_pill != null:
+				_perf_pill.visible = _perf_pill_enabled and not GameState.is_map_editor_active
+			get_viewport().set_input_as_handled()
 
 
 func _process(delta: float) -> void:
+	_smoothed_frame_ms = lerpf(_smoothed_frame_ms, delta * 1000.0, clampf(delta * 4.0, 0.0, 1.0))
+	if _perf_pill != null:
+		_perf_pill.visible = _perf_pill_enabled and not GameState.is_map_editor_active
+	if _perf_pill_enabled and _perf_label != null and not GameState.is_map_editor_active:
+		_perf_accum += delta
+		if _perf_accum >= 0.25:
+			_perf_accum = 0.0
+			var fps: int = Engine.get_frames_per_second()
+			var txt: String = "%d FPS • %.1f ms" % [fps, _smoothed_frame_ms]
+			var cm: Node = get_tree().root.get_node_or_null("ConvoyNetManager")
+			if cm != null and cm.has_method("is_online") and bool(cm.call("is_online")):
+				var st: Dictionary = cm.call("get_status_summary") as Dictionary
+				var rtt: int = int(st.get("rtt_ms", 0))
+				txt += (" • Ping %d ms" % rtt) if rtt > 0 else " • Ping --"
+			_perf_label.text = txt
+			if fps >= 60:
+				_perf_label.add_theme_color_override("font_color", Color(0.72, 0.96, 0.76))
+			elif fps >= 30:
+				_perf_label.add_theme_color_override("font_color", Color(0.98, 0.80, 0.42))
+			else:
+				_perf_label.add_theme_color_override("font_color", Color(0.98, 0.48, 0.42))
 	if Input.is_action_just_pressed("toggle_map") and _paper_map != null:
 		_paper_map.toggle_visible()
 	if _toast_timer > 0.0:

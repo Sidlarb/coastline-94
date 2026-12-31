@@ -328,6 +328,13 @@ func _ready() -> void:
 	_build_sky_clouds()
 	_build_horizon_backdrop()
 
+	# Pre-generate full finite expedition centerline so Host & Client always sample identical terrain
+	# across distant switchbacks (zero meshes built, < 5 ms).
+	if peninsula.is_expedition_mode() and not GameState._is_audit_mode():
+		var fin_ci: int = peninsula.get_finish_chunk_index()
+		if fin_ci >= 0:
+			peninsula.ensure_generated_through(fin_ci)
+
 	# Synchronously build initial highway vista (chunks 0..4 ~ 1.8 km)
 	peninsula.ensure_generated_through(LOOKAHEAD_CHUNKS)
 	for ci: int in range(5):
