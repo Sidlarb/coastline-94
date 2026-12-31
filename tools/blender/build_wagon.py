@@ -677,8 +677,17 @@ def build_wagon_body(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
     mb.add_box((0.0, 0.44, 1.010), (0.05, 0.05, 0.036), "Mat_Dark")
     mb.add_box((0.0, 0.48, 0.960), (0.17, 0.036, 0.052), "Mat_Dark", bevel_width=0.005)
 
-    # --- LOWERED RETRO 90s INTERIOR (fits sleek cabin cleanly) ---
-    mb.add_box((0.0, 0.70, 0.48), (1.42, 0.34, 0.22), "Mat_Dark", bevel_width=0.016)  # Dashboard
+    # --- LOWERED RETRO 90s INTERIOR with genuine hollow recessed glovebox cavity (x=0.19..0.57, z=0.385..0.510, y=0.53..0.75) ---
+    mb.add_box((-0.26, 0.70, 0.48), (0.90, 0.34, 0.22), "Mat_Dark", bevel_width=0.014)  # Left/center dash
+    mb.add_box((0.64, 0.70, 0.48), (0.14, 0.34, 0.22), "Mat_Dark", bevel_width=0.012)   # Far-right bolster
+    mb.add_box((0.38, 0.70, 0.550), (0.38, 0.34, 0.080), "Mat_Dark", bevel_width=0.008) # Upper dash cap
+    mb.add_box((0.38, 0.70, 0.3775), (0.38, 0.34, 0.015), "Mat_Dark", bevel_width=0.004) # Lower dash lip
+    # Recessed hollow inner liner
+    mb.add_box((0.38, 0.81, 0.448), (0.38, 0.12, 0.130), "Mat_Carpet")
+    mb.add_box((0.38, 0.64, 0.391), (0.36, 0.22, 0.012), "Mat_Carpet")
+    mb.add_box((0.38, 0.64, 0.506), (0.36, 0.22, 0.012), "Mat_Carpet")
+    mb.add_box((0.196, 0.64, 0.448), (0.012, 0.22, 0.125), "Mat_Carpet")
+    mb.add_box((0.564, 0.64, 0.448), (0.012, 0.22, 0.125), "Mat_Carpet")
     mb.add_box((-0.36, 0.67, 0.595), (0.42, 0.22, 0.07), "Mat_Dark", bevel_width=0.010)  # Gauge binnacle
     mb.add_box((0.0, 0.53, 0.44), (0.26, 0.055, 0.12), "Mat_Chrome", bevel_width=0.004)  # Stereo bezel
     mb.add_box((0.0, 0.36, 0.18), (0.20, 0.46, 0.14), "Mat_Dark", bevel_width=0.012)  # Center console

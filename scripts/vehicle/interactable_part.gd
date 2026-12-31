@@ -65,6 +65,15 @@ func get_highlight_meshes() -> Array[MeshInstance3D]:
 					var mesh_l: MeshInstance3D = child_l as MeshInstance3D
 					if mesh_l != null:
 						result.append(mesh_l)
+	elif part_action == "toggle_door_r_latch":
+		var pr: Node = get_parent()
+		if pr != null:
+			var latch_node_r: Node = pr.find_child("InteriorDoorLatchR", true, false)
+			if latch_node_r != null:
+				for child_r: Node in latch_node_r.find_children("*", "MeshInstance3D", true, false):
+					var mesh_r: MeshInstance3D = child_r as MeshInstance3D
+					if mesh_r != null:
+						result.append(mesh_r)
 	elif part_action == "driver_window_switch":
 		var p: Node = get_parent()
 		if p != null:

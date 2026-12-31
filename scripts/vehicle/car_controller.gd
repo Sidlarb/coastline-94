@@ -222,6 +222,21 @@ var _door_l_shape: CollisionShape3D = null
 var _interior_latch_area: InteractablePart = null
 var _interior_latch_shape: CollisionShape3D = null
 var _interior_latch_lever: Node3D = null
+var _interior_latch_r_area: InteractablePart = null
+var _interior_latch_r_shape: CollisionShape3D = null
+var _interior_latch_r_lever: Node3D = null
+var _col_door_l: CollisionShape3D = null
+var _col_door_r: CollisionShape3D = null
+var is_passenger_occupied: bool = false
+var _passenger_player: Node3D = null
+const CABIN_CONTROL_ACTIONS: Array[String] = [
+	"toggle_handbrake",
+	"toggle_glovebox",
+	"cycle_radio",
+	"driver_window_switch",
+	"toggle_door_l_latch",
+	"toggle_door_r_latch"
+]
 var _mirror_viewports: Array[SubViewport] = []
 var _mirror_cameras: Array[Camera3D] = []
 var _mirror_anchors: Array[Marker3D] = []
@@ -234,6 +249,8 @@ var _slot_beacon_mat: StandardMaterial3D = null
 var _dice_pivot: Node3D = null
 var _sticker_group: Node3D = null
 var _glovebox_pivot: Node3D = null
+var _glovebox_anchor: Node3D = null
+var _glovebox_interact: InteractablePart = null
 
 var _body_paint_mats: Array[ShaderMaterial] = []
 var _headlight_mat: StandardMaterial3D = null
@@ -324,7 +341,11 @@ func _ready() -> void:
 	_build_driver_window_controls()
 	_interact_door_l = get_node_or_null("DoorPivotL/InteractDoorL") as Area3D
 	_door_l_shape = get_node_or_null("DoorPivotL/InteractDoorL/CollisionShape3D") as CollisionShape3D
+	_col_door_l = get_node_or_null("ColDoorLeft") as CollisionShape3D
+	_col_door_r = get_node_or_null("ColDoorRight") as CollisionShape3D
 	_build_interior_door_latch()
+	_build_interior_door_latch_r()
+	_build_seat_colliders()
 	_setup_vehicle_3d_audio()
 	_build_dome_light()
 	_build_engine_steam_particles()
@@ -385,13 +406,41 @@ func _exit_tree() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not is_occupied or GameState.is_map_editor_active:
+	if (not is_occupied and not is_passenger_occupied) or GameState.is_map_editor_active:
 		return
 
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var mm: InputEventMouseMotion = event as InputEventMouseMotion
 		_cockpit_yaw = clampf(_cockpit_yaw - mm.relative.x * 0.003, -1.3, 1.3)
 		_cockpit_pitch = clampf(_cockpit_pitch - mm.relative.y * 0.0025, -1.18, 0.6)
+		return
+
+	if is_passenger_occupied:
+		if event is InputEventMouseButton:
+			var pmb: InputEventMouseButton = event as InputEventMouseButton
+			if pmb.pressed and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and _cockpit_target != null:
+				if pmb.button_index == MOUSE_BUTTON_RIGHT and _cockpit_target.part_action == "cycle_radio":
+					cycle_car_radio_station()
+					get_viewport().set_input_as_handled()
+					return
+				if pmb.button_index == MOUSE_BUTTON_LEFT and _cockpit_target.part_action == "cycle_radio":
+					next_car_radio_track()
+					get_viewport().set_input_as_handled()
+					return
+				if pmb.button_index == MOUSE_BUTTON_LEFT and _cockpit_target.part_action in ["toggle_handbrake", "toggle_glovebox"]:
+					interact_part(_cockpit_target.part_action, _passenger_player)
+					get_viewport().set_input_as_handled()
+					return
+		elif event.is_action_pressed("interact"):
+			if _cockpit_target != null and _cockpit_target.part_action == "toggle_door_r_latch":
+				if _enter_exit_cooldown <= 0.0:
+					is_door_r_open = not is_door_r_open
+					_enter_exit_cooldown = 0.22
+					AudioManager.play_sfx("door", -7.5, 1.04 if is_door_r_open else 0.88)
+				get_viewport().set_input_as_handled()
+			elif _enter_exit_cooldown <= 0.0:
+				try_exit_passenger()
+				get_viewport().set_input_as_handled()
 		return
 
 	if event is InputEventMouseButton:
@@ -494,6 +543,10 @@ func _process(delta: float) -> void:
 
 	if _door_pivot_l != null:
 		_door_pivot_l.rotation.y = lerpf(_door_pivot_l.rotation.y, -1.15 if is_door_l_open else 0.0, clampf(delta * 8.0, 0.0, 1.0))
+	if _col_door_l != null:
+		_col_door_l.disabled = is_door_l_open
+	if _col_door_r != null:
+		_col_door_r.disabled = is_door_r_open
 	if _interact_door_l != null and _door_l_shape != null:
 		_interact_door_l.collision_layer = 0 if is_occupied else 16
 		_door_l_shape.disabled = is_occupied
@@ -502,23 +555,35 @@ func _process(delta: float) -> void:
 		_interior_latch_shape.disabled = not is_occupied
 	if _interior_latch_lever != null:
 		_interior_latch_lever.rotation.y = lerpf(_interior_latch_lever.rotation.y, 0.42 if is_door_l_open else 0.0, clampf(delta * 14.0, 0.0, 1.0))
+	if _interior_latch_r_area != null and _interior_latch_r_shape != null:
+		_interior_latch_r_area.collision_layer = 16 if is_passenger_occupied else 0
+		_interior_latch_r_shape.disabled = not is_passenger_occupied
+	if _interior_latch_r_lever != null:
+		_interior_latch_r_lever.rotation.y = lerpf(_interior_latch_r_lever.rotation.y, -0.42 if is_door_r_open else 0.0, clampf(delta * 14.0, 0.0, 1.0))
 	if _door_pivot_r != null:
 		_door_pivot_r.rotation.y = lerpf(_door_pivot_r.rotation.y, 1.15 if is_door_r_open else 0.0, clampf(delta * 8.0, 0.0, 1.0))
 	if _glovebox_pivot != null:
 		_glovebox_pivot.rotation.x = lerpf(_glovebox_pivot.rotation.x, 1.05 if is_glovebox_open else 0.0, clampf(delta * 8.5, 0.0, 1.0))
+	if _glovebox_interact != null:
+		var gb_ready: bool = is_occupied or is_passenger_occupied or is_door_l_open or is_door_r_open
+		_glovebox_interact.collision_layer = 16 if gb_ready else 0
+	if _glovebox_anchor != null:
+		for gch: Node in _glovebox_anchor.get_children():
+			if gch is RigidBody3D:
+				(gch as RigidBody3D).collision_layer = 16 if is_glovebox_open else 0
 	if _handbrake_pivot != null:
 		_handbrake_pivot.rotation.x = lerpf(_handbrake_pivot.rotation.x, 0.62 if parking_brake_engaged else 0.0, clampf(delta * 12.0, 0.0, 1.0))
 	if _interact_handbrake != null and _handbrake_shape != null:
-		var hb_ready: bool = is_occupied or is_door_l_open or is_door_r_open
+		var hb_ready: bool = is_occupied or is_passenger_occupied or is_door_l_open or is_door_r_open
 		_interact_handbrake.collision_layer = 16 if hb_ready else 0
 		_handbrake_shape.disabled = not hb_ready
 	if _radio_lcd_mat != null:
 		_radio_lcd_mat.emission_energy_multiplier = 2.4 if (radio_on and radio_station_id > 0) else 0.08
 	if _interact_radio != null and _radio_shape != null:
-		var radio_ready: bool = is_occupied or is_door_l_open or is_door_r_open
+		var radio_ready: bool = is_occupied or is_passenger_occupied or is_door_l_open or is_door_r_open
 		_interact_radio.collision_layer = 16 if radio_ready else 0
 		_radio_shape.disabled = not radio_ready
-	if is_occupied and not use_third_person and not GameState.is_map_editor_active:
+	if (is_occupied or is_passenger_occupied) and not use_third_person and not GameState.is_map_editor_active:
 		_update_cockpit_interaction()
 	elif _cockpit_target != null or not _cockpit_highlighted.is_empty():
 		_clear_cockpit_highlight()
@@ -529,19 +594,20 @@ func _process(delta: float) -> void:
 	var open_r_r: float = absf(_door_pivot_r.rotation.y) / 1.15 if _door_pivot_r != null else 0.0
 	var open_t_r: float = clampf(absf(_trunk_lid_pivot.rotation.x) / 1.2, 0.0, 1.0) * 0.65 if _trunk_lid_pivot != null else 0.0
 	var door_openness: float = clampf(maxf(maxf(open_l_r, open_r_r), maxf(open_t_r, driver_window_open * 0.72)), 0.0, 1.0)
-	var cabin_openness: float = door_openness if is_occupied else 1.0
-	if is_occupied or GameState.get_active_vehicle() == self:
+	var cabin_openness: float = door_openness if (is_occupied or is_passenger_occupied) else 1.0
+	if is_occupied or is_passenger_occupied or GameState.get_active_vehicle() == self:
 		AudioManager.update_cabin_acoustics(cabin_openness)
-		AudioManager.update_radio_acoustics(is_occupied, door_openness)
+		AudioManager.update_radio_acoustics(is_occupied or is_passenger_occupied, door_openness)
 
-	# Enable driver seat entry ONLY when driver door is swung open (passenger seat stays disabled)
-	var l_ready: bool = is_door_l_open and _door_pivot_l != null and absf(_door_pivot_l.rotation.y) > 0.35
+	# Enable driver seat entry when driver door is open; passenger seat entry when passenger door is open
+	var l_ready: bool = is_door_l_open and _door_pivot_l != null and absf(_door_pivot_l.rotation.y) > 0.35 and (not is_occupied) and remote_driver_peer_id == 0
+	var r_ready: bool = is_door_r_open and _door_pivot_r != null and absf(_door_pivot_r.rotation.y) > 0.35 and (not is_passenger_occupied) and remote_passenger_peer_id == 0
 	if _interact_seat_l != null and _seat_l_shape != null:
 		_interact_seat_l.collision_layer = 16 if l_ready else 0
 		_seat_l_shape.disabled = not l_ready
 	if _interact_seat_r != null and _seat_r_shape != null:
-		_interact_seat_r.collision_layer = 0
-		_seat_r_shape.disabled = true
+		_interact_seat_r.collision_layer = 16 if r_ready else 0
+		_seat_r_shape.disabled = not r_ready
 	if _interact_push_door_l != null and _push_door_l_shape != null:
 		var push_l_ready: bool = l_ready and (not is_occupied) and (not _is_being_pushed)
 		_interact_push_door_l.collision_layer = 16 if push_l_ready else 0
@@ -558,7 +624,7 @@ func _process(delta: float) -> void:
 
 	# Steering wheel & cockpit head look (+Z rotates top of wheel left when steer_angle > 0)
 	_steering_wheel.rotation.z = lerpf(_steering_wheel.rotation.z, _steer_angle * 2.4, clampf(delta * 22.0, 0.0, 1.0))
-	if is_occupied and not use_third_person:
+	if (is_occupied or is_passenger_occupied) and not use_third_person:
 		_cockpit_camera.rotation = Vector3(_cockpit_pitch, _cockpit_yaw, 0.0)
 	if _charm_pivot != null and _charm_pivot.visible:
 		var spd_norm: float = clampf(linear_velocity.length() / 11.0, 0.0, 1.0)
@@ -1614,13 +1680,38 @@ func _has_long_trunk_cargo() -> bool:
 	return false
 
 
+func can_player_reach_cabin_control(action: String, player_node: Node3D, target_part: Node3D = null) -> bool:
+	if not (action in CABIN_CONTROL_ACTIONS):
+		return true
+	if is_occupied or is_passenger_occupied:
+		return true
+	if player_node == null:
+		return false
+	var lp: Vector3 = to_local(player_node.global_position)
+	if lp.z < -1.05 or lp.z > 0.65 or absf(lp.x) > 1.95 or absf(lp.y) > 1.2:
+		return false
+	if lp.x < 0.0:
+		if not is_door_l_open and driver_window_open < 0.45:
+			return false
+	else:
+		if not is_door_r_open:
+			return false
+	if target_part != null:
+		var eye_pos: Vector3 = player_node.global_position + Vector3(0.0, 1.45, 0.0)
+		if eye_pos.distance_to(target_part.global_position) > 1.85:
+			return false
+	return true
+
+
 func get_part_prompt(action: String) -> String:
 	match action:
 		"enter_car":
 			return "[E] Sit in Driver Seat"
+		"enter_passenger":
+			return "[E] Sit (Passenger)"
 		"toggle_door_l", "toggle_door_l_latch":
 			return "[E] Close Driver Door" if is_door_l_open else "[E] Open Driver Door"
-		"toggle_door_r":
+		"toggle_door_r", "toggle_door_r_latch":
 			return "[E] Close Passenger Door" if is_door_r_open else "[E] Open Passenger Door"
 		"push_car_door_l":
 			return "[E] Push & Steer Car"
@@ -1633,7 +1724,7 @@ func get_part_prompt(action: String) -> String:
 		"toggle_glovebox":
 			return "[E] Close Glovebox" if is_glovebox_open else "[E] Open Glovebox"
 		"toggle_handbrake":
-			if is_occupied:
+			if is_occupied or is_passenger_occupied:
 				return "[Left Click] Release Handbrake (ON)" if parking_brake_engaged else "[Left Click] Pull Handbrake (OFF)"
 			return "[E / LMB] Release Handbrake (ON)" if parking_brake_engaged else "[E / LMB] Pull Handbrake (OFF)"
 		"cycle_radio":
@@ -1653,6 +1744,8 @@ func get_part_prompt(action: String) -> String:
 
 
 func interact_part(action: String, player: Node3D) -> void:
+	if action in CABIN_CONTROL_ACTIONS and not can_player_reach_cabin_control(action, player):
+		return
 	GameState.set_active_vehicle(self)
 	_bind_vehicle_audio_to_manager()
 	if not radio_on or radio_station_id <= 0:
@@ -1664,10 +1757,12 @@ func interact_part(action: String, player: Node3D) -> void:
 	match action:
 		"enter_car":
 			enter_car(player)
+		"enter_passenger":
+			enter_passenger(player)
 		"toggle_door_l", "toggle_door_l_latch":
 			is_door_l_open = not is_door_l_open
 			AudioManager.play_sfx("door", -7.5, 1.04 if is_door_l_open else 0.88)
-		"toggle_door_r":
+		"toggle_door_r", "toggle_door_r_latch":
 			is_door_r_open = not is_door_r_open
 			AudioManager.play_sfx("door", -7.5, 1.04 if is_door_r_open else 0.88)
 		"push_car_door_l":
@@ -1998,6 +2093,8 @@ func enter_car(player: Node3D) -> void:
 	_enter_exit_cooldown = 0.30
 	_driver = player
 	is_occupied = true
+	if _cockpit_camera != null:
+		_cockpit_camera.position = car_spec.cockpit_cam_pos if car_spec != null else Vector3(-0.36, 0.84, -0.02)
 	GameState.set_active_vehicle(self)
 	_bind_vehicle_audio_to_manager()
 	if not radio_on or radio_station_id <= 0:
@@ -2070,6 +2167,67 @@ func try_exit_car() -> void:
 		if _driver.has_method("set_in_vehicle"):
 			_driver.call("set_in_vehicle", false)
 		_driver = null
+
+
+func enter_passenger(player: Node3D) -> void:
+	if is_passenger_occupied or _enter_exit_cooldown > 0.0:
+		return
+	if remote_passenger_peer_id > 0:
+		GameState.show_toast("A convoy teammate is already in the passenger seat.")
+		return
+	_enter_exit_cooldown = 0.30
+	_passenger_player = player
+	is_passenger_occupied = true
+	GameState.set_active_vehicle(self)
+	_bind_vehicle_audio_to_manager()
+	is_door_r_open = false
+	AudioManager.play_sfx("door", -7.5, 0.88)
+	var eye_l: Vector3 = car_spec.cockpit_cam_pos if car_spec != null else Vector3(-0.36, 0.84, -0.02)
+	if _cockpit_camera != null:
+		_cockpit_camera.position = Vector3(-eye_l.x, eye_l.y, eye_l.z)
+	_cockpit_yaw = 0.0
+	_cockpit_pitch = -0.05
+	if _passenger_player != null and _passenger_player.has_method("set_in_vehicle"):
+		_passenger_player.call("set_in_vehicle", true)
+	GameState.set_driving_state(false)
+	GameState.set_interaction_prompt("")
+	use_third_person = false
+	_activate_current_camera()
+	GameState.show_toast("Passenger seat. Open right door [E] to exit • Reach radio, handbrake & glovebox")
+
+
+func try_exit_passenger() -> void:
+	if not is_passenger_occupied or _enter_exit_cooldown > 0.0:
+		return
+	if linear_velocity.length() > 4.5:
+		GameState.show_toast("Slow down to exit!")
+		return
+	if not is_door_r_open:
+		AudioManager.play_sfx("radio_click", -8.0, 0.78)
+		GameState.show_toast("Open passenger door to exit")
+		return
+	_enter_exit_cooldown = 0.30
+	is_passenger_occupied = false
+	AudioManager.play_sfx("door", -7.0, 0.94)
+	if _cockpit_camera != null:
+		_cockpit_camera.position = car_spec.cockpit_cam_pos if car_spec != null else Vector3(-0.36, 0.84, -0.02)
+	var exit_pos: Vector3 = _exit_right.global_position
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+		global_position + Vector3(0.0, 0.8, 0.0),
+		_exit_right.global_position + Vector3(0.0, 0.6, 0.0),
+		1
+	)
+	if not space.intersect_ray(query).is_empty():
+		exit_pos = _exit_left.global_position
+	if _passenger_player != null:
+		_passenger_player.global_position = exit_pos + Vector3(0.0, 0.05, 0.0)
+		_passenger_player.rotation.y = global_basis.get_euler().y
+		_passenger_player.reset_physics_interpolation()
+		if _passenger_player.has_method("set_in_vehicle"):
+			_passenger_player.call("set_in_vehicle", false)
+		_passenger_player = null
+	GameState.set_interaction_prompt("")
 
 
 func add_fuel(liters: float) -> float:
@@ -2345,44 +2503,59 @@ func _build_glovebox() -> void:
 	var visuals: Node3D = get_node_or_null("ChassisVisuals") as Node3D
 	if visuals == null:
 		return
+	var gb_local_pos: Vector3 = car_spec.glovebox_pos if car_spec != null else Vector3(0.38, 0.448, -0.53)
 	var cubby_root: Node3D = Node3D.new()
 	cubby_root.name = "GloveboxRoot"
-	cubby_root.position = car_spec.glovebox_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.38, 0.43, -0.53)
+	cubby_root.position = gb_local_pos
 	visuals.add_child(cubby_root)
 
 	var dark_mat: StandardMaterial3D = StandardMaterial3D.new()
 	dark_mat.albedo_color = Color(0.14, 0.13, 0.13)
 	dark_mat.roughness = 0.86
 
+	var lining_mat: StandardMaterial3D = StandardMaterial3D.new()
+	lining_mat.albedo_color = Color(0.07, 0.07, 0.08)
+	lining_mat.roughness = 0.96
+
 	var latch_mat: StandardMaterial3D = StandardMaterial3D.new()
 	latch_mat.albedo_color = Color(0.76, 0.74, 0.70)
 	latch_mat.metallic = 0.65
 	latch_mat.roughness = 0.35
 
-	# Tiny cassette tapes & folded paper map tucked inside
-	var map_mi: MeshInstance3D = MeshInstance3D.new()
-	var mm: BoxMesh = BoxMesh.new()
-	mm.size = Vector3(0.16, 0.02, 0.11)
-	map_mi.mesh = mm
-	map_mi.position = Vector3(0.06, -0.02, -0.06)
-	map_mi.rotation.y = 0.20
-	var map_mat: StandardMaterial3D = StandardMaterial3D.new()
-	map_mat.albedo_color = Color(0.88, 0.82, 0.68)
-	map_mat.roughness = 0.90
-	map_mi.material_override = map_mat
-	cubby_root.add_child(map_mi)
+	# Hollow 5-wall recessed compartment (open toward +Z passenger side)
+	var wall_defs: Array = [
+		["Floor", Vector3(0.37, 0.014, 0.21), Vector3(0.0, -0.058, -0.105)],
+		["Ceil",  Vector3(0.37, 0.014, 0.21), Vector3(0.0, 0.070, -0.105)],
+		["Back",  Vector3(0.37, 0.142, 0.014), Vector3(0.0, 0.006, -0.205)],
+		["Left",  Vector3(0.014, 0.142, 0.21), Vector3(-0.180, 0.006, -0.105)],
+		["Right", Vector3(0.014, 0.142, 0.21), Vector3(0.180, 0.006, -0.105)]
+	]
+	var base_off: Vector3 = visuals.position + gb_local_pos
+	for wd: Array in wall_defs:
+		var w_size: Vector3 = wd[1] as Vector3
+		var w_pos: Vector3 = wd[2] as Vector3
+		var w_mi: MeshInstance3D = MeshInstance3D.new()
+		w_mi.name = "GloveboxWall_" + String(wd[0])
+		var w_bm: BoxMesh = BoxMesh.new()
+		w_bm.size = w_size
+		w_mi.mesh = w_bm
+		w_mi.position = w_pos
+		w_mi.material_override = lining_mat
+		w_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cubby_root.add_child(w_mi)
 
-	var tape_mi: MeshInstance3D = MeshInstance3D.new()
-	var tm: BoxMesh = BoxMesh.new()
-	tm.size = Vector3(0.10, 0.018, 0.066)
-	tape_mi.mesh = tm
-	tape_mi.position = Vector3(-0.08, -0.01, -0.05)
-	tape_mi.rotation.y = -0.18
-	var tape_mat: StandardMaterial3D = StandardMaterial3D.new()
-	tape_mat.albedo_color = Color(0.86, 0.44, 0.18)
-	tape_mat.roughness = 0.65
-	tape_mi.material_override = tape_mat
-	cubby_root.add_child(tape_mi)
+		var w_col: CollisionShape3D = CollisionShape3D.new()
+		w_col.name = "GloveboxCol_" + String(wd[0])
+		var w_bs: BoxShape3D = BoxShape3D.new()
+		w_bs.size = w_size
+		w_col.shape = w_bs
+		w_col.position = base_off + w_pos
+		add_child(w_col)
+
+	_glovebox_anchor = Node3D.new()
+	_glovebox_anchor.name = "GloveboxStorageAnchor"
+	_glovebox_anchor.position = Vector3(0.0, -0.050, -0.105)
+	cubby_root.add_child(_glovebox_anchor)
 
 	# Hinged glovebox lid pivoting open downward
 	_glovebox_pivot = Node3D.new()
@@ -2406,16 +2579,85 @@ func _build_glovebox() -> void:
 	latch.material_override = latch_mat
 	_glovebox_pivot.add_child(latch)
 
-	var inter: InteractablePart = InteractablePart.new()
-	inter.name = "InteractGlovebox"
-	inter.part_action = "toggle_glovebox"
-	inter.position = Vector3(0.0, 0.015, 0.02)
+	_glovebox_interact = InteractablePart.new()
+	_glovebox_interact.name = "InteractGlovebox"
+	_glovebox_interact.part_action = "toggle_glovebox"
+	_glovebox_interact.position = Vector3(0.0, 0.065, 0.018)
 	var col: CollisionShape3D = CollisionShape3D.new()
 	var bs: BoxShape3D = BoxShape3D.new()
-	bs.size = Vector3(0.42, 0.18, 0.18)
+	bs.size = Vector3(0.40, 0.145, 0.075)
 	col.shape = bs
-	inter.add_child(col)
-	cubby_root.add_child(inter)
+	_glovebox_interact.add_child(col)
+	_glovebox_pivot.add_child(_glovebox_interact)
+
+
+func can_fit_in_glovebox(item: Node) -> bool:
+	if _glovebox_anchor == null or item == null:
+		return false
+	var count: int = 0
+	for ch: Node in _glovebox_anchor.get_children():
+		if ch is RigidBody3D:
+			count += 1
+	if count >= 2:
+		return false
+	if item is RoadGearItem:
+		return (item as RoadGearItem).gear_kind != "jerrycan"
+	if item is CargoItem:
+		var bs: Vector3 = (item as CargoItem).box_size
+		return maxf(maxf(bs.x, bs.y), bs.z) <= 0.45
+	return false
+
+
+func store_item_in_glovebox(item: RigidBody3D) -> bool:
+	if not is_glovebox_open or not can_fit_in_glovebox(item):
+		return false
+	var slot_idx: int = 0
+	for ch: Node in _glovebox_anchor.get_children():
+		if ch is RigidBody3D:
+			slot_idx += 1
+	var orig_scale: Vector3 = item.scale
+	if not item.has_meta("pre_glovebox_scale"):
+		item.set_meta("pre_glovebox_scale", orig_scale)
+	var max_dim: float = 0.24
+	if item is CargoItem:
+		var cb: Vector3 = (item as CargoItem).box_size
+		max_dim = maxf(maxf(cb.x, cb.y), cb.z)
+	elif item is RoadGearItem:
+		var gk: String = (item as RoadGearItem).gear_kind
+		if gk == "toolbox":
+			max_dim = 0.44
+		elif gk == "thermos":
+			max_dim = 0.29
+		elif gk == "drink":
+			max_dim = 0.26
+		else:
+			max_dim = 0.16
+	var fit_s: float = clampf(0.11 / maxf(max_dim, 0.05), 0.22, 1.0)
+	if item is CargoItem:
+		(item as CargoItem).is_held = false
+		(item as CargoItem).is_secured_in_trunk = true
+	elif item is RoadGearItem:
+		(item as RoadGearItem).is_held = false
+		(item as RoadGearItem).is_secured_in_trunk = true
+	item.freeze = true
+	item.collision_layer = 16 if is_glovebox_open else 0
+	item.collision_mask = 0
+	item.reparent(_glovebox_anchor, false)
+	item.scale = orig_scale * fit_s
+	var y_off: float = 0.008
+	if item is CargoItem:
+		y_off = 0.008 + ((item as CargoItem).box_size.y * 0.5) * fit_s
+	elif item is RoadGearItem:
+		var gk_y: String = (item as RoadGearItem).gear_kind
+		if gk_y == "flashlight":
+			y_off = 0.008 + 0.07 * fit_s
+		else:
+			y_off = 0.008
+	item.position = Vector3(-0.085 if slot_idx == 0 else 0.085, y_off, 0.0)
+	item.rotation = Vector3.ZERO
+	AudioManager.play_sfx("radio_click", -6.5, 1.15)
+	GameState.show_toast("Stored in glovebox (%d/2)" % (slot_idx + 1))
+	return true
 
 
 func get_body_paint_color() -> Color:
@@ -3019,7 +3261,12 @@ func _update_cockpit_interaction() -> void:
 		var col: Object = hit.get("collider")
 		if col is InteractablePart:
 			var part: InteractablePart = col as InteractablePart
-			if part.part_action in ["toggle_handbrake", "toggle_glovebox", "cycle_radio", "driver_window_switch", "toggle_door_l_latch"]:
+			var allowed_actions: Array[String] = (
+				["toggle_handbrake", "toggle_glovebox", "cycle_radio", "toggle_door_r_latch"]
+				if is_passenger_occupied
+				else ["toggle_handbrake", "toggle_glovebox", "cycle_radio", "driver_window_switch", "toggle_door_l_latch"]
+			)
+			if part.part_action in allowed_actions:
 				if _cockpit_target != part:
 					_clear_cockpit_highlight()
 					_cockpit_target = part
@@ -3030,7 +3277,7 @@ func _update_cockpit_interaction() -> void:
 				return
 	if _cockpit_target != null or not _cockpit_highlighted.is_empty():
 		_clear_cockpit_highlight()
-	GameState.set_interaction_prompt("[E] Exit Car" if (is_occupied and is_door_l_open) else "")
+	GameState.set_interaction_prompt("[E] Exit Car" if ((is_occupied and is_door_l_open) or (is_passenger_occupied and is_door_r_open)) else "")
 
 
 func _clear_cockpit_highlight() -> void:
@@ -3273,6 +3520,96 @@ func _build_interior_door_latch() -> void:
 	_door_pivot_l.add_child(_interior_latch_area)
 
 
+func _build_interior_door_latch_r() -> void:
+	if _door_pivot_r == null:
+		return
+	var l_pos: Vector3 = car_spec.door_latch_local_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.098, 0.145, 0.24)
+	var latch_pos: Vector3 = Vector3(-l_pos.x, l_pos.y, l_pos.z)
+	var latch_root: Node3D = Node3D.new()
+	latch_root.name = "InteriorDoorLatchR"
+	latch_root.position = latch_pos
+	_door_pivot_r.add_child(latch_root)
+
+	var bezel_mat: StandardMaterial3D = StandardMaterial3D.new()
+	bezel_mat.albedo_color = Color(0.11, 0.11, 0.13)
+	bezel_mat.roughness = 0.76
+	var bezel: MeshInstance3D = MeshInstance3D.new()
+	bezel.name = "LatchBezelR"
+	var bm: BoxMesh = BoxMesh.new()
+	bm.size = Vector3(0.018, 0.046, 0.115)
+	bezel.mesh = bm
+	bezel.material_override = bezel_mat
+	bezel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	latch_root.add_child(bezel)
+
+	_interior_latch_r_lever = Node3D.new()
+	_interior_latch_r_lever.name = "LatchLeverPivotR"
+	_interior_latch_r_lever.position = Vector3(-0.008, 0.0, -0.036)
+	latch_root.add_child(_interior_latch_r_lever)
+
+	var chrome_mat: StandardMaterial3D = StandardMaterial3D.new()
+	chrome_mat.albedo_color = Color(0.76, 0.78, 0.80)
+	chrome_mat.metallic = 0.78
+	chrome_mat.roughness = 0.28
+	var lever_mesh: MeshInstance3D = MeshInstance3D.new()
+	lever_mesh.name = "LatchLeverMeshR"
+	var lm: BoxMesh = BoxMesh.new()
+	lm.size = Vector3(0.014, 0.020, 0.082)
+	lever_mesh.mesh = lm
+	lever_mesh.position = Vector3(-0.006, 0.0, 0.036)
+	lever_mesh.material_override = chrome_mat
+	lever_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_interior_latch_r_lever.add_child(lever_mesh)
+
+	_interior_latch_r_area = InteractablePart.new()
+	_interior_latch_r_area.name = "InteractDoorLatchR"
+	_interior_latch_r_area.part_action = "toggle_door_r_latch"
+	_interior_latch_r_area.position = latch_pos + Vector3(-0.02, 0.0, 0.0)
+	_interior_latch_r_area.collision_layer = 0
+	_interior_latch_r_area.collision_mask = 0
+	_interior_latch_r_shape = CollisionShape3D.new()
+	var l_box: BoxShape3D = BoxShape3D.new()
+	l_box.size = Vector3(0.08, 0.09, 0.14)
+	_interior_latch_r_shape.shape = l_box
+	_interior_latch_r_shape.disabled = true
+	_interior_latch_r_area.add_child(_interior_latch_r_shape)
+	_door_pivot_r.add_child(_interior_latch_r_area)
+
+
+func _build_seat_colliders() -> void:
+	for old_c: Node in get_children():
+		if old_c.name.begins_with("SeatCol_"):
+			remove_child(old_c)
+			old_c.queue_free()
+	var sx: float = car_spec.front_seat_x if car_spec != null else 0.35
+	var f_base: Vector2 = car_spec.front_seat_base_yz if car_spec != null else Vector2(0.20, 0.02)
+	var f_back: Vector2 = car_spec.front_seat_back_yz if car_spec != null else Vector2(0.54, 0.24)
+	var f_bh: float = car_spec.front_seat_back_height if car_spec != null else 0.62
+	var con: Vector2 = car_spec.console_barrier_yz if car_spec != null else Vector2(0.32, 0.10)
+	var defs: Array = [
+		["SeatCol_FrontL_Base", Vector3(0.46, 0.14, 0.46), Vector3(-sx, f_base.x, f_base.y), 0.0],
+		["SeatCol_FrontL_Back", Vector3(0.46, f_bh, 0.12), Vector3(-sx, f_back.x, f_back.y), -0.14],
+		["SeatCol_FrontR_Base", Vector3(0.46, 0.14, 0.46), Vector3(sx, f_base.x, f_base.y), 0.0],
+		["SeatCol_FrontR_Back", Vector3(0.46, f_bh, 0.12), Vector3(sx, f_back.x, f_back.y), -0.14],
+		["SeatCol_CenterConsole", Vector3(0.22, 0.24, 0.68), Vector3(0.0, con.x, con.y), 0.0]
+	]
+	if car_spec == null or car_spec.has_rear_seat_collider:
+		var r_base: Vector2 = car_spec.rear_seat_base_yz if car_spec != null else Vector2(0.20, 0.78)
+		var r_back: Vector2 = car_spec.rear_seat_back_yz if car_spec != null else Vector2(0.50, 0.96)
+		var r_bh: float = car_spec.rear_seat_back_height if car_spec != null else 0.72
+		defs.append(["SeatCol_Rear_Base", Vector3(1.36, 0.18, 0.44), Vector3(0.0, r_base.x, r_base.y), 0.0])
+		defs.append(["SeatCol_Rear_Back", Vector3(1.38, r_bh, 0.14), Vector3(0.0, r_back.x, r_back.y), 0.0])
+	for d: Array in defs:
+		var cs: CollisionShape3D = CollisionShape3D.new()
+		cs.name = String(d[0])
+		var bs: BoxShape3D = BoxShape3D.new()
+		bs.size = d[1] as Vector3
+		cs.shape = bs
+		cs.position = d[2] as Vector3
+		cs.rotation.x = float(d[3])
+		add_child(cs)
+
+
 func _build_working_mirrors() -> void:
 	_mirror_viewports.clear()
 	_mirror_cameras.clear()
@@ -3394,7 +3731,7 @@ func _add_mirror_unit(
 
 
 func _sync_mirror_cameras_interpolated() -> void:
-	if not is_occupied or use_third_person or _mirror_cameras.is_empty():
+	if (not is_occupied and not is_passenger_occupied) or use_third_person or _mirror_cameras.is_empty():
 		return
 	for i: int in range(_mirror_cameras.size()):
 		if is_instance_valid(_mirror_cameras[i]) and is_instance_valid(_mirror_anchors[i]):
@@ -3404,7 +3741,7 @@ func _sync_mirror_cameras_interpolated() -> void:
 func _update_mirrors(_delta: float) -> void:
 	if _mirror_viewports.is_empty():
 		return
-	if not is_occupied or use_third_person:
+	if (not is_occupied and not is_passenger_occupied) or use_third_person:
 		for vp: SubViewport in _mirror_viewports:
 			if vp.render_target_update_mode != SubViewport.UPDATE_DISABLED:
 				vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -4166,6 +4503,10 @@ func _apply_car_spec() -> void:
 	fuel_economy_multiplier = car_spec.fuel_economy_mult
 	cooling_efficiency = car_spec.cooling_efficiency_base
 
+	if _interact_seat_r != null:
+		_interact_seat_r.position = car_spec.seat_r_pos
+		if _interact_seat_r is InteractablePart:
+			(_interact_seat_r as InteractablePart).part_action = "enter_passenger"
 	if car_spec_id == "wagon":
 		return
 

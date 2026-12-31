@@ -276,6 +276,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.is_action_pressed("interact"):
 			if _held_item is UpgradePart and _active_engine_slot != null:
 				_install_held_upgrade(_active_engine_slot)
+			elif _try_store_held_item_in_glovebox():
+				pass
 			elif _held_item is RoadGearItem and _try_use_held_gear_on_target():
 				pass
 			else:
@@ -422,6 +424,11 @@ func _update_interaction(delta: float) -> void:
 				GameState.set_interaction_prompt(gear_prompt)
 				_active_target = null
 				return
+		var gb_prompt: String = _get_held_glovebox_prompt()
+		if not gb_prompt.is_empty():
+			GameState.set_interaction_prompt(gb_prompt)
+			_active_target = null
+			return
 		_set_highlighted_target(null)
 		if Input.is_action_pressed("rotate_item"):
 			GameState.set_interaction_prompt("[Move Mouse] Free Rotate  |  [Wheel] Reach (%.1fm)  |  [X/MMB] Level" % _hold_depth)
@@ -434,6 +441,32 @@ func _update_interaction(delta: float) -> void:
 	if _interact_ray.is_colliding():
 		var collider: Object = _interact_ray.get_collider()
 		if collider is Node and collider.has_method("get_interaction_prompt"):
+			# Strict cabin reach & solid occlusion checks so players can't hit cabin controls from trunk/closed panels
+			if collider is InteractablePart:
+				var ipart: InteractablePart = collider as InteractablePart
+				var icar: Node = ipart.get_car()
+				if icar != null and icar.has_method("can_player_reach_cabin_control"):
+					var act: String = ipart.part_action
+					if not bool(icar.call("can_player_reach_cabin_control", act, self, ipart)):
+						_active_target = null
+						_set_highlighted_target(null)
+						GameState.set_interaction_prompt("")
+						return
+					if act in ["toggle_handbrake", "toggle_glovebox", "cycle_radio", "driver_window_switch", "toggle_door_l_latch", "toggle_door_r_latch"]:
+						var c_hit_pt: Vector3 = _interact_ray.get_collision_point()
+						var c_hit_dist: float = _camera.global_position.distance_to(c_hit_pt)
+						var c_space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+						var c_occ_q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(_camera.global_position, c_hit_pt, 5)
+						c_occ_q.exclude = [get_rid()]
+						var c_occ_hit: Dictionary = c_space.intersect_ray(c_occ_q)
+						if not c_occ_hit.is_empty():
+							var c_occ_dist: float = _camera.global_position.distance_to(c_occ_hit["position"] as Vector3)
+							if c_occ_dist < c_hit_dist - 0.12:
+								_active_target = null
+								_set_highlighted_target(null)
+								GameState.set_interaction_prompt("")
+								return
+
 			# Occlusion check: prevent grabbing cargo crates straight through closed car walls/pillars
 			if collider is CargoItem:
 				var hit_pt: Vector3 = _interact_ray.get_collision_point()
@@ -500,6 +533,9 @@ func _trigger_interact(target: Node) -> void:
 		_hold_depth = HOLD_DEPTH_DEFAULT
 		_is_rotating_item = false
 		item.pickup(_hold_point)
+		if item.has_meta("pre_glovebox_scale"):
+			item.scale = item.get_meta("pre_glovebox_scale") as Vector3
+			item.remove_meta("pre_glovebox_scale")
 		AudioManager.play_sfx("box_pickup", -8.0, 1.0)
 		var cnm_pick: Node = get_tree().root.get_node_or_null("ConvoyNetManager")
 		if cnm_pick != null and cnm_pick.has_method("on_local_cargo_picked_up"):
@@ -525,6 +561,9 @@ func _trigger_interact(target: Node) -> void:
 		_hold_depth = HOLD_DEPTH_DEFAULT
 		_is_rotating_item = false
 		gear.pickup(_hold_point)
+		if gear.has_meta("pre_glovebox_scale"):
+			gear.scale = gear.get_meta("pre_glovebox_scale") as Vector3
+			gear.remove_meta("pre_glovebox_scale")
 		AudioManager.play_sfx("box_pickup", -8.0, 1.08)
 		if was_gear_in_trunk:
 			var car_g: Node = GameState.get_active_vehicle(global_position)
@@ -658,6 +697,39 @@ func _install_held_upgrade(slot: InteractablePart) -> void:
 		part.queue_free()
 
 
+func _get_held_glovebox_prompt() -> String:
+	if _held_item == null:
+		return ""
+	_interact_ray.force_raycast_update()
+	if not _interact_ray.is_colliding():
+		return ""
+	var col: Object = _interact_ray.get_collider()
+	if col is InteractablePart and (col as InteractablePart).part_action == "toggle_glovebox":
+		var car_gb: CarController = (col as InteractablePart).get_car() as CarController
+		if car_gb != null and car_gb.is_glovebox_open and car_gb.can_fit_in_glovebox(_held_item) and car_gb.can_player_reach_cabin_control("toggle_glovebox", self, col as Node3D):
+			return "[E] Put in Glovebox"
+	return ""
+
+
+func _try_store_held_item_in_glovebox() -> bool:
+	if _held_item == null:
+		return false
+	_interact_ray.force_raycast_update()
+	if not _interact_ray.is_colliding():
+		return false
+	var col: Object = _interact_ray.get_collider()
+	if col is InteractablePart and (col as InteractablePart).part_action == "toggle_glovebox":
+		var car_gb: CarController = (col as InteractablePart).get_car() as CarController
+		if car_gb != null and car_gb.is_glovebox_open and car_gb.can_fit_in_glovebox(_held_item) and car_gb.can_player_reach_cabin_control("toggle_glovebox", self, col as Node3D):
+			var stored_item: RigidBody3D = _held_item
+			if car_gb.store_item_in_glovebox(stored_item):
+				_held_item = null
+				_hold_depth = HOLD_DEPTH_DEFAULT
+				_hold_point.position = _hold_default_local
+				return true
+	return false
+
+
 func _drop_held_item(throw_forward: bool) -> void:
 	if _held_item == null:
 		return
@@ -681,12 +753,52 @@ func _drop_held_item(throw_forward: bool) -> void:
 	if fractions.size() >= 1 and fractions[0] < 0.99:
 		desired_pos = cam_pos + (desired_pos - cam_pos) * clampf(fractions[0] * 0.92, 0.30, 1.0)
 
-	var drop_transform: Transform3D = _held_item.global_transform
-	drop_transform.origin = desired_pos
+	var drop_basis: Basis = _held_item.global_transform.basis
+	if not throw_forward:
+		# Overlap-safe placement solver: pull back toward camera / lift slightly so items never launch out of overlapping seats/walls
+		var test_box: BoxShape3D = BoxShape3D.new()
+		var item_sz: Vector3 = Vector3(0.32, 0.24, 0.32)
+		if _held_item is CargoItem:
+			item_sz = (_held_item as CargoItem).box_size
+		elif _held_item is RoadGearItem:
+			var cs_n: CollisionShape3D = _held_item.find_child("*", true, false) as CollisionShape3D
+			if cs_n != null and cs_n.shape is BoxShape3D:
+				item_sz = (cs_n.shape as BoxShape3D).size
+		test_box.size = Vector3(maxf(0.08, item_sz.x - 0.01), maxf(0.08, item_sz.y - 0.01), maxf(0.08, item_sz.z - 0.01))
+		var ov_q: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
+		ov_q.shape = test_box
+		ov_q.collision_mask = 1 | 4 | 8
+		ov_q.exclude = [get_rid(), _held_item.get_rid()]
+		var found_free: bool = false
+		var candidate: Vector3 = desired_pos
+		var pull_dir: Vector3 = (cam_pos - desired_pos)
+		if pull_dir.length_squared() > 0.0001:
+			pull_dir = pull_dir.normalized()
+		else:
+			pull_dir = -cam_fwd
+		for step_i: int in range(8):
+			var try_pos: Vector3 = desired_pos + pull_dir * (float(step_i) * 0.075)
+			if step_i >= 4:
+				try_pos.y += float(step_i - 3) * 0.05
+			ov_q.transform = Transform3D(drop_basis, try_pos)
+			if space.intersect_shape(ov_q, 1).is_empty():
+				candidate = try_pos
+				found_free = true
+				break
+		if found_free:
+			desired_pos = candidate
+		else:
+			desired_pos = desired_pos + pull_dir * 0.14 + Vector3.UP * 0.08
+
+	var drop_transform: Transform3D = Transform3D(drop_basis, desired_pos)
 
 	var drop_vel: Vector3 = Vector3.ZERO
 	if throw_forward:
 		drop_vel = velocity * 0.35 + cam_fwd * 3.8 + Vector3.UP * 1.25
+	else:
+		var near_car: CarController = GameState.get_active_vehicle(desired_pos)
+		if near_car != null and near_car.global_position.distance_to(desired_pos) < 3.6:
+			drop_vel = near_car.linear_velocity
 
 	var item: RigidBody3D = _held_item
 	_held_item = null
@@ -695,7 +807,7 @@ func _drop_held_item(throw_forward: bool) -> void:
 	if item.has_method("drop"):
 		item.call("drop", world_parent, drop_transform, drop_vel)
 	if not throw_forward and item.has_method("begin_soft_settle"):
-		item.call("begin_soft_settle", 0.35)
+		item.call("begin_soft_settle", 0.55)
 	if item is CargoItem:
 		var cnm_drop: Node = get_tree().root.get_node_or_null("ConvoyNetManager")
 		if cnm_drop != null and cnm_drop.has_method("on_local_cargo_dropped"):

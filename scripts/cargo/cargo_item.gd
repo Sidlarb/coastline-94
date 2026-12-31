@@ -59,6 +59,11 @@ func _physics_process(delta: float) -> void:
 		_impact_cooldown = maxf(0.0, _impact_cooldown - delta)
 	if _soft_settle_timer > 0.0:
 		_soft_settle_timer = maxf(0.0, _soft_settle_timer - delta)
+		if not is_held and not is_secured_in_trunk:
+			if linear_velocity.length() > 1.6:
+				linear_velocity = linear_velocity.normalized() * 1.6
+			if angular_velocity.length() > 2.5:
+				angular_velocity = angular_velocity.normalized() * 2.5
 		if _soft_settle_timer <= 0.0 and not is_held and not is_secured_in_trunk:
 			linear_damp = 0.25
 			angular_damp = 0.45
@@ -258,11 +263,12 @@ func unsecure_from_car(world_parent: Node3D) -> void:
 	reset_physics_interpolation()
 
 
-func begin_soft_settle(duration: float = 0.35) -> void:
+func begin_soft_settle(duration: float = 0.55) -> void:
 	_soft_settle_timer = duration
-	linear_damp = 5.0
-	angular_damp = 7.0
-	linear_velocity = Vector3.ZERO
+	linear_damp = 8.0
+	angular_damp = 10.0
+	if linear_velocity.length() > 1.6:
+		linear_velocity = linear_velocity.normalized() * 1.6
 	angular_velocity = Vector3.ZERO
 
 

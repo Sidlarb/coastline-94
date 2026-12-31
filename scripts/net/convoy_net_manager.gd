@@ -1427,6 +1427,11 @@ func _build_local_state_dict() -> Dictionary:
 				braking = true
 			if DisplayServer.get_name() != "headless" and get_viewport().gui_get_focus_owner() == null and Input.is_physical_key_pressed(KEY_X):
 				horn = true
+		elif bool(car.get("is_passenger_occupied")) and not GameState.is_map_editor_active:
+			on_foot = false
+			seated_owner_id = my_id
+			seat_index = 2
+			head_yaw = float(car.call("get_cockpit_look_yaw")) if car.has_method("get_cockpit_look_yaw") else 0.0
 		var paint_mats_var: Variant = car.get("_body_paint_mats")
 		if paint_mats_var is Array and not (paint_mats_var as Array).is_empty():
 			var first_mat: Variant = (paint_mats_var as Array)[0]

@@ -165,6 +165,34 @@ class MB:
             faces.append(self.bm.faces.new(vb))
         self._assign(faces, key, smooth)
 
+    def add_strut(
+        self,
+        p0: tuple[float, float, float],
+        p1: tuple[float, float, float],
+        sx: float,
+        sy: float,
+        key: str,
+        bevel: float = 0.003,
+    ) -> None:
+        v0 = Vector(p0)
+        v1 = Vector(p1)
+        delta = v1 - v0
+        length = delta.length
+        if length < 1e-4:
+            return
+        mid = (v0 + v1) * 0.5
+        quat = Vector((0.0, 0.0, 1.0)).rotation_difference(delta.normalized())
+        mat = Matrix.Translation(mid) @ quat.to_matrix().to_4x4() @ Matrix.Diagonal((sx, sy, length, 1.0))
+        res = bmesh.ops.create_cube(self.bm, size=1.0, matrix=mat)
+        verts = res["verts"]
+        faces = list({f for v in verts for f in v.link_faces})
+        self._assign(faces, key, False)
+        if bevel > 0.0:
+            edges = list({e for v in verts for e in v.link_edges})
+            bres = bmesh.ops.bevel(self.bm, geom=edges, offset=bevel, segments=1, profile=0.5, affect="EDGES", clamp_overlap=True)
+            bfaces = [g for g in bres.get("faces", []) if isinstance(g, bmesh.types.BMFace)]
+            self._assign(bfaces, key, False)
+
     def cyl(
         self,
         center: tuple[float, float, float],
@@ -394,8 +422,17 @@ def build_body(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
         0.025, "glass",
     )
 
-    # Interior: dashboard cowl, center console, front & rear seats
-    mb.box((0.0, 0.62, 0.44), (1.36, 0.36, 0.24), "dark", bevel=0.02)
+    # Interior: dashboard cowl with genuine hollow recessed glovebox cavity (x=0.17..0.55, z=0.365..0.495, y=0.44..0.66)
+    mb.box((-0.255, 0.62, 0.44), (0.85, 0.36, 0.24), "dark", bevel=0.015)
+    mb.box((0.615, 0.62, 0.44), (0.13, 0.36, 0.24), "dark", bevel=0.012)
+    mb.box((0.36, 0.62, 0.5275), (0.38, 0.36, 0.065), "dark", bevel=0.008)
+    mb.box((0.36, 0.62, 0.3425), (0.38, 0.36, 0.045), "dark", bevel=0.006)
+    # Recessed hollow inner liner (back wall, floor, left, right, ceiling)
+    mb.box((0.36, 0.73, 0.43), (0.38, 0.14, 0.135), "carpet")
+    mb.box((0.36, 0.55, 0.370), (0.36, 0.22, 0.012), "carpet")
+    mb.box((0.36, 0.55, 0.490), (0.36, 0.22, 0.012), "carpet")
+    mb.box((0.176, 0.55, 0.43), (0.012, 0.22, 0.13), "carpet")
+    mb.box((0.544, 0.55, 0.43), (0.012, 0.22, 0.13), "carpet")
     mb.box((0.0, 0.14, 0.18), (0.20, 0.96, 0.20), "dark", bevel=0.015)
     for s in (-1.0, 1.0):
         # Sporty bolstered front bucket seats (natural ~99° backward recline)
@@ -476,53 +513,50 @@ def build_front_door(mats: dict[str, bpy.types.Material], side: float) -> bpy.ty
     is_left = side < 0.0
     name = "SedanDoorFL" if is_left else "SedanDoorFR"
     pivot = DOOR_FL_PIVOT if is_left else DOOR_FR_PIVOT
+    px, py, pz = pivot.x, pivot.y, pivot.z
     mb = MB(name, mats)
-    # Local origin at hinge (±0.78, 0.72, 0.25) -> extends backward -Y by 0.94 m
-    # Shifted inward (-side * 0.034) so outer face sits flush at ±0.782 (3 mm recessed gap vs ±0.785 flank!)
-    mb.box((-side * 0.034, -0.47, 0.01), (0.072, 0.94, 0.52), "body", bevel=0.014, segments=2, smooth=True)
-    # Rub strip & exterior door handle
-    mb.box((side * 0.008, -0.47, -0.09), (0.022, 0.90, 0.045), "dark")
-    mb.box((side * 0.014, -0.78, 0.16), (0.024, 0.13, 0.032), "dark", bevel=0.004)
-    # Interior door card & armrest
-    mb.box((-side * 0.079, -0.47, 0.02), (0.025, 0.86, 0.44), "interior")
-    mb.box((-side * 0.107, -0.45, 0.06), (0.055, 0.46, 0.05), "dark", bevel=0.008)
-    # Upper window frame (aligned to flush door plane)
-    mb.box((-side * 0.034, -0.92, 0.48), (0.04, 0.045, 0.45), "dark")
-    mb.box((-side * 0.074, -0.56, 0.70), (0.04, 0.74, 0.038), "dark")
-    mb.slab(
-        [
-            (-side * 0.034, -0.06, 0.27), (-side * 0.034, -0.10, 0.27),
-            (-side * 0.094, -0.24, 0.70), (-side * 0.094, -0.20, 0.70),
-        ],
-        0.04, "dark",
-    )
-    # Side mirror housing (moves with door; housing stays aligned to CarSpec mirror_l_pos / mirror_r_pos!)
-    mb.box((side * 0.06, -0.14, 0.30), (0.16, 0.05, 0.045), "dark")
-    mb.box((side * 0.18, -0.14, 0.31), (0.15, 0.08, 0.11), "body", bevel=0.012, segments=2, smooth=True)
 
+    def rel(wx: float, wy: float, wz: float) -> tuple[float, float, float]:
+        return (wx - px, wy - py, wz - pz)
+
+    # Flush outer door skin (world x ∈ [0.708 .. 0.782], 3 mm inset vs flank ±0.785)
+    mb.box(rel(side * 0.745, 0.25, 0.26), (0.074, 0.93, 0.51), "body", bevel=0.014, segments=2, smooth=True)
+    # Rub strip & exterior door handle (flush with body rub strip ±0.802)
+    mb.box(rel(side * 0.788, 0.25, 0.16), (0.022, 0.90, 0.045), "dark")
+    mb.box(rel(side * 0.794, -0.06, 0.41), (0.024, 0.13, 0.032), "dark", bevel=0.004)
+    # Interior door card & armrest
+    mb.box(rel(side * 0.702, 0.25, 0.27), (0.025, 0.86, 0.44), "interior")
+    mb.box(rel(side * 0.674, 0.27, 0.31), (0.055, 0.46, 0.05), "dark", bevel=0.008)
+
+    # Tapered upper window frame matching exact A/B pillar & roof tumblehome (zero protrusion!)
+    mb.add_strut(rel(side * 0.742, 0.690, 0.515), rel(side * 0.634, 0.485, 0.942), 0.034, 0.036, "dark", bevel=0.003)
+    mb.add_strut(rel(side * 0.634, 0.485, 0.942), rel(side * 0.634, -0.210, 0.942), 0.034, 0.034, "dark", bevel=0.003)
+    mb.add_strut(rel(side * 0.744, -0.210, 0.515), rel(side * 0.634, -0.210, 0.942), 0.034, 0.036, "dark", bevel=0.003)
+
+    # Side mirror housing (stalk anchored cleanly into flush door; outer mirror aligned to CarSpec)
+    mb.box(rel(side * 0.835, 0.58, 0.55), (0.16, 0.05, 0.045), "dark")
+    mb.box(rel(side * 0.96, 0.58, 0.56), (0.15, 0.08, 0.11), "body", bevel=0.012, segments=2, smooth=True)
+
+    glass_pts = [
+        (side * 0.738, 0.665, 0.525),
+        (side * 0.740, -0.195, 0.525),
+        (side * 0.636, -0.195, 0.928),
+        (side * 0.636, 0.475, 0.928),
+    ]
     if not is_left:
-        # Fixed glass on passenger door
-        mb.slab(
-            [
-                (-side * 0.036, -0.12, 0.28), (-side * 0.036, -0.90, 0.28),
-                (-side * 0.094, -0.90, 0.68), (-side * 0.094, -0.24, 0.68),
-            ],
-            0.018, "glass",
-        )
+        mb.slab([rel(x, y, z) for (x, y, z) in glass_pts], 0.018, "glass")
     door_obj = mb.finalize(pivot)
     apply_smooth_polish(door_obj, angle_deg=38.0)
 
     if is_left:
-        # Separate child DriverWindowGlass mesh for power window animation
+        # Separate child DriverWindowGlass with origin on door beltline so rolling down shrinks cleanly into door
+        glass_origin_world = Vector((-0.740, 0.25, 0.520))
         gmb = MB("DriverWindowGlass", mats)
         gmb.slab(
-            [
-                (0.036, -0.12, 0.28), (0.036, -0.90, 0.28),
-                (0.094, -0.90, 0.68), (0.094, -0.24, 0.68),
-            ],
+            [(x - glass_origin_world.x, y - glass_origin_world.y, z - glass_origin_world.z) for (x, y, z) in glass_pts],
             0.018, "glass",
         )
-        glass_obj = gmb.finalize(Vector((0.0, 0.0, 0.0)))
+        glass_obj = gmb.finalize(Vector(rel(glass_origin_world.x, glass_origin_world.y, glass_origin_world.z)))
         glass_obj.parent = door_obj
 
     return door_obj

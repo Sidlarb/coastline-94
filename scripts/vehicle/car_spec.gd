@@ -77,7 +77,7 @@ extends Resource
 @export var radio_rot_x: float = -0.18
 @export var handbrake_pos: Vector3 = Vector3(0.0, 0.30, 0.06)
 @export var pbrake_led_pos: Vector3 = Vector3(-0.205, 0.530, -0.495)
-@export var glovebox_pos: Vector3 = Vector3(0.38, 0.43, -0.53)
+@export var glovebox_pos: Vector3 = Vector3(0.38, 0.448, -0.53)
 @export var charm_pos: Vector3 = Vector3(0.0, 0.98, -0.48)
 @export var dice_pos: Vector3 = Vector3(-0.07, 0.98, -0.48)
 @export var compass_pos: Vector3 = Vector3(0.18, 0.62, -0.62)
@@ -85,7 +85,7 @@ extends Resource
 @export var dome_light_pos: Vector3 = Vector3(0.0, 1.005, 0.14)
 
 @export var seat_l_pos: Vector3 = Vector3(-0.42, 0.48, 0.08)
-@export var seat_r_pos: Vector3 = Vector3(0.54, 0.44, -0.26)
+@export var seat_r_pos: Vector3 = Vector3(0.42, 0.48, 0.08)
 @export var exit_l_pos: Vector3 = Vector3(-1.82, 0.25, 0.16)
 @export var exit_r_pos: Vector3 = Vector3(1.68, 0.25, -0.08)
 @export var push_door_l_pos: Vector3 = Vector3(-0.68, 1.08, -0.52)
@@ -136,6 +136,17 @@ extends Resource
 @export var roof_col_size: Vector3 = Vector3(1.28, 0.07, 2.52)
 @export var trunk_lip_pos: Vector3 = Vector3(0.0, 0.22, 2.26)
 @export var center_of_mass: Vector3 = Vector3(0.0, 0.16, -0.04)
+
+# Solid seat & console physics hitboxes (Godot coords)
+@export var front_seat_x: float = 0.35
+@export var front_seat_base_yz: Vector2 = Vector2(0.20, 0.02)
+@export var front_seat_back_yz: Vector2 = Vector2(0.54, 0.24)
+@export var front_seat_back_height: float = 0.62
+@export var console_barrier_yz: Vector2 = Vector2(0.32, 0.10)
+@export var has_rear_seat_collider: bool = true
+@export var rear_seat_base_yz: Vector2 = Vector2(0.20, 0.78)
+@export var rear_seat_back_yz: Vector2 = Vector2(0.50, 0.96)
+@export var rear_seat_back_height: float = 0.72
 
 
 static func create_spec(id: String) -> CarSpec:
@@ -218,7 +229,7 @@ static func create_spec(id: String) -> CarSpec:
 			s.dome_light_pos = Vector3(0.0, 0.94, 0.12)
 
 			s.seat_l_pos = Vector3(-0.40, 0.42, 0.08)
-			s.seat_r_pos = Vector3(0.50, 0.40, -0.22)
+			s.seat_r_pos = Vector3(0.40, 0.42, 0.08)
 			s.exit_l_pos = Vector3(-1.76, 0.22, 0.14)
 			s.exit_r_pos = Vector3(1.66, 0.22, -0.06)
 			s.push_door_l_pos = Vector3(-0.67, 1.00, -0.46)
@@ -234,8 +245,8 @@ static func create_spec(id: String) -> CarSpec:
 			s.exhaust_slot_pos = Vector3(-0.45, -0.04, 2.18)
 			s.fuel_cap_pos = Vector3(0.82, 0.40, 1.52)
 
-			s.door_latch_local_pos = Vector3(0.102, 0.165, 0.24)
-			s.window_switch_local_pos = Vector3(0.112, 0.095, 0.34)
+			s.door_latch_local_pos = Vector3(0.104, 0.165, 0.24)
+			s.window_switch_local_pos = Vector3(0.114, 0.095, 0.34)
 			s.window_drop_y = 0.36
 
 			s.mirror_l_pos = Vector3(-0.18, 0.31, 0.182)
@@ -256,11 +267,20 @@ static func create_spec(id: String) -> CarSpec:
 			s.chassis_floor_size = Vector3(1.56, 0.13, 4.42)
 			s.chassis_floor_pos = Vector3(0.0, -0.04, 0.0)
 			s.bulkhead_enabled = true
-			s.bulkhead_pos = Vector3(0.0, 0.27, 1.04)
-			s.bulkhead_size = Vector3(1.44, 0.48, 0.10)
+			s.bulkhead_pos = Vector3(0.0, 0.29, 1.04)
+			s.bulkhead_size = Vector3(1.44, 0.56, 0.10)
 			s.trunk_side_x = 0.64
 			s.trunk_side_pos_yz = Vector2(0.28, 1.58)
 			s.trunk_side_size = Vector3(0.10, 0.50, 1.10)
+			s.front_seat_x = 0.36
+			s.front_seat_base_yz = Vector2(0.14, -0.02)
+			s.front_seat_back_yz = Vector2(0.48, 0.20)
+			s.front_seat_back_height = 0.60
+			s.console_barrier_yz = Vector2(0.26, 0.04)
+			s.has_rear_seat_collider = true
+			s.rear_seat_base_yz = Vector2(0.16, 0.72)
+			s.rear_seat_back_yz = Vector2(0.45, 0.96)
+			s.rear_seat_back_height = 0.62
 			s.engine_col_pos = Vector3(0.0, 0.30, -1.52)
 			s.engine_col_size = Vector3(1.52, 0.34, 1.32)
 			s.roof_col_pos = Vector3(0.0, 0.98, 0.18)
@@ -345,7 +365,7 @@ static func create_spec(id: String) -> CarSpec:
 			s.dome_light_pos = Vector3(0.0, 1.16, 0.14)
 
 			s.seat_l_pos = Vector3(-0.38, 0.56, 0.14)
-			s.seat_r_pos = Vector3(0.48, 0.52, -0.14)
+			s.seat_r_pos = Vector3(0.38, 0.56, 0.14)
 			s.exit_l_pos = Vector3(-1.72, 0.28, 0.18)
 			s.exit_r_pos = Vector3(1.62, 0.28, -0.04)
 			s.push_door_l_pos = Vector3(-0.64, 1.22, -0.36)
@@ -363,8 +383,8 @@ static func create_spec(id: String) -> CarSpec:
 			s.exhaust_slot_pos = Vector3(-0.40, 0.04, 1.78)
 			s.fuel_cap_pos = Vector3(0.77, 0.54, 1.28)
 
-			s.door_latch_local_pos = Vector3(0.100, 0.185, 0.24)
-			s.window_switch_local_pos = Vector3(0.110, 0.115, 0.34)
+			s.door_latch_local_pos = Vector3(0.102, 0.185, 0.24)
+			s.window_switch_local_pos = Vector3(0.112, 0.115, 0.34)
 			s.window_drop_y = 0.42
 
 			s.mirror_l_pos = Vector3(-0.18, 0.38, 0.182)
@@ -386,6 +406,12 @@ static func create_spec(id: String) -> CarSpec:
 			s.trunk_side_x = 0.70
 			s.trunk_side_pos_yz = Vector2(0.46, 1.06)
 			s.trunk_side_size = Vector3(0.10, 0.56, 1.34)
+			s.front_seat_x = 0.34
+			s.front_seat_base_yz = Vector2(0.26, 0.04)
+			s.front_seat_back_yz = Vector2(0.60, 0.25)
+			s.front_seat_back_height = 0.68
+			s.console_barrier_yz = Vector2(0.38, 0.10)
+			s.has_rear_seat_collider = false
 			s.engine_col_pos = Vector3(0.0, 0.44, -1.24)
 			s.engine_col_size = Vector3(1.40, 0.38, 1.06)
 			s.roof_col_pos = Vector3(0.0, 1.22, 0.62)
