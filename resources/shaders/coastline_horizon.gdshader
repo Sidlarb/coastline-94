@@ -34,5 +34,5 @@ void fragment() {
 	float base_fade = smoothstep(0.0, 0.26, v_height_t);
 	col = mix(horizon_color, col, base_fade);
 
-	ALBEDO = clamp(col, vec3(0.02), vec3(1.5));
+	ALBEDO = clamp(col, vec3(0.0012), vec3(1.5));
 }

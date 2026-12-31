@@ -184,11 +184,57 @@ func _add_plaque_sign(parent: Node3D, curve: Curve3D, dist_m: float, c_len: floa
 		lbl.font_size = 34
 		lbl.pixel_size = 0.0068
 		lbl.outline_size = 5
+		lbl.shaded = true
+		lbl.double_sided = false
 		lbl.position = Vector3(0.0, 2.35, sz)
 		if sz < 0.0:
 			lbl.rotation.y = PI
 		lbl.modulate = text_col
 		sroot.add_child(lbl)
+
+
+func _sample_footprint_heights(rules: GrandTourRules, center: Vector3, yaw: float, half_x: float, half_z: float) -> Vector2:
+	var yc: float = float(rules.sample_terrain_y(center.x, center.z))
+	var mn: float = yc
+	var mx: float = yc
+	var bas: Basis = Basis(Vector3.UP, yaw)
+	for cx: float in [-half_x, half_x]:
+		for cz: float in [-half_z, half_z]:
+			var cp: Vector3 = center + bas * Vector3(cx, 0.0, cz)
+			var cy: float = float(rules.sample_terrain_y(cp.x, cp.z))
+			mn = minf(mn, cy)
+			mx = maxf(mx, cy)
+	return Vector2(mn, mx)
+
+
+func _add_masonry_plinth(parent: Node3D, base_pos: Vector3, yaw: float, size_xz: Vector2, height: float, mat: Material) -> void:
+	_add_box(parent, Vector3(size_xz.x, height, size_xz.y), Vector3(base_pos.x, base_pos.y - height * 0.5 - 0.25, base_pos.z), mat, Vector3(0.0, yaw, 0.0), false)
+
+
+func _add_mesh_or_fallback(parent: Node3D, mesh: Mesh, pos: Vector3, yaw: float, scale_v: Vector3, fallback_sz: Vector3, fallback_mat: Material, add_col: bool = false) -> Node3D:
+	if mesh != null:
+		var mi: MeshInstance3D = MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.position = pos
+		mi.rotation.y = yaw
+		mi.scale = scale_v
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(mi)
+		if add_col:
+			var sb: StaticBody3D = StaticBody3D.new()
+			sb.collision_layer = 1
+			sb.position = pos
+			sb.rotation.y = yaw
+			var cs: CollisionShape3D = CollisionShape3D.new()
+			var bx: BoxShape3D = BoxShape3D.new()
+			bx.size = fallback_sz * scale_v
+			cs.shape = bx
+			cs.position = Vector3(0.0, bx.size.y * 0.5, 0.0)
+			sb.add_child(cs)
+			parent.add_child(sb)
+		return mi
+	var fb: Node3D = _add_box(parent, fallback_sz * scale_v, pos + Vector3(0.0, fallback_sz.y * scale_v.y * 0.5, 0.0), fallback_mat, Vector3(0.0, yaw, 0.0), add_col)
+	return fb
 
 
 func build_set_piece(parent: Node3D, chunk: Dictionary, rules: GrandTourRules, models: Dictionary, mats: Dictionary) -> Node3D:
@@ -207,6 +253,14 @@ func build_set_piece(parent: Node3D, chunk: Dictionary, rules: GrandTourRules, m
 			return _build_alpine_dam_wall(parent, chunk, mats)
 		"landslide_gallery":
 			return _build_landslide_gallery(parent, chunk, models, mats)
+		"highland_teahouse_stop":
+			return _build_highland_teahouse_stop(parent, chunk, rules, models, mats)
+		"mistwood_pass_summit":
+			return _build_mistwood_pass_summit(parent, chunk, rules, models, mats)
+		"cedar_gorge_hamlet":
+			return _build_cedar_gorge_hamlet(parent, chunk, rules, models, mats)
+		"finish_riverbend_bridge":
+			return _build_finish_riverbend_bridge(parent, chunk, rules, models, mats)
 	return null
 
 
@@ -575,4 +629,265 @@ func _build_landslide_gallery(parent: Node3D, chunk: Dictionary, models: Diction
 	var mat_wood: Material = mats.get("wood", _mat_steel) as Material
 	var mat_warn: Material = mats.get("warn", _mat_amber_glow) as Material
 	_add_plaque_sign(parent, curve, c_len * 0.12, c_len, half_w + 1.8, "GALLERY COLLAPSE\nSINGLE LANE", mat_wood, mat_warn, Color(0.12, 0.09, 0.06))
+	return root
+
+
+func _build_highland_teahouse_stop(parent: Node3D, chunk: Dictionary, rules: GrandTourRules, models: Dictionary, mats: Dictionary) -> Node3D:
+	var curve: Curve3D = chunk["curve"] as Curve3D
+	var c_len: float = float(chunk["length_m"])
+	var half_w: float = float(chunk["width"]) * 0.5
+	var fr: Dictionary = _sample_frame(curve, c_len * 0.50, c_len)
+	var pos: Vector3 = fr["pos"] as Vector3
+	var right: Vector3 = fr["right"] as Vector3
+	var yaw: float = float(fr["yaw"])
+	var side: float = 1.0 if float(chunk.get("asymmetry", 0.0)) < 0.0 else -1.0
+
+	var root: Node3D = Node3D.new()
+	root.name = "SetPiece_HighlandTeahouseStop"
+	root.add_to_group("gt_set_pieces")
+	root.add_to_group("gt_hero_vistas")
+	parent.add_child(root)
+
+	var mat_wood: Material = mats.get("wood", _mat_limestone_dark) as Material
+	var mat_dirt: Material = mats.get("dirt", _mat_limestone) as Material
+	var mat_warn: Material = mats.get("warn", _mat_amber_glow) as Material
+
+	# Gravel roadside pullout apron with deep stone/dirt foundation skirt
+	var pad_pos: Vector3 = pos + right * (side * (half_w + 4.8))
+	var pad_root: Node3D = Node3D.new()
+	pad_root.position = Vector3(pad_pos.x, pos.y, pad_pos.z)
+	pad_root.rotation.y = yaw
+	root.add_child(pad_root)
+	_add_box(pad_root, Vector3(9.8, 4.2, 22.2), Vector3(0.0, -2.28, 0.0), _mat_limestone_dark, Vector3.ZERO, false)
+	_add_box(pad_root, Vector3(9.6, 0.35, 22.0), Vector3(0.0, -0.14, 0.0), mat_dirt, Vector3.ZERO, true)
+
+	# Roadside Teahouse seated cleanly on apron facing the highway
+	var th_pos: Vector3 = pos + right * (side * (half_w + 6.9))
+	th_pos.y = pos.y - 0.06
+	var th_yaw: float = yaw + (-PI * 0.5 if side > 0.0 else PI * 0.5)
+	_add_mesh_or_fallback(root, models.get("roadside_teahouse", null) as Mesh, th_pos, th_yaw, Vector3.ONE, Vector3(8.5, 4.0, 5.8), mat_wood, false)
+	_add_masonry_plinth(root, th_pos, th_yaw, Vector2(8.2, 5.4), 4.6, _mat_limestone_dark)
+
+	# Warm pergola lanterns
+	var l_anchor: Vector3 = pos + right * (side * (half_w + 4.2))
+	_add_lamp(root, Vector3(l_anchor.x, pos.y + 3.0, l_anchor.z) - (fr["fwd"] as Vector3) * 2.4, Color(1.0, 0.72, 0.34), 3.6, 20.0)
+	_add_lamp(root, Vector3(l_anchor.x, pos.y + 3.0, l_anchor.z) + (fr["fwd"] as Vector3) * 2.4, Color(1.0, 0.72, 0.34), 3.6, 20.0)
+
+	# Stone roadside spring fountain beside the pullout
+	var sp_pos: Vector3 = pos + right * (side * (half_w + 4.4)) - (fr["fwd"] as Vector3) * 7.8
+	sp_pos.y = pos.y - 0.08
+	_add_mesh_or_fallback(root, models.get("stone_spring", null) as Mesh, sp_pos, th_yaw, Vector3.ONE, Vector3(3.4, 2.4, 1.8), _mat_limestone, false)
+
+	# Salvage crate near pullout edge
+	var salv: StaticBody3D = ROADSIDE_SALVAGE_SCRIPT.new() as StaticBody3D
+	salv.set("salvage_kind", "fuel_stash")
+	var s_pos: Vector3 = pos + right * (side * (half_w + 3.2)) + (fr["fwd"] as Vector3) * 6.5
+	salv.position = Vector3(s_pos.x, pos.y + 0.08, s_pos.z)
+	root.add_child(salv)
+
+	_add_plaque_sign(root, curve, c_len * 0.50 - 26.0, c_len, side * (half_w + 2.2), "PINE CLIMB\nTEA HOUSE", mat_wood, mat_warn, Color(0.12, 0.09, 0.06))
+	return root
+
+
+func _build_mistwood_pass_summit(parent: Node3D, chunk: Dictionary, rules: GrandTourRules, models: Dictionary, mats: Dictionary) -> Node3D:
+	var curve: Curve3D = chunk["curve"] as Curve3D
+	var c_len: float = float(chunk["length_m"])
+	var half_w: float = float(chunk["width"]) * 0.5
+	var fr: Dictionary = _sample_frame(curve, c_len * 0.50, c_len)
+	var pos: Vector3 = fr["pos"] as Vector3
+	var right: Vector3 = fr["right"] as Vector3
+	var yaw: float = float(fr["yaw"])
+
+	var root: Node3D = Node3D.new()
+	root.name = "SetPiece_MistwoodPassSummit"
+	root.add_to_group("gt_set_pieces")
+	root.add_to_group("gt_hero_vistas")
+	parent.add_child(root)
+
+	var mat_wood: Material = mats.get("wood", _mat_limestone_dark) as Material
+	var mat_warn: Material = mats.get("warn", _mat_amber_glow) as Material
+
+	# Monumental summit arch spanning road cleanly (>11.4m wide, >7.0m clear headroom)
+	var arch_pos: Vector3 = Vector3(pos.x, pos.y - 0.12, pos.z)
+	_add_mesh_or_fallback(root, models.get("pass_summit_arch", null) as Mesh, arch_pos, yaw, Vector3.ONE, Vector3(13.2, 8.2, 2.6), _mat_limestone, false)
+
+	# Warm amber lanterns under arch eaves
+	_add_lamp(root, pos + right * -5.4 + Vector3(0.0, 5.4, 0.0), Color(1.0, 0.72, 0.32), 4.0, 24.0)
+	_add_lamp(root, pos + right * 5.4 + Vector3(0.0, 5.4, 0.0), Color(1.0, 0.72, 0.32), 4.0, 24.0)
+
+	# Shaded summit elevation banner mounted on arch beam (both sides!)
+	for fdir: float in [1.0, -1.0]:
+		var lbl: Label3D = Label3D.new()
+		lbl.text = "MISTWOOD PASS • ELEV. 1,030 M"
+		lbl.font_size = 44
+		lbl.pixel_size = 0.0072
+		lbl.outline_size = 8
+		lbl.shaded = true
+		lbl.double_sided = false
+		lbl.position = pos + (fr["fwd"] as Vector3) * (-1.38 * fdir) + Vector3(0.0, 8.12, 0.0)
+		lbl.rotation.y = yaw if fdir > 0.0 else yaw + PI
+		lbl.modulate = Color(0.98, 0.90, 0.64)
+		root.add_child(lbl)
+
+	# Side stone spring fountain & distant ridge lookout silhouette
+	var sp_pos: Vector3 = pos + right * (half_w + 5.6) + (fr["fwd"] as Vector3) * 8.0
+	sp_pos.y = float(rules.sample_terrain_y(sp_pos.x, sp_pos.z)) - 0.08
+	_add_mesh_or_fallback(root, models.get("stone_spring", null) as Mesh, sp_pos, yaw - PI * 0.5, Vector3.ONE, Vector3(3.4, 2.4, 1.8), _mat_limestone, false)
+
+	var tower_pos: Vector3 = pos - right * 26.0 + (fr["fwd"] as Vector3) * 18.0
+	tower_pos.y = float(rules.sample_terrain_y(tower_pos.x, tower_pos.z)) - 0.5
+	var tw: Node3D = Node3D.new()
+	tw.position = tower_pos
+	root.add_child(tw)
+	_add_box(tw, Vector3(2.8, 12.0, 2.8), Vector3(0.0, 6.0, 0.0), mat_wood)
+	_add_box(tw, Vector3(4.2, 2.8, 4.2), Vector3(0.0, 13.0, 0.0), _mat_limestone_dark)
+	_add_box(tw, Vector3(5.0, 0.6, 5.0), Vector3(0.0, 14.7, 0.0), mat_wood)
+	_add_lamp(tw, Vector3(0.0, 13.4, 0.0), Color(1.0, 0.66, 0.28), 3.2, 28.0)
+
+	_add_plaque_sign(root, curve, c_len * 0.50 - 30.0, c_len, half_w + 2.2, "MISTWOOD PASS\nELEV. 1,030 M", mat_wood, mat_warn, Color(0.12, 0.09, 0.06))
+	return root
+
+
+func _build_cedar_gorge_hamlet(parent: Node3D, chunk: Dictionary, rules: GrandTourRules, models: Dictionary, mats: Dictionary) -> Node3D:
+	var curve: Curve3D = chunk["curve"] as Curve3D
+	var c_len: float = float(chunk["length_m"])
+	var half_w: float = float(chunk["width"]) * 0.5
+	var fr: Dictionary = _sample_frame(curve, c_len * 0.50, c_len)
+	var pos: Vector3 = fr["pos"] as Vector3
+	var right: Vector3 = fr["right"] as Vector3
+	var fwd: Vector3 = fr["fwd"] as Vector3
+	var yaw: float = float(fr["yaw"])
+
+	var root: Node3D = Node3D.new()
+	root.name = "SetPiece_CedarGorgeHamlet"
+	root.add_to_group("gt_set_pieces")
+	root.add_to_group("gt_hero_vistas")
+	parent.add_child(root)
+
+	var mat_wood: Material = mats.get("wood", _mat_limestone_dark) as Material
+	var mat_warn: Material = mats.get("warn", _mat_amber_glow) as Material
+
+	# Pick gentler side for hamlet houses
+	var p_r: Vector3 = pos + right * 14.0
+	var p_l: Vector3 = pos - right * 14.0
+	var slope_r: float = float(rules.sample_terrain_slope_and_rim(p_r.x, p_r.z)["slope_deg"])
+	var slope_l: float = float(rules.sample_terrain_slope_and_rim(p_l.x, p_l.z)["slope_deg"])
+	var side: float = 1.0 if slope_r <= slope_l else -1.0
+	var face_yaw: float = yaw + (-PI * 0.5 if side > 0.0 else PI * 0.5)
+
+	var house_mesh: Mesh = models.get("house_highland_timber", null) as Mesh
+	var h_offsets: Array[Array] = [[-16.0, 12.5, 0.96], [2.0, 14.5, 1.04], [19.0, 12.2, 0.92]]
+	for ho: Array in h_offsets:
+		var sc: float = float(ho[2])
+		var hyaw: float = face_yaw + (float(ho[0]) * 0.01)
+		var hp: Vector3 = pos + fwd * float(ho[0]) + right * (side * (half_w + float(ho[1])))
+		var hminmax: Vector2 = _sample_footprint_heights(rules, hp, hyaw, 3.6 * sc, 2.9 * sc)
+		hp.y = lerpf(hminmax.x, hminmax.y, 0.35)
+		_add_mesh_or_fallback(root, house_mesh, hp, hyaw, Vector3.ONE * sc, Vector3(7.8, 7.2, 6.8), _mat_limestone, false)
+		_add_masonry_plinth(root, hp, hyaw, Vector2(7.4 * sc, 6.1 * sc), 5.6, _mat_limestone_dark)
+		_add_lamp(root, hp + Vector3(0.0, 4.2, 0.0) - right * (side * 3.8), Color(1.0, 0.72, 0.34), 3.0, 22.0)
+
+	# Roadside teahouse on opposite side grounded on a masonry plinth
+	var th_p: Vector3 = pos - right * (side * (half_w + 8.8)) - fwd * 4.0
+	var th_yaw_h: float = face_yaw + PI
+	var th_mm: Vector2 = _sample_footprint_heights(rules, th_p, th_yaw_h, 4.0, 2.6)
+	th_p.y = minf(lerpf(th_mm.x, th_mm.y, 0.35), pos.y) - 0.08
+	_add_mesh_or_fallback(root, models.get("roadside_teahouse", null) as Mesh, th_p, th_yaw_h, Vector3.ONE, Vector3(8.5, 4.0, 5.8), mat_wood, false)
+	_add_masonry_plinth(root, th_p, th_yaw_h, Vector2(8.2, 5.4), 4.8, _mat_limestone_dark)
+	_add_lamp(root, th_p + right * (side * 3.5) + Vector3(0.0, 3.0, 0.0), Color(1.0, 0.74, 0.36), 3.4, 20.0)
+
+	# Shimmering shallow stream bed running beside the village hollow
+	var stream_p: Vector3 = pos - right * (side * (half_w + 15.5))
+	var stream_mi: MeshInstance3D = MeshInstance3D.new()
+	var spm: PlaneMesh = PlaneMesh.new()
+	spm.size = Vector2(9.0, 52.0)
+	stream_mi.mesh = spm
+	stream_mi.material_override = _mat_reservoir
+	stream_mi.position = Vector3(stream_p.x, pos.y - 1.35, stream_p.z)
+	stream_mi.rotation.y = yaw
+	stream_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(stream_mi)
+
+	_add_plaque_sign(root, curve, c_len * 0.50 - 28.0, c_len, side * (half_w + 2.2), "CEDAR CREEK\nVILLAGE", mat_wood, mat_warn, Color(0.12, 0.09, 0.06))
+	return root
+
+
+func _build_finish_riverbend_bridge(parent: Node3D, chunk: Dictionary, rules: GrandTourRules, models: Dictionary, mats: Dictionary) -> Node3D:
+	var curve: Curve3D = chunk["curve"] as Curve3D
+	var c_len: float = float(chunk["length_m"])
+	var half_w: float = float(chunk["width"]) * 0.5
+	var dist: float = maxf(28.0, c_len - 24.0)
+	var fr: Dictionary = _sample_frame(curve, dist, c_len)
+	var pos: Vector3 = fr["pos"] as Vector3
+	var right: Vector3 = fr["right"] as Vector3
+	var fwd: Vector3 = fr["fwd"] as Vector3
+	var yaw: float = float(fr["yaw"])
+
+	var root: Node3D = Node3D.new()
+	root.name = "SetPiece_FinishRiverbendBridge"
+	root.add_to_group("gt_set_pieces")
+	root.add_to_group("gt_finish_landmark")
+	root.add_to_group("gt_hero_vistas")
+	root.set_meta("finish_pos", pos)
+	parent.add_child(root)
+
+	var mat_wood: Material = mats.get("wood", _mat_limestone_dark) as Material
+	var mat_warn: Material = mats.get("warn", _mat_amber_glow) as Material
+
+	# Hero Stone Arch Valley Bridge framing the finish straight (open carriageway X = -5.6..+5.6)
+	var br_pos: Vector3 = Vector3(pos.x, pos.y - 0.08, pos.z)
+	_add_mesh_or_fallback(root, models.get("stone_arch_bridge", null) as Mesh, br_pos, yaw, Vector3.ONE, Vector3(13.2, 2.0, 26.0), _mat_limestone, false)
+
+	# Shimmering river plane underneath the stone bridge arches
+	var riv_mi: MeshInstance3D = MeshInstance3D.new()
+	var rpm: PlaneMesh = PlaneMesh.new()
+	rpm.size = Vector2(56.0, 28.0)
+	riv_mi.mesh = rpm
+	riv_mi.material_override = _mat_reservoir
+	riv_mi.position = Vector3(pos.x, pos.y - 4.6, pos.z)
+	riv_mi.rotation.y = yaw
+	riv_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(riv_mi)
+
+	# Warm amber corner bollard lamps on the 4 bridge piers
+	for bx: float in [-5.8, 5.8]:
+		for bz: float in [-11.8, 11.8]:
+			var lp: Vector3 = pos + right * bx + fwd * bz + Vector3(0.0, 2.4, 0.0)
+			_add_lamp(root, lp, Color(1.0, 0.72, 0.34), 3.8, 22.0)
+
+	# Celebratory Timber Finish Banner across bridge entrance (clear headroom >= 7.0m)
+	var banner: Node3D = Node3D.new()
+	banner.position = pos - fwd * 12.2
+	banner.rotation.y = yaw
+	root.add_child(banner)
+	for sx: float in [-6.1, 6.1]:
+		_add_box(banner, Vector3(0.45, 7.6, 0.45), Vector3(sx, 3.8, 0.0), mat_wood)
+	_add_box(banner, Vector3(12.8, 1.1, 0.38), Vector3(0.0, 7.25, 0.0), mat_wood)
+	for fz: float in [0.24, -0.24]:
+		var lbl_f: Label3D = Label3D.new()
+		lbl_f.text = "RIVERBEND STONE BRIDGE — FINISH"
+		lbl_f.font_size = 44
+		lbl_f.pixel_size = 0.0072
+		lbl_f.outline_size = 8
+		lbl_f.shaded = true
+		lbl_f.double_sided = false
+		lbl_f.position = Vector3(0.0, 7.25, fz)
+		if fz < 0.0:
+			lbl_f.rotation.y = PI
+		lbl_f.modulate = Color(1.0, 0.88, 0.52)
+		banner.add_child(lbl_f)
+
+	# Grounded regional timber house(s) on gentle riverbank terrain only (skip sheer cliffs)
+	var house_mesh: Mesh = models.get("house_highland_timber", null) as Mesh
+	for side_h: float in [-1.0, 1.0]:
+		var hp: Vector3 = pos + right * (side_h * (half_w + 13.5)) + fwd * 4.5
+		var hyaw: float = yaw + (-PI * 0.5 if side_h > 0.0 else PI * 0.5)
+		var hmm: Vector2 = _sample_footprint_heights(rules, hp, hyaw, 3.6, 2.9)
+		if hmm.y - hmm.x > 3.5:
+			continue
+		hp.y = lerpf(hmm.x, hmm.y, 0.30)
+		_add_mesh_or_fallback(root, house_mesh, hp, hyaw, Vector3.ONE, Vector3(7.8, 7.2, 6.8), _mat_limestone, false)
+		_add_masonry_plinth(root, hp, hyaw, Vector2(7.4, 6.1), 10.5, _mat_limestone_dark)
+
+	_add_plaque_sign(root, curve, maxf(12.0, dist - 34.0), c_len, half_w + 2.2, "FINISH AHEAD\nRIVERBEND BRIDGE", mat_wood, mat_warn, Color(0.12, 0.09, 0.06))
 	return root

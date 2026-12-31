@@ -88,14 +88,25 @@ const BIOME_ENV_GLB_PATHS: Dictionary = {
 	"barrier_alpine": "res://assets/models/env_barrier_alpine_stone.glb"
 }
 
+const HIGHLAND_ENV_GLB_PATHS: Dictionary = {
+	"house_highland_timber": "res://assets/models/env_house_highland_timber.glb",
+	"roadside_teahouse": "res://assets/models/env_roadside_teahouse.glb",
+	"stone_spring": "res://assets/models/env_stone_spring.glb",
+	"pass_summit_arch": "res://assets/models/env_pass_summit_arch.glb",
+	"stone_arch_bridge": "res://assets/models/env_stone_arch_bridge.glb",
+	"mossy_retaining_wall": "res://assets/models/env_mossy_retaining_wall.glb"
+}
+
 const WORLD_POOLED_BATCH_KEYS: Array[String] = [
 	"MM_UtilityPoles",
-	"MM_StoneWall", "MM_Guardrail", "MM_FenceRural", "MM_WallCanyon", "MM_BarrierAlpine",
+	"MM_StoneWall", "MM_Guardrail", "MM_FenceRural", "MM_WallCanyon", "MM_BarrierAlpine", "MM_MossyRetainingWall",
 	"MM_boulder", "MM_rock_aegean_limestone", "MM_rock_aegean_stack",
 	"MM_rock_canyon_butte", "MM_rock_canyon_spire", "MM_rock_alpine_crag", "MM_rock_forest_mossy",
 	"MM_HillsideConifers", "MM_HillsideBroadleaf",
 	"MM_bush_med", "MM_bush_autumn"
 ]
+
+static var _boot_default_applied: bool = false
 
 const ROAD_SEGS: int = 54
 const GRID_STEP: float = 10.0
@@ -114,8 +125,9 @@ var peninsula: GrandTourRules = null # Named 'peninsula' for CarController/Atmos
 const REAL_TERRAIN_TILE_CELLS: int = 8 # 8 * 10m = 80m world-space tile
 var _chunks_root: Node3D = null
 var _terrain_tiles_root: Node3D = null
-var _terrain_tiles: Dictionary = {} # Vector2i -> {"node": Node3D, "refs": int}
+var _terrain_tiles: Dictionary = {} # Vector2i -> {"node": Node3D, "refs": int, "roadbed": bool}
 var _chunk_tile_keys: Dictionary = {} # int -> Array[Vector2i]
+var _chunk_roadbed_tile_keys: Dictionary = {} # int -> Array[Vector2i]
 var _starter_garage: StarterGarage = null
 var _traffic_root: Node3D = null
 var _ocean_mesh: MeshInstance3D = null
@@ -125,7 +137,11 @@ var _loaded_chunks: Dictionary = {} # chunk_idx -> Node3D
 var _pending_chunk_queue: Array[int] = []
 var _pending_terrain_tiles: Array[Vector2i] = []
 var _pending_foliage_chunks: Array[int] = []
+var _active_foliage_job: Dictionary = {}
+var _pending_wildflower_chunks: Array[int] = []
 var _pending_stamps_chunks: Array[int] = []
+var _pending_canopy_furniture_chunks: Array[int] = []
+var _pending_free_nodes: Array[Node] = []
 var _last_center_idx: int = -1
 var _traffic_cars: Array[RigidBody3D] = []
 var _traffic_spline_start_idx: int = -1
@@ -176,7 +192,8 @@ var _decor_vis_scale: float = 1.0
 var _world_batches_root: Node3D = null
 var _world_batch_chunks: Dictionary = {} # chunk_idx -> Dictionary(batch_key -> {"mesh", "tfs", "cols"})
 var _world_batch_nodes: Dictionary = {} # batch_key -> MultiMeshInstance3D
-var _world_batches_dirty: bool = false
+var _dirty_world_batch_keys: Dictionary = {} # batch_key -> true
+var _mat_lot_plinth: StandardMaterial3D = null
 var _convoy_traffic_suppressed: bool = false
 var _vignette_models: Dictionary = {}
 var _town_models: Dictionary = {}
@@ -187,6 +204,9 @@ var _stamp_mats: Dictionary = {}
 var _windmill_hubs: Array[Node3D] = []
 var _horizon_mats: Array[ShaderMaterial] = []
 var _foliage_shader_mats: Array[ShaderMaterial] = []
+var _mat_warm_window: StandardMaterial3D = null
+var _mat_masonry_plinth: StandardMaterial3D = null
+var _highland_meshes: Dictionary = {}
 var _last_leg_idx: int = -1
 var _finish_pos: Vector3 = Vector3.ZERO
 var _has_finish_pos: bool = false
@@ -233,7 +253,13 @@ func _ready() -> void:
 		"boulder": ROADSIDE_BOULDER_MODEL,
 		"log_stack": LOG_STACK_MODEL,
 		"olive": TREE_OLIVE_MODEL,
-		"bush_med": BUSH_MED_MODEL
+		"bush_med": BUSH_MED_MODEL,
+		"house_highland_timber": _highland_meshes.get("house_highland_timber", null),
+		"roadside_teahouse": _highland_meshes.get("roadside_teahouse", null),
+		"stone_spring": _highland_meshes.get("stone_spring", null),
+		"pass_summit_arch": _highland_meshes.get("pass_summit_arch", null),
+		"stone_arch_bridge": _highland_meshes.get("stone_arch_bridge", null),
+		"mossy_retaining_wall": _highland_meshes.get("mossy_retaining_wall", null)
 	}
 	_set_piece_mats = {
 		"mud": _mat_mud_bog,
@@ -242,7 +268,8 @@ func _ready() -> void:
 		"dirt": _mat_dirt_std,
 		"post_white": _mat_post_white,
 		"cone": _mat_cone,
-		"warn": _mat_sign_warn
+		"warn": _mat_sign_warn,
+		"warm_window": _mat_warm_window
 	}
 	_stamp_models = {
 		"stone_wall": STONE_WALL_LOW_MODEL,
@@ -256,6 +283,14 @@ func _ready() -> void:
 		"wood": _mat_wood
 	}
 
+	if not GameState._is_audit_mode() and not _boot_default_applied:
+		_boot_default_applied = true
+		var snap_v: Variant = GameState.get("_loaded_world_snapshot")
+		var snap_empty: bool = (not (snap_v is Dictionary)) or (snap_v as Dictionary).is_empty()
+		var cm_boot: Node = get_tree().root.get_node_or_null("ConvoyNetManager")
+		var net_online: bool = (cm_boot != null and cm_boot.has_method("is_online") and bool(cm_boot.call("is_online")))
+		if GameState.expedition_id == "coast_to_cape" and snap_empty and not net_online:
+			GameState.expedition_id = "timber_ridge_highway"
 	var active_exp_id: String = "endless_highway" if GameState._is_audit_mode() else GameState.expedition_id
 	peninsula = GrandTourRules.new(GameState.world_seed, active_exp_id)
 
@@ -299,9 +334,9 @@ func _ready() -> void:
 		_spawn_chunk(ci, true)
 	_flush_pending_streaming()
 	_last_center_idx = 0
-	_flush_world_batches()
+	_flush_world_batches(-1)
 	if _road_furniture != null and _road_furniture.has_method("flush_batches"):
-		_road_furniture.call("flush_batches")
+		_road_furniture.call("flush_batches", -1)
 	_update_tree_shadow_gating()
 	_rebuild_traffic_corridor()
 
@@ -362,7 +397,7 @@ func _process(delta: float) -> void:
 		var cz: float = floor(anchor.z / 120.0) * 120.0
 		_sky_clouds_root.global_position = Vector3(cx, 0.0, cz)
 	if _horizon_root != null:
-		_horizon_root.global_position = Vector3(anchor.x, 0.0, anchor.z)
+		_horizon_root.global_position = Vector3(anchor.x, anchor.y - 45.0, anchor.z)
 
 	var center_idx: int = peninsula.get_chunk_index_near(anchor, _last_center_idx)
 	var chunk_changed: bool = (center_idx != _last_center_idx)
@@ -408,51 +443,87 @@ func _process(delta: float) -> void:
 			AudioManager.play_sfx("horn_long", -3.0, 1.05)
 
 	# Mutually exclusive per-frame budget streaming: at most ONE heavy task per frame
+	var did_heavy_task: bool = false
 	if not _pending_chunk_queue.is_empty():
 		var next_ci: int = _pending_chunk_queue.pop_front()
 		if not _loaded_chunks.has(next_ci) and next_ci >= maxi(0, center_idx - KEEP_BEHIND_CHUNKS):
 			_spawn_chunk(next_ci, false)
+			did_heavy_task = true
 			if _pending_chunk_queue.is_empty():
 				_rebuild_traffic_corridor()
 	elif not _pending_terrain_tiles.is_empty():
-		# Time-sliced terrain tile builder (<= 1.5 ms per frame, nearest-to-anchor first!)
-		var t_start_us: int = Time.get_ticks_usec()
-		var built_any: bool = false
-		while not _pending_terrain_tiles.is_empty():
-			if built_any and (Time.get_ticks_usec() - t_start_us) >= 1500:
-				break
-			var best_qi: int = 0
-			var best_qd2: float = INF
-			var tile_m: float = float(REAL_TERRAIN_TILE_CELLS) * GRID_STEP
-			for qi: int in range(_pending_terrain_tiles.size()):
-				var qk: Vector2i = _pending_terrain_tiles[qi]
-				var tcx: float = (float(qk.x) + 0.5) * tile_m
-				var tcz: float = (float(qk.y) + 0.5) * tile_m
-				var d2: float = (tcx - anchor.x) * (tcx - anchor.x) + (tcz - anchor.z) * (tcz - anchor.z)
-				if d2 < best_qd2:
-					best_qd2 = d2
-					best_qi = qi
-			var tkey: Vector2i = _pending_terrain_tiles[best_qi]
-			_pending_terrain_tiles.remove_at(best_qi)
-			if _terrain_tiles.has(tkey):
-				var entry: Dictionary = _terrain_tiles[tkey] as Dictionary
-				if entry["node"] == null:
-					var tn: Node3D = _build_real_terrain_tile(tkey.x, tkey.y)
-					_terrain_tiles_root.add_child(tn)
-					entry["node"] = tn
-					built_any = true
+		# Build at most 1 terrain tile per frame during live driving (roadbed tiles first, then nearest!)
+		var best_qi: int = 0
+		var best_is_rb: bool = false
+		var best_qd2: float = INF
+		var tile_m: float = float(REAL_TERRAIN_TILE_CELLS) * GRID_STEP
+		for qi: int in range(_pending_terrain_tiles.size()):
+			var qk: Vector2i = _pending_terrain_tiles[qi]
+			var is_rb: bool = false
+			if _terrain_tiles.has(qk):
+				is_rb = bool((_terrain_tiles[qk] as Dictionary).get("roadbed", false))
+			var tcx: float = (float(qk.x) + 0.5) * tile_m
+			var tcz: float = (float(qk.y) + 0.5) * tile_m
+			var d2: float = (tcx - anchor.x) * (tcx - anchor.x) + (tcz - anchor.z) * (tcz - anchor.z)
+			var better: bool = false
+			if is_rb and not best_is_rb:
+				better = true
+			elif is_rb == best_is_rb and d2 < best_qd2:
+				better = true
+			if better:
+				best_is_rb = is_rb
+				best_qd2 = d2
+				best_qi = qi
+		var tkey: Vector2i = _pending_terrain_tiles[best_qi]
+		_pending_terrain_tiles.remove_at(best_qi)
+		if _terrain_tiles.has(tkey):
+			var entry: Dictionary = _terrain_tiles[tkey] as Dictionary
+			if entry["node"] == null:
+				var tn: Node3D = _build_real_terrain_tile(tkey.x, tkey.y)
+				_terrain_tiles_root.add_child(tn)
+				entry["node"] = tn
+				did_heavy_task = true
+	elif not _active_foliage_job.is_empty():
+		_step_foliage_job(3000)
+		did_heavy_task = true
 	elif not _pending_foliage_chunks.is_empty():
-		var fol_ci: int = _pending_foliage_chunks.pop_front()
-		if _loaded_chunks.has(fol_ci):
-			_dress_chunk_foliage(fol_ci)
+		var fol_ci: int = _pop_ready_chunk_queue(_pending_foliage_chunks)
+		if fol_ci >= 0 and _loaded_chunks.has(fol_ci):
+			var fol_root: Node3D = _loaded_chunks[fol_ci] as Node3D
+			var fol_ch: Dictionary = peninsula.get_chunk(fol_ci)
+			if is_instance_valid(fol_root) and not fol_ch.is_empty():
+				_begin_foliage_job(fol_root, fol_ch)
+				_step_foliage_job(3000)
+				did_heavy_task = true
+	elif not _pending_wildflower_chunks.is_empty():
+		var wf_ci: int = _pop_ready_chunk_queue(_pending_wildflower_chunks)
+		if wf_ci >= 0 and _loaded_chunks.has(wf_ci):
+			_dress_chunk_wildflowers(wf_ci)
+			did_heavy_task = true
 	elif not _pending_stamps_chunks.is_empty():
-		var st_ci: int = _pending_stamps_chunks.pop_front()
-		if _loaded_chunks.has(st_ci):
+		var st_ci: int = _pop_ready_chunk_queue(_pending_stamps_chunks)
+		if st_ci >= 0 and _loaded_chunks.has(st_ci):
 			_dress_chunk_stamps_and_micro(st_ci)
-	if _world_batches_dirty:
-		_flush_world_batches()
+			did_heavy_task = true
+	elif not _pending_canopy_furniture_chunks.is_empty():
+		var cf_ci: int = _pop_ready_chunk_queue(_pending_canopy_furniture_chunks)
+		if cf_ci >= 0 and _loaded_chunks.has(cf_ci):
+			_dress_chunk_canopy_and_furniture(cf_ci)
+			did_heavy_task = true
+
+	# Staggered teardown: free at most 2 retired terrain nodes per frame (zero collider-free spikes!)
+	var freed_n: int = 0
+	while not _pending_free_nodes.is_empty() and freed_n < 2:
+		var old_n: Node = _pending_free_nodes.pop_front()
+		if old_n != null and is_instance_valid(old_n):
+			old_n.queue_free()
+		freed_n += 1
+
+	# Incremental MultiMesh batch rebuilds (1 key when busy, 2 when idle!)
+	if not _dirty_world_batch_keys.is_empty():
+		_flush_world_batches(1 if did_heavy_task else 2)
 	if _road_furniture != null and _road_furniture.has_method("flush_batches"):
-		_road_furniture.call("flush_batches")
+		_road_furniture.call("flush_batches", 2)
 
 
 func _setup_starter_trio() -> void:
@@ -580,14 +651,18 @@ func force_stream_around(world_pos: Vector3) -> void:
 			_spawn_chunk(ci, true)
 	_pending_chunk_queue.clear()
 	_flush_pending_streaming()
-	_flush_world_batches()
+	_flush_world_batches(-1)
 	if _road_furniture != null and _road_furniture.has_method("flush_batches"):
-		_road_furniture.call("flush_batches")
+		_road_furniture.call("flush_batches", -1)
 	_update_tree_shadow_gating()
 	_rebuild_traffic_corridor()
 
 
 func _flush_pending_streaming() -> void:
+	while not _pending_free_nodes.is_empty():
+		var old_n: Node = _pending_free_nodes.pop_front()
+		if old_n != null and is_instance_valid(old_n):
+			old_n.queue_free()
 	while not _pending_terrain_tiles.is_empty():
 		var tkey: Vector2i = _pending_terrain_tiles.pop_front()
 		if _terrain_tiles.has(tkey):
@@ -596,14 +671,24 @@ func _flush_pending_streaming() -> void:
 				var tn: Node3D = _build_real_terrain_tile(tkey.x, tkey.y)
 				_terrain_tiles_root.add_child(tn)
 				entry["node"] = tn
+	if not _active_foliage_job.is_empty():
+		_step_foliage_job(-1)
 	while not _pending_foliage_chunks.is_empty():
 		var fol_ci: int = _pending_foliage_chunks.pop_front()
 		if _loaded_chunks.has(fol_ci):
 			_dress_chunk_foliage(fol_ci)
+	while not _pending_wildflower_chunks.is_empty():
+		var wf_ci: int = _pending_wildflower_chunks.pop_front()
+		if _loaded_chunks.has(wf_ci):
+			_dress_chunk_wildflowers(wf_ci)
 	while not _pending_stamps_chunks.is_empty():
 		var st_ci: int = _pending_stamps_chunks.pop_front()
 		if _loaded_chunks.has(st_ci):
 			_dress_chunk_stamps_and_micro(st_ci)
+	while not _pending_canopy_furniture_chunks.is_empty():
+		var cf_ci: int = _pending_canopy_furniture_chunks.pop_front()
+		if _loaded_chunks.has(cf_ci):
+			_dress_chunk_canopy_and_furniture(cf_ci)
 
 
 func get_loaded_chunk_indices() -> Array[int]:
@@ -621,8 +706,13 @@ func get_region_name_at(world_pos: Vector3) -> String:
 
 
 func _unload_chunk(idx: int) -> void:
+	if int(_active_foliage_job.get("idx", -1)) == idx:
+		_active_foliage_job.clear()
 	_pending_foliage_chunks.erase(idx)
+	_pending_wildflower_chunks.erase(idx)
 	_pending_stamps_chunks.erase(idx)
+	_pending_canopy_furniture_chunks.erase(idx)
+	_chunk_roadbed_tile_keys.erase(idx)
 	if _chunk_tile_keys.has(idx):
 		var keys: Array = _chunk_tile_keys[idx] as Array
 		for key_var: Variant in keys:
@@ -634,7 +724,8 @@ func _unload_chunk(idx: int) -> void:
 					_pending_terrain_tiles.erase(tkey)
 					var tn: Node3D = entry["node"] as Node3D
 					if tn != null and is_instance_valid(tn):
-						tn.queue_free()
+						tn.visible = false
+						_pending_free_nodes.append(tn)
 					_terrain_tiles.erase(tkey)
 				else:
 					entry["refs"] = new_refs
@@ -645,8 +736,10 @@ func _unload_chunk(idx: int) -> void:
 			n.queue_free()
 		_loaded_chunks.erase(idx)
 	if _world_batch_chunks.has(idx):
+		var old_keys: Dictionary = _world_batch_chunks[idx] as Dictionary
+		for bk_var: Variant in old_keys.keys():
+			_dirty_world_batch_keys[str(bk_var)] = true
 		_world_batch_chunks.erase(idx)
-		_world_batches_dirty = true
 	if _road_furniture != null and _road_furniture.has_method("remove_chunk"):
 		_road_furniture.call("remove_chunk", idx)
 	peninsula.roads.erase("gt_chunk_%d" % idx)
@@ -663,7 +756,9 @@ func _spawn_chunk(idx: int, synchronous: bool = false) -> void:
 	_loaded_chunks[idx] = root
 	if not synchronous:
 		_pending_foliage_chunks.append(idx)
+		_pending_wildflower_chunks.append(idx)
 		_pending_stamps_chunks.append(idx)
+		_pending_canopy_furniture_chunks.append(idx)
 	peninsula.roads["gt_chunk_%d" % idx] = {
 		"curve": chunk["curve"],
 		"surface": chunk["surface"],
@@ -1118,6 +1213,51 @@ func _cache_foliage_meshes() -> void:
 			_prop_mesh_cache[bk] = bdup
 		binst.free()
 
+	# Pack 18A: Shared warm emissive window material, dark masonry plinth & Timber Ridge Highway .glb assets
+	_mat_warm_window = StandardMaterial3D.new()
+	_mat_warm_window.albedo_color = Color(0.96, 0.84, 0.58)
+	_mat_warm_window.emission_enabled = true
+	_mat_warm_window.emission = Color(1.0, 0.72, 0.34)
+	_mat_warm_window.emission_energy_multiplier = 0.0
+	_mat_warm_window.roughness = 0.36
+	_mat_masonry_plinth = StandardMaterial3D.new()
+	_mat_masonry_plinth.albedo_color = Color(0.28, 0.27, 0.25)
+	_mat_masonry_plinth.roughness = 0.94
+	_highland_meshes.clear()
+	for hk_var: Variant in HIGHLAND_ENV_GLB_PATHS.keys():
+		var hk: String = str(hk_var)
+		var hpath: String = str(HIGHLAND_ENV_GLB_PATHS[hk])
+		if not ResourceLoader.exists(hpath):
+			continue
+		var hps: PackedScene = load(hpath) as PackedScene
+		if hps == null:
+			continue
+		var hinst: Node = hps.instantiate()
+		if hinst == null:
+			continue
+		var hmi: MeshInstance3D = hinst.find_child("*", true, false) as MeshInstance3D
+		if hmi == null and hinst is MeshInstance3D:
+			hmi = hinst as MeshInstance3D
+		if hmi == null:
+			for hc: Node in hinst.find_children("*", "MeshInstance3D", true, false):
+				hmi = hc as MeshInstance3D
+				if hmi != null:
+					break
+		if hmi != null and hmi.mesh != null:
+			var hdup: Mesh = hmi.mesh.duplicate(true) as Mesh
+			for hsi: int in range(hdup.get_surface_count()):
+				var hmat: Material = hdup.surface_get_material(hsi)
+				if hmat != null and hmat.resource_name.begins_with("Mat_WarmWindow"):
+					hdup.surface_set_material(hsi, _mat_warm_window)
+				elif hmat is BaseMaterial3D:
+					var hstd: BaseMaterial3D = hmat as BaseMaterial3D
+					hstd.vertex_color_use_as_albedo = true
+					hstd.roughness = maxf(hstd.roughness, 0.86)
+			_highland_meshes[hk] = hdup
+			if hk == "mossy_retaining_wall":
+				_prop_mesh_cache[hk] = hdup
+		hinst.free()
+
 
 func _build_endless_ocean() -> void:
 	_ocean_mesh = MeshInstance3D.new()
@@ -1158,8 +1298,8 @@ func _build_horizon_backdrop() -> void:
 			var a1: float = lerpf(-PI, PI, float(i + 1) / float(segs))
 			var h0: float = _horizon_ridge_height(a0, peak_h, phase)
 			var h1: float = _horizon_ridge_height(a1, peak_h, phase)
-			var p0_b: Vector3 = Vector3(sin(a0) * rad, -140.0, -cos(a0) * rad)
-			var p1_b: Vector3 = Vector3(sin(a1) * rad, -140.0, -cos(a1) * rad)
+			var p0_b: Vector3 = Vector3(sin(a0) * rad, -420.0, -cos(a0) * rad)
+			var p1_b: Vector3 = Vector3(sin(a1) * rad, -420.0, -cos(a1) * rad)
 			var p0_t: Vector3 = Vector3(sin(a0) * rad, h0, -cos(a0) * rad)
 			var p1_t: Vector3 = Vector3(sin(a1) * rad, h1, -cos(a1) * rad)
 			st.add_vertex(p0_b)
@@ -1306,6 +1446,8 @@ func _build_chunk_node(chunk: Dictionary, synchronous: bool = true) -> Node3D:
 	road_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var shoulder_st: SurfaceTool = SurfaceTool.new()
 	shoulder_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var embank_st: SurfaceTool = SurfaceTool.new()
+	embank_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var stripe_st: SurfaceTool = SurfaceTool.new()
 	stripe_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var edge_st: SurfaceTool = SurfaceTool.new()
@@ -1361,6 +1503,13 @@ func _build_chunk_node(chunk: Dictionary, synchronous: bool = true) -> Node3D:
 			else:
 				_add_quad_uv(shoulder_st, prev_sl, prev_l, cur_l, cur_sl, Vector2(1.0, v0), Vector2(0.0, v0), Vector2(0.0, v1), Vector2(1.0, v1))
 				_add_quad_uv(shoulder_st, prev_r, prev_sr, cur_sr, cur_r, Vector2(0.0, v0), Vector2(1.0, v0), Vector2(1.0, v1), Vector2(0.0, v1))
+				# Fix 4: Solid downward earthen/rock embankment skirts (-10.0m, visual only, zero collision)
+				var p_sl_b: Vector3 = prev_sl + Vector3(0.0, -10.0, 0.0)
+				var c_sl_b: Vector3 = cur_sl + Vector3(0.0, -10.0, 0.0)
+				var p_sr_b: Vector3 = prev_sr + Vector3(0.0, -10.0, 0.0)
+				var c_sr_b: Vector3 = cur_sr + Vector3(0.0, -10.0, 0.0)
+				_add_quad_uv(embank_st, prev_sl, cur_sl, c_sl_b, p_sl_b, Vector2(0.0, v0), Vector2(0.0, v1), Vector2(1.0, v1), Vector2(1.0, v0))
+				_add_quad_uv(embank_st, cur_sr, prev_sr, p_sr_b, c_sr_b, Vector2(0.0, v1), Vector2(0.0, v0), Vector2(1.0, v0), Vector2(1.0, v1))
 
 			if surface == "asphalt":
 				var c0: Vector3 = (prev_l + prev_r) * 0.5 + Vector3(0.0, 0.03, 0.0)
@@ -1395,6 +1544,8 @@ func _build_chunk_node(chunk: Dictionary, synchronous: bool = true) -> Node3D:
 		shoulder_st.generate_normals()
 		var sh_mat: Material = _shoulder_mats.get(road_style, _mat_dirt) as Material
 		_add_mesh_body(root, "RoadShoulders", shoulder_st.commit(), sh_mat, true, "surface_dirt")
+		embank_st.generate_normals()
+		_add_mesh_body(root, "RoadEmbankmentSkirt", embank_st.commit(), sh_mat, false, "")
 
 	if surface == "asphalt":
 		stripe_st.generate_normals()
@@ -1421,7 +1572,7 @@ func _build_chunk_node(chunk: Dictionary, synchronous: bool = true) -> Node3D:
 			_build_rock_tunnel(root, curve, c_len, half_w)
 
 	# 2c. Golden-Ratio Framed Hero Landmarks
-	if bool(chunk.get("is_finish", false)):
+	if bool(chunk.get("is_finish", false)) and str(chunk.get("set_piece_kind", "")) != "finish_riverbend_bridge":
 		_build_finish_cape_plaza(root, chunk)
 	var vf: Dictionary = chunk.get("vista_frame", {}) as Dictionary
 	var v_kind: String = str(vf.get("kind", chunk.get("vista_kind", "")))
@@ -1482,7 +1633,10 @@ func _build_chunk_node(chunk: Dictionary, synchronous: bool = true) -> Node3D:
 	var has_sp_c: bool = (not sp_kind_c.is_empty()) and (sp_kind_c != "finish_cape_lighthouse")
 	var town_kind: String = str(chunk.get("town_kind", ""))
 	if has_sp_c and _set_pieces != null:
-		_set_pieces.call("build_set_piece", root, chunk, peninsula, _set_piece_models, _set_piece_mats)
+		var sp_node: Node3D = _set_pieces.call("build_set_piece", root, chunk, peninsula, _set_piece_models, _set_piece_mats) as Node3D
+		if sp_node != null and sp_node.has_meta("finish_pos"):
+			_finish_pos = sp_node.get_meta("finish_pos") as Vector3
+			_has_finish_pos = true
 	elif not town_kind.is_empty() and _towns != null:
 		_towns.call("build_town_hub", root, chunk, peninsula, _town_models)
 	elif _vignettes != null:
@@ -1509,6 +1663,31 @@ func _build_chunk_node(chunk: Dictionary, synchronous: bool = true) -> Node3D:
 	return root
 
 
+func _are_chunk_roadbed_tiles_ready(chunk_idx: int) -> bool:
+	if not _chunk_roadbed_tile_keys.has(chunk_idx):
+		return true
+	var rkeys: Array = _chunk_roadbed_tile_keys[chunk_idx] as Array
+	for kv: Variant in rkeys:
+		var tk: Vector2i = kv as Vector2i
+		if not _terrain_tiles.has(tk):
+			continue
+		if (_terrain_tiles[tk] as Dictionary)["node"] == null:
+			return false
+	return true
+
+
+func _pop_ready_chunk_queue(queue: Array[int]) -> int:
+	for qi: int in range(queue.size()):
+		var ci: int = queue[qi]
+		if not _loaded_chunks.has(ci):
+			queue.remove_at(qi)
+			return -1
+		if _are_chunk_roadbed_tiles_ready(ci):
+			queue.remove_at(qi)
+			return ci
+	return -1
+
+
 func _dress_chunk_foliage(chunk_idx: int) -> void:
 	if not _loaded_chunks.has(chunk_idx):
 		return
@@ -1519,6 +1698,17 @@ func _dress_chunk_foliage(chunk_idx: int) -> void:
 	if chunk.is_empty():
 		return
 	_populate_chunk_foliage(root, chunk)
+
+
+func _dress_chunk_wildflowers(chunk_idx: int) -> void:
+	if not _loaded_chunks.has(chunk_idx):
+		return
+	var root: Node3D = _loaded_chunks[chunk_idx] as Node3D
+	if not is_instance_valid(root):
+		return
+	var chunk: Dictionary = peninsula.get_chunk(chunk_idx)
+	if chunk.is_empty():
+		return
 	if _living_nature != null:
 		_living_nature.call("populate_chunk_wildflowers", root, chunk, peninsula)
 
@@ -1541,6 +1731,17 @@ func _dress_chunk_stamps_and_micro(chunk_idx: int) -> void:
 	var skip_micro: bool = has_sp_c or (not town_kind.is_empty()) or (vig_kind in ["aegean_village_pass", "aegean_cliff_overlook", "canyon_abandoned_gas", "orchard_red_barn", "orchard_cider_stand", "woods_logging_camp", "woods_covered_bridge", "woods_sawmill_yard", "alpine_stone_chalet_pass", "alpine_snow_shed", "lagoon_boat_dock", "cape_weather_station"])
 	if not skip_micro:
 		_populate_chunk_micro_landmarks(root, chunk)
+
+
+func _dress_chunk_canopy_and_furniture(chunk_idx: int) -> void:
+	if not _loaded_chunks.has(chunk_idx):
+		return
+	var root: Node3D = _loaded_chunks[chunk_idx] as Node3D
+	if not is_instance_valid(root):
+		return
+	var chunk: Dictionary = peninsula.get_chunk(chunk_idx)
+	if chunk.is_empty():
+		return
 	_populate_hillside_forest_canopy(root, chunk)
 	if _road_furniture != null:
 		_road_furniture.call("populate_road_furniture", root, chunk, peninsula)
@@ -1640,34 +1841,42 @@ func _acquire_real_road_terrain_tiles(chunk_idx: int, curve: Curve3D, c_len: flo
 		var sp: Vector3 = curve.sample_baked(c_len * float(si) / 8.0)
 		sample_pts.append(Vector2(sp.x, sp.z))
 	var keep_r2: float = (TERRAIN_VIS_HALF_X + 68.0) * (TERRAIN_VIS_HALF_X + 68.0)
+	var roadbed_r2: float = 115.0 * 115.0
 
 	var used_keys: Array[Vector2i] = []
+	var roadbed_keys: Array[Vector2i] = []
 	for tz: int in range(tz_min, tz_max + 1):
 		for tx: int in range(tx_min, tx_max + 1):
 			var tcx: float = (float(tx) + 0.5) * tile_m
 			var tcz: float = (float(tz) + 0.5) * tile_m
-			var near_curve: bool = false
+			var best_d2: float = INF
 			for sp2: Vector2 in sample_pts:
 				var dx: float = tcx - sp2.x
 				var dz: float = tcz - sp2.y
-				if (dx * dx + dz * dz) <= keep_r2:
-					near_curve = true
-					break
-			if not near_curve:
+				var d2: float = dx * dx + dz * dz
+				if d2 < best_d2:
+					best_d2 = d2
+			if best_d2 > keep_r2:
 				continue
+			var is_rb: bool = (best_d2 <= roadbed_r2)
 			var tkey: Vector2i = Vector2i(tx, tz)
 			if _terrain_tiles.has(tkey):
 				var entry: Dictionary = _terrain_tiles[tkey] as Dictionary
 				entry["refs"] = int(entry["refs"]) + 1
+				if is_rb:
+					entry["roadbed"] = true
 			elif synchronous:
 				var tile_node: Node3D = _build_real_terrain_tile(tx, tz)
 				_terrain_tiles_root.add_child(tile_node)
-				_terrain_tiles[tkey] = {"node": tile_node, "refs": 1}
+				_terrain_tiles[tkey] = {"node": tile_node, "refs": 1, "roadbed": is_rb}
 			else:
-				_terrain_tiles[tkey] = {"node": null, "refs": 1}
+				_terrain_tiles[tkey] = {"node": null, "refs": 1, "roadbed": is_rb}
 				_pending_terrain_tiles.append(tkey)
 			used_keys.append(tkey)
+			if is_rb:
+				roadbed_keys.append(tkey)
 	_chunk_tile_keys[chunk_idx] = used_keys
+	_chunk_roadbed_tile_keys[chunk_idx] = roadbed_keys
 
 
 func _build_real_terrain_tile(tx: int, tz: int) -> Node3D:
@@ -1725,6 +1934,43 @@ func _build_real_terrain_tile(tx: int, tz: int) -> Node3D:
 			_add_quad_col_uv(vis_st, d, c, b, a, c1[rx], c1[rx + 1], c0[rx + 1], c0[rx], u1[rx], u1[rx + 1], u0[rx + 1], u0[rx])
 			if minf(minf(d0[rx], d0[rx + 1]), minf(d1[rx], d1[rx + 1])) <= col_r_limit:
 				_add_quad(col_st, d, c, b, a)
+
+	# Fix 4: Outward-facing perimeter skirts (-85m, visual only, 0 extra DC) so exposed high-valley
+	# tile rims never appear as floating paper slivers from below!
+	var skirt_drop: Vector3 = Vector3(0.0, -85.0, 0.0)
+	var rn_last: int = REAL_TERRAIN_TILE_CELLS
+	var north_v: Array[Vector3] = grid_v[0] as Array[Vector3]
+	var north_c: Array[Color] = grid_c[0] as Array[Color]
+	var north_u: Array[Vector2] = grid_uv[0] as Array[Vector2]
+	var south_v: Array[Vector3] = grid_v[rn_last] as Array[Vector3]
+	var south_c: Array[Color] = grid_c[rn_last] as Array[Color]
+	var south_u: Array[Vector2] = grid_uv[rn_last] as Array[Vector2]
+	for rx: int in range(rn_last):
+		var np0: Vector3 = north_v[rx]
+		var np1: Vector3 = north_v[rx + 1]
+		var nc0: Color = north_c[rx].darkened(0.18)
+		var nc1: Color = north_c[rx + 1].darkened(0.18)
+		_add_quad_col_uv(vis_st, np0, np1, np1 + skirt_drop, np0 + skirt_drop, north_c[rx], north_c[rx + 1], nc1, nc0, north_u[rx], north_u[rx + 1], north_u[rx + 1], north_u[rx])
+		var sp0: Vector3 = south_v[rx]
+		var sp1: Vector3 = south_v[rx + 1]
+		var sc0: Color = south_c[rx].darkened(0.18)
+		var sc1: Color = south_c[rx + 1].darkened(0.18)
+		_add_quad_col_uv(vis_st, sp1, sp0, sp0 + skirt_drop, sp1 + skirt_drop, south_c[rx + 1], south_c[rx], sc0, sc1, south_u[rx + 1], south_u[rx], south_u[rx], south_u[rx + 1])
+	for rz: int in range(rn_last):
+		var w0: Vector3 = (grid_v[rz] as Array[Vector3])[0]
+		var w1: Vector3 = (grid_v[rz + 1] as Array[Vector3])[0]
+		var wc0: Color = (grid_c[rz] as Array[Color])[0]
+		var wc1: Color = (grid_c[rz + 1] as Array[Color])[0]
+		var wu0: Vector2 = (grid_uv[rz] as Array[Vector2])[0]
+		var wu1: Vector2 = (grid_uv[rz + 1] as Array[Vector2])[0]
+		_add_quad_col_uv(vis_st, w1, w0, w0 + skirt_drop, w1 + skirt_drop, wc1, wc0, wc0.darkened(0.18), wc1.darkened(0.18), wu1, wu0, wu0, wu1)
+		var e0: Vector3 = (grid_v[rz] as Array[Vector3])[rn_last]
+		var e1: Vector3 = (grid_v[rz + 1] as Array[Vector3])[rn_last]
+		var ec0: Color = (grid_c[rz] as Array[Color])[rn_last]
+		var ec1: Color = (grid_c[rz + 1] as Array[Color])[rn_last]
+		var eu0: Vector2 = (grid_uv[rz] as Array[Vector2])[rn_last]
+		var eu1: Vector2 = (grid_uv[rz + 1] as Array[Vector2])[rn_last]
+		_add_quad_col_uv(vis_st, e0, e1, e1 + skirt_drop, e0 + skirt_drop, ec0, ec1, ec1.darkened(0.18), ec0.darkened(0.18), eu0, eu1, eu1, eu0)
 
 	vis_st.generate_normals()
 	_add_mesh_body(tile, "SideTerrainVisual", vis_st.commit(), _mat_terrain_vcol, false, "")
@@ -2766,6 +3012,17 @@ func _build_scenic_pullout(parent: Node3D, curve: Curve3D, dist_m: float, side_s
 	salv.position = Vector3(0.0, 0.04, 2.2)
 	root.add_child(salv)
 
+	# Pack 18A: Add classic carved stone spring fountain on Timber Ridge Highway scenic pullouts
+	if peninsula != null and str(peninsula.expedition_id) in ["timber_ridge_highway", "safranbolu_bartin"]:
+		var sp_m: Mesh = _highland_meshes.get("stone_spring", null) as Mesh
+		if sp_m != null:
+			var sp_mi: MeshInstance3D = MeshInstance3D.new()
+			sp_mi.mesh = sp_m
+			sp_mi.position = Vector3(side_sign * 1.4, -0.06, -3.8)
+			sp_mi.rotation.y = -side_sign * PI * 0.5
+			sp_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(sp_mi)
+
 
 func _add_catenary_wire(st: SurfaceTool, a: Vector3, b: Vector3, sag: float, half_thick: float) -> void:
 	var segs: int = 8
@@ -2823,6 +3080,18 @@ func _build_roadside_infrastructure(parent: Node3D, chunk: Dictionary) -> void:
 		"quarry_bypass":
 			sp_skip_lo = c_len * 0.34
 			sp_skip_hi = c_len * 0.68
+		"highland_teahouse_stop":
+			sp_skip_lo = maxf(0.0, c_len * 0.50 - 20.0)
+			sp_skip_hi = minf(c_len, c_len * 0.50 + 20.0)
+		"mistwood_pass_summit":
+			sp_skip_lo = maxf(0.0, c_len * 0.50 - 12.0)
+			sp_skip_hi = minf(c_len, c_len * 0.50 + 12.0)
+		"cedar_gorge_hamlet":
+			sp_skip_lo = maxf(0.0, c_len * 0.50 - 26.0)
+			sp_skip_hi = minf(c_len, c_len * 0.50 + 26.0)
+		"finish_riverbend_bridge":
+			sp_skip_lo = maxf(0.0, c_len - 46.0)
+			sp_skip_hi = c_len + 4.0
 	var vig_infra: String = str(chunk.get("vignette_kind", ""))
 	if vig_infra == "canyon_rock_overhang":
 		sp_skip_lo = c_len * 0.38
@@ -2910,8 +3179,10 @@ func _build_roadside_infrastructure(parent: Node3D, chunk: Dictionary) -> void:
 		var is_coast: bool = biome == "aegean_coast"
 		var is_lagoon: bool = biome == "coastal_lagoon"
 		var is_canyon: bool = biome == "terracotta_canyon"
-		var is_alpine_b: bool = (biome == "alpine_pass" or sz_id_b.begins_with("ahmetusta_"))
-		var is_rural_fence_b: bool = (biome == "autumn_orchard" or sz_id_b == "safranbolu_foothills" or sz_id_b == "abdipasa_river_road" or sz_id_b == "bartin_valley_finish")
+		var is_alpine_b: bool = (biome == "alpine_pass" or sz_id_b.begins_with("mistwood_"))
+		var is_rural_fence_b: bool = (biome == "autumn_orchard" or sz_id_b == "timber_foothills" or sz_id_b == "riverbend_road" or sz_id_b == "riverbend_approach")
+		var retaining_wall_tfs: Array[Transform3D] = []
+		var wants_retaining: bool = (sz_id_b in ["timber_pine_climb", "mistwood_switchbacks", "mistwood_summit"]) and _prop_mesh_cache.has("mossy_retaining_wall")
 		var step_m: float = 5.4 if is_coast else (6.6 if is_canyon else 6.2)
 		var wd: float = 10.0
 		while wd < max_rail_d:
@@ -2963,6 +3234,26 @@ func _build_roadside_infrastructure(parent: Node3D, chunk: Dictionary) -> void:
 				fence_rural_tfs.append(tf_out)
 			else:
 				rail_tfs.append(tf_out)
+			# Fix 3: Mossy hillside retaining wall strictly on steep single-side rock cuts, clear of signs/lamps/poles
+			if wants_retaining and wd >= 44.0 and absf(wd - 87.0) >= 14.0 and (not has_stop or absf(wd - stop_dist) >= 38.0):
+				var rp_12_l: Vector3 = wp - wright * (half_w + 12.0)
+				var rp_18_l: Vector3 = wp - wright * (half_w + 18.0)
+				var ry_12_l: float = float(peninsula.sample_terrain_y(rp_12_l.x, rp_12_l.z))
+				var ry_18_l: float = float(peninsula.sample_terrain_y(rp_18_l.x, rp_18_l.z))
+				var rp_12_r: Vector3 = wp + wright * (half_w + 12.0)
+				var rp_18_r: Vector3 = wp + wright * (half_w + 18.0)
+				var ry_12_r: float = float(peninsula.sample_terrain_y(rp_12_r.x, rp_12_r.z))
+				var ry_18_r: float = float(peninsula.sample_terrain_y(rp_18_r.x, rp_18_r.z))
+				var ok_l: bool = (ry_12_l >= wp.y + 3.2 and ry_18_l >= wp.y + 5.2)
+				var ok_r: bool = (ry_12_r >= wp.y + 3.2 and ry_18_r >= wp.y + 5.2)
+				var pick_side: float = 0.0
+				if ok_l and ry_18_l >= ry_18_r + 1.5:
+					pick_side = -1.0
+				elif ok_r and ry_18_r >= ry_18_l + 1.5:
+					pick_side = 1.0
+				if pick_side != 0.0:
+					var rp_wall: Vector3 = wp + wright * (pick_side * (half_w + 4.45))
+					retaining_wall_tfs.append(Transform3D(Basis.from_euler(Vector3(0.0, wyaw, 0.0)), Vector3(rp_wall.x, wp.y - 0.50, rp_wall.z)))
 			wd += step_m
 		var b_ci: int = int(chunk["idx"])
 		if not wall_tfs.is_empty() and _prop_mesh_cache.has("stone_wall"):
@@ -2975,6 +3266,8 @@ func _build_roadside_infrastructure(parent: Node3D, chunk: Dictionary) -> void:
 			_register_world_batch(b_ci, "MM_WallCanyon", _prop_mesh_cache["wall_canyon"] as Mesh, wall_canyon_tfs)
 		if not barrier_alpine_tfs.is_empty() and _prop_mesh_cache.has("barrier_alpine"):
 			_register_world_batch(b_ci, "MM_BarrierAlpine", _prop_mesh_cache["barrier_alpine"] as Mesh, barrier_alpine_tfs)
+		if not retaining_wall_tfs.is_empty() and _prop_mesh_cache.has("mossy_retaining_wall"):
+			_register_world_batch(b_ci, "MM_MossyRetainingWall", _prop_mesh_cache["mossy_retaining_wall"] as Mesh, retaining_wall_tfs)
 
 	# C. Retro Highway Advisory Sign at biome transition / bridge / gallery / hairpin entry
 	var sign_text: String = ""
@@ -3114,13 +3407,19 @@ func _register_world_batch(chunk_idx: int, batch_key: String, mesh: Mesh, tfs: A
 		"tfs": tfs.duplicate(),
 		"cols": cols.duplicate()
 	}
-	_world_batches_dirty = true
+	_dirty_world_batch_keys[batch_key] = true
 
 
-func _flush_world_batches() -> void:
-	if not _world_batches_dirty or _world_batches_root == null or not is_instance_valid(_world_batches_root):
+func _flush_world_batches(max_keys: int = -1) -> void:
+	if _dirty_world_batch_keys.is_empty() or _world_batches_root == null or not is_instance_valid(_world_batches_root):
 		return
-	for batch_key: String in WORLD_POOLED_BATCH_KEYS:
+	var keys_to_flush: Array[String] = []
+	for bk_var: Variant in _dirty_world_batch_keys.keys():
+		keys_to_flush.append(str(bk_var))
+		if max_keys > 0 and keys_to_flush.size() >= max_keys:
+			break
+	for batch_key: String in keys_to_flush:
+		_dirty_world_batch_keys.erase(batch_key)
 		var merged_tfs: Array[Transform3D] = []
 		var merged_cols: Array[Color] = []
 		var mesh_ref: Mesh = null
@@ -3171,7 +3470,6 @@ func _flush_world_batches() -> void:
 				mm_fresh.set_instance_color(i, merged_cols[i])
 		mmi.multimesh = mm_fresh
 		mmi.visible = true
-	_world_batches_dirty = false
 
 
 func _update_tree_shadow_gating() -> void:
@@ -3234,6 +3532,8 @@ func set_cloud_shadow_params(strength: float, coverage: float, tint: Color, sun_
 func set_night_window_factor(night_t: float) -> void:
 	if _arch != null and _arch.has_method("set_night_window_factor"):
 		_arch.call("set_night_window_factor", night_t)
+	if _mat_warm_window != null:
+		_mat_warm_window.emission_energy_multiplier = lerpf(0.0, 3.6, night_t)
 
 
 func set_road_lamp_factor(lamp_t: float, mist_boost: float) -> void:
@@ -3261,6 +3561,13 @@ func _ecology_density(wx: float, wz: float, seed_i: int) -> float:
 
 
 func _populate_chunk_foliage(parent: Node3D, chunk: Dictionary) -> void:
+	if not _active_foliage_job.is_empty():
+		_step_foliage_job(-1)
+	_begin_foliage_job(parent, chunk)
+	_step_foliage_job(-1)
+
+
+func _begin_foliage_job(parent: Node3D, chunk: Dictionary) -> void:
 	var idx: int = int(chunk["idx"])
 	var biome: String = str(chunk["biome"])
 	var is_bridge: bool = bool(chunk["is_bridge"])
@@ -3457,11 +3764,6 @@ func _populate_chunk_foliage(parent: Node3D, chunk: Dictionary) -> void:
 
 	var buckets: Dictionary = {}
 	var color_buckets: Dictionary = {}
-	var tintable_species: Array[String] = [
-		"olive", "cypress", "pine", "autumn_gold", "autumn_rust",
-		"umbrella_pine", "redwood", "birch_autumn", "desert_juniper",
-		"bush_med", "bush_autumn"
-	]
 	var all_keys: Array[String] = species_pool + bush_pool + guild_bush_pool
 	all_keys.append("boulder")
 	for s: String in all_keys:
@@ -3473,598 +3775,779 @@ func _populate_chunk_foliage(parent: Node3D, chunk: Dictionary) -> void:
 	var tuft_cols: Array[Color] = []
 	var reed_tfs: Array[Transform3D] = []
 	var reed_cols: Array[Color] = []
-	var min_y: float = GrandTourRules.OCEAN_Y + (0.15 if is_lagoon else 0.55)
-	var open_lat_mult: float = lerpf(0.76, 1.25, openness)
+	_active_foliage_job = {
+		"idx": idx,
+		"parent": parent,
+		"chunk": chunk,
+		"biome": biome,
+		"sz_id_f": sz_id_f,
+		"is_bridge": is_bridge,
+		"half_w": half_w,
+		"curve": curve,
+		"c_len": c_len,
+		"has_stop": has_stop,
+		"stop_dist": stop_dist,
+		"has_town_f": has_town_f,
+		"town_dist_f": town_dist_f,
+		"town_side_f": town_side_f,
+		"is_coast": is_coast,
+		"is_lagoon": is_lagoon,
+		"water_side": water_side,
+		"openness": openness,
+		"rng": rng,
+		"species_pool": species_pool,
+		"bush_pool": bush_pool,
+		"guild_bush_pool": guild_bush_pool,
+		"grove_count": grove_count,
+		"y_scale_mult": y_scale_mult,
+		"tuft_base_col": tuft_base_col,
+		"tuft_attempts": int(round(float(tuft_attempts) * 1.30)),
+		"min_y": GrandTourRules.OCEAN_Y + (0.15 if is_lagoon else 0.55),
+		"open_lat_mult": lerpf(0.76, 1.25, openness),
+		"buckets": buckets,
+		"color_buckets": color_buckets,
+		"tuft_tfs": tuft_tfs,
+		"tuft_cols": tuft_cols,
+		"reed_tfs": reed_tfs,
+		"reed_cols": reed_cols,
+		"stage": 0,
+		"sub_stage": 0,
+		"cursor": 0,
+		"sub_f": 10.0,
+		"commit_keys": [] as Array[String]
+	}
 
-	# 1. Clustered ecological forest groves with slope/cliff-rim filtering & parent-child guilds
-	for _gi: int in range(grove_count):
-		var d_base: float = rng.randf_range(8.0, c_len - 8.0)
-		if has_stop and absf(d_base - stop_dist) < 42.0:
-			continue
-		for side: float in [-1.0, 1.0]:
-			if is_coast and side * water_side > 0.0 and rng.randf() < 0.64:
-				continue # Frame turquoise Aegean sea dynamically on left or right coast
-			var is_near_band: bool = rng.randf() < (0.58 if biome == "autumn_orchard" else 0.45)
-			var base_lat: float = rng.randf_range(half_w + 5.8, 21.0) if is_near_band else rng.randf_range(22.0, 92.0)
-			var lat_center: float = clampf(base_lat * open_lat_mult, half_w + 5.2, 102.0)
-			if is_bridge and lat_center < 22.0:
-				continue
-			var anchor_p: Vector3 = curve.sample_baked(d_base)
-			var anchor_p1: Vector3 = curve.sample_baked(minf(c_len, d_base + 2.0))
-			var anchor_fwd: Vector3 = Vector3(anchor_p1.x - anchor_p.x, 0.0, anchor_p1.z - anchor_p.z).normalized()
-			var anchor_r: Vector3 = anchor_fwd.cross(Vector3.UP).normalized()
-			var anchor_wp: Vector3 = anchor_p + anchor_r * (side * lat_center)
-			var dens: float = _ecology_density(anchor_wp.x, anchor_wp.z, peninsula.world_seed)
-			if sz_id_f != "woods_deep_redwoods" and not is_lagoon and biome != "terracotta_canyon" and dens < 0.34 and rng.randf() < 0.68:
-				continue # Natural open clearings between denser groves
-			var cluster_sz: int = rng.randi_range(2, 4)
-			for ci: int in range(cluster_sz):
-				var d: float = clampf(d_base + rng.randf_range(-9.0, 9.0), 4.0, c_len - 4.0)
-				if has_stop and absf(d - stop_dist) < 40.0:
-					continue
-				var p: Vector3 = curve.sample_baked(d)
-				var p1: Vector3 = curve.sample_baked(minf(c_len, d + 2.0))
-				var fwd: Vector3 = Vector3(p1.x - p.x, 0.0, p1.z - p.z).normalized()
-				var right: Vector3 = fwd.cross(Vector3.UP).normalized()
-				var lat_mag: float = clampf(lat_center + rng.randf_range(-5.5, 5.5), half_w + 4.8, 106.0)
-				if is_bridge and lat_mag < 20.0:
-					continue
-				if has_town_f and absf(d - town_dist_f) < 28.0 and (side * town_side_f > 0.0) and lat_mag < 30.0:
-					continue
-				if str(chunk.get("vignette_kind", "")) == "woods_sawmill_yard" and absf(d - c_len * 0.48) < 28.0 and lat_mag < 28.0:
-					continue
-				var wp: Vector3 = p + right * (side * lat_mag)
-				if peninsula.dist_to_nearest_road_xz(wp.x, wp.z) < 3.6:
-					continue
-				var probe: Dictionary = peninsula.sample_terrain_slope_and_rim(wp.x, wp.z, 2.8)
-				var yc: float = float(probe["y"])
-				var slope_deg: float = float(probe["slope_deg"])
-				var max_drop: float = float(probe["max_drop"])
-				var relief: float = float(probe["relief"])
-				var t_norm: Vector3 = probe["normal"] as Vector3
-				if yc < min_y:
-					continue
 
-				var use_bush: bool = (ci == cluster_sz - 1) or (rng.randf() < 0.30)
-				var sp_name: String = bush_pool[rng.randi_range(0, bush_pool.size() - 1)] if use_bush else species_pool[rng.randi_range(0, species_pool.size() - 1)]
-				var is_boulder: bool = (sp_name == "boulder")
-				var is_shrub: bool = sp_name.begins_with("bush_")
-				var is_hardy: bool = is_shrub or sp_name == "desert_juniper"
-				var is_large_tree: bool = (not is_boulder) and (not is_shrub) and (sp_name != "desert_juniper")
+func _step_foliage_job(budget_usec: int = 3000) -> void:
+	if _active_foliage_job.is_empty():
+		return
+	var parent: Node3D = _active_foliage_job["parent"] as Node3D
+	if parent == null or not is_instance_valid(parent):
+		_active_foliage_job.clear()
+		return
 
-				# Strict slope & cliff-rim ecology filter (NO trees perched on cliff drop-offs!)
-				var sink_y: float = -0.42
-				if is_large_tree:
-					if slope_deg > 23.0 or max_drop > 1.35 or relief > 2.0:
+	var t0: int = Time.get_ticks_usec()
+	var timed: bool = (budget_usec > 0)
+	var job: Dictionary = _active_foliage_job
+	var idx: int = int(job["idx"])
+	var biome: String = str(job["biome"])
+	var sz_id_f: String = str(job["sz_id_f"])
+	var is_bridge: bool = bool(job["is_bridge"])
+	var half_w: float = float(job["half_w"])
+	var curve: Curve3D = job["curve"] as Curve3D
+	var c_len: float = float(job["c_len"])
+	var has_stop: bool = bool(job["has_stop"])
+	var stop_dist: float = float(job["stop_dist"])
+	var has_town_f: bool = bool(job["has_town_f"])
+	var town_dist_f: float = float(job["town_dist_f"])
+	var town_side_f: float = float(job["town_side_f"])
+	var is_coast: bool = bool(job["is_coast"])
+	var is_lagoon: bool = bool(job["is_lagoon"])
+	var water_side: float = float(job["water_side"])
+	var rng: RandomNumberGenerator = job["rng"] as RandomNumberGenerator
+	var species_pool: Array[String] = job["species_pool"] as Array[String]
+	var bush_pool: Array[String] = job["bush_pool"] as Array[String]
+	var guild_bush_pool: Array[String] = job["guild_bush_pool"] as Array[String]
+	var grove_count: int = int(job["grove_count"])
+	var y_scale_mult: float = float(job["y_scale_mult"])
+	var tuft_base_col: Color = job["tuft_base_col"] as Color
+	var tuft_attempts: int = int(job["tuft_attempts"])
+	var min_y: float = float(job["min_y"])
+	var open_lat_mult: float = float(job["open_lat_mult"])
+	var chunk: Dictionary = job["chunk"] as Dictionary
+	var buckets: Dictionary = job["buckets"] as Dictionary
+	var color_buckets: Dictionary = job["color_buckets"] as Dictionary
+	var tuft_tfs: Array[Transform3D] = job["tuft_tfs"] as Array[Transform3D]
+	var tuft_cols: Array[Color] = job["tuft_cols"] as Array[Color]
+	var reed_tfs: Array[Transform3D] = job["reed_tfs"] as Array[Transform3D]
+	var reed_cols: Array[Color] = job["reed_cols"] as Array[Color]
+	var tintable_species: Array[String] = [
+		"olive", "cypress", "pine", "autumn_gold", "autumn_rust",
+		"umbrella_pine", "redwood", "birch_autumn", "desert_juniper",
+		"bush_med", "bush_autumn"
+	]
+
+	while not _active_foliage_job.is_empty():
+		var stage: int = int(job["stage"])
+		if stage == 0:
+			# Stage 0: Clustered ecological forest groves + fast guild-child tangent-plane tufts
+			var gi: int = int(job["cursor"])
+			while gi < grove_count:
+				gi += 1
+				var d_base: float = rng.randf_range(8.0, c_len - 8.0)
+				if has_stop and absf(d_base - stop_dist) < 42.0:
+					if timed and (Time.get_ticks_usec() - t0) >= budget_usec:
+						break
+					continue
+				for side: float in [-1.0, 1.0]:
+					if is_coast and side * water_side > 0.0 and rng.randf() < 0.64:
 						continue
-					if is_lagoon and (yc < GrandTourRules.OCEAN_Y + 2.4 or max_drop > 0.95 or lat_mag < half_w + 10.0):
+					var is_near_band: bool = rng.randf() < (0.58 if biome == "autumn_orchard" else 0.45)
+					var base_lat: float = rng.randf_range(half_w + 5.8, 21.0) if is_near_band else rng.randf_range(22.0, 92.0)
+					var lat_center: float = clampf(base_lat * open_lat_mult, half_w + 5.2, 102.0)
+					if is_bridge and lat_center < 22.0:
 						continue
-					sink_y = -0.42 - (slope_deg / 25.0) * 0.35
-				elif is_hardy:
-					if slope_deg > 32.0 or max_drop > 2.1:
+					var anchor_p: Vector3 = curve.sample_baked(d_base)
+					var anchor_p1: Vector3 = curve.sample_baked(minf(c_len, d_base + 2.0))
+					var anchor_fwd: Vector3 = Vector3(anchor_p1.x - anchor_p.x, 0.0, anchor_p1.z - anchor_p.z).normalized()
+					var anchor_r: Vector3 = anchor_fwd.cross(Vector3.UP).normalized()
+					var anchor_wp: Vector3 = anchor_p + anchor_r * (side * lat_center)
+					var dens: float = _ecology_density(anchor_wp.x, anchor_wp.z, peninsula.world_seed)
+					if sz_id_f != "woods_deep_redwoods" and not is_lagoon and biome != "terracotta_canyon" and dens < 0.34 and rng.randf() < 0.68:
 						continue
-					sink_y = -0.48 - (slope_deg / 32.0) * 0.45
-				else:
-					if slope_deg > 44.0:
-						continue
-					sink_y = -0.45 - clampf(slope_deg / 45.0, 0.0, 1.0) * 0.78
-				if biome == "terracotta_canyon" and (is_boulder or is_shrub) and absf(yc - p.y) > 16.0:
-					continue
-
-				wp.y = yc + sink_y
-				var sc: float = rng.randf_range(0.82, 1.48) if not is_shrub else rng.randf_range(0.75, 1.32)
-				var sx: float = sc * rng.randf_range(0.88, 1.14)
-				var sy: float = sc * (y_scale_mult if not is_shrub else 1.0) * rng.randf_range(0.92, 1.12)
-				var lean_x: float = rng.randf_range(-0.085, 0.085)
-				var lean_z: float = rng.randf_range(-0.085, 0.085)
-				if is_coast and not is_shrub and not is_boulder:
-					lean_z += -water_side * rng.randf_range(0.02, 0.07)
-				var b: Basis = Basis.from_euler(Vector3(lean_x, rng.randf() * TAU, lean_z))
-				if is_boulder:
-					var tilt_up: Vector3 = Vector3.UP.lerp(t_norm, 0.45).normalized()
-					var fwd_b: Vector3 = Vector3(cos(rng.randf() * TAU), 0.0, sin(rng.randf() * TAU))
-					var right_b: Vector3 = tilt_up.cross(fwd_b).normalized()
-					if right_b.length_squared() < 0.001:
-						right_b = Vector3.RIGHT
-					fwd_b = right_b.cross(tilt_up).normalized()
-					b = Basis(right_b, tilt_up, fwd_b)
-				b = b.scaled(Vector3(sx, sy, sx))
-				(buckets[sp_name] as Array[Transform3D]).append(Transform3D(b, wp))
-				if sp_name in tintable_species:
-					var tr: float = clampf(rng.randf_range(0.86, 1.14), 0.80, 1.18)
-					var tg: float = clampf(tr + rng.randf_range(-0.08, 0.08), 0.80, 1.18)
-					var tb: float = clampf(tr + rng.randf_range(-0.10, 0.06), 0.78, 1.16)
-					(color_buckets[sp_name] as Array[Color]).append(Color(tr, tg, tb))
-
-				# Parent-child ecological guilds: NO lonely tree or rock on bare dirt!
-				if is_large_tree or sp_name == "desert_juniper":
-					# 2-3 understory bushes around trunk
-					var nb: int = rng.randi_range(2, 3)
-					for _bi: int in range(nb):
-						var bang: float = rng.randf() * TAU
-						var br: float = rng.randf_range(1.6, 4.4)
-						var bx: float = wp.x + cos(bang) * br
-						var bz: float = wp.z + sin(bang) * br
-						if peninsula.dist_to_nearest_road_xz(bx, bz) < 2.2:
+					var cluster_sz: int = rng.randi_range(2, 4)
+					for ci: int in range(cluster_sz):
+						var d: float = clampf(d_base + rng.randf_range(-9.0, 9.0), 4.0, c_len - 4.0)
+						if has_stop and absf(d - stop_dist) < 40.0:
 							continue
-						var by: float = peninsula.sample_terrain_y(bx, bz)
-						if by < min_y or absf(by - yc) > 1.15:
+						var p: Vector3 = curve.sample_baked(d)
+						var p1: Vector3 = curve.sample_baked(minf(c_len, d + 2.0))
+						var fwd: Vector3 = Vector3(p1.x - p.x, 0.0, p1.z - p.z).normalized()
+						var right: Vector3 = fwd.cross(Vector3.UP).normalized()
+						var lat_mag: float = clampf(lat_center + rng.randf_range(-5.5, 5.5), half_w + 4.8, 106.0)
+						if is_bridge and lat_mag < 20.0:
 							continue
-						var bsp: String = guild_bush_pool[rng.randi_range(0, guild_bush_pool.size() - 1)]
-						var bsc: float = rng.randf_range(0.62, 1.08)
-						var bb: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.08, 0.08), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))).scaled(Vector3(bsc, bsc * rng.randf_range(0.82, 1.12), bsc))
-						(buckets[bsp] as Array[Transform3D]).append(Transform3D(bb, Vector3(bx, by - 0.36, bz)))
-						var btr: float = clampf(rng.randf_range(0.82, 1.08), 0.78, 1.12)
-						(color_buckets[bsp] as Array[Color]).append(Color(btr, clampf(btr + 0.02, 0.78, 1.14), clampf(btr - 0.03, 0.75, 1.10)))
+						if has_town_f and absf(d - town_dist_f) < 28.0 and (side * town_side_f > 0.0) and lat_mag < 30.0:
+							continue
+						if str(chunk.get("vignette_kind", "")) == "woods_sawmill_yard" and absf(d - c_len * 0.48) < 28.0 and lat_mag < 28.0:
+							continue
+						var wp: Vector3 = p + right * (side * lat_mag)
+						var parent_road_d: float = peninsula.dist_to_nearest_road_xz(wp.x, wp.z)
+						if parent_road_d < 3.6:
+							continue
+						var probe: Dictionary = peninsula.sample_terrain_slope_and_rim(wp.x, wp.z, 2.8)
+						var yc: float = float(probe["y"])
+						var slope_deg: float = float(probe["slope_deg"])
+						var max_drop: float = float(probe["max_drop"])
+						var relief: float = float(probe["relief"])
+						var t_norm: Vector3 = probe["normal"] as Vector3
+						var inv_ny: float = 1.0 / maxf(t_norm.y, 0.35)
+						if yc < min_y:
+							continue
 
-					# 4-7 forest-floor / sheltered grass tufts hugging the trunk
-					var nt: int = rng.randi_range(4, 7)
-					for _ti: int in range(nt):
-						var tang: float = rng.randf() * TAU
-						var tr_m: float = rng.randf_range(0.9, 4.6)
-						var tx: float = wp.x + cos(tang) * tr_m
-						var tz: float = wp.z + sin(tang) * tr_m
-						if peninsula.dist_to_nearest_road_xz(tx, tz) < 1.9:
-							continue
-						var ty: float = peninsula.sample_terrain_y(tx, tz)
-						if ty < GrandTourRules.OCEAN_Y + 0.15 or absf(ty - yc) > 1.25:
-							continue
-						var tsc: float = rng.randf_range(0.85, 1.55)
-						var tbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.09, 0.09), rng.randf() * TAU, rng.randf_range(-0.09, 0.09))).scaled(Vector3(tsc, tsc * rng.randf_range(0.82, 1.26), tsc))
-						tuft_tfs.append(Transform3D(tbas, Vector3(tx, ty - 0.14, tz)))
-						var tj: float = rng.randf_range(-0.09, 0.05)
-						tuft_cols.append(Color(
-							clampf(tuft_base_col.r * 0.90 + tj, 0.08, 0.88),
-							clampf(tuft_base_col.g * 0.94 + tj * 0.9, 0.08, 0.88),
-							clampf(tuft_base_col.b * 0.90 + tj * 0.6, 0.08, 0.82)
-						))
+						var use_bush: bool = (ci == cluster_sz - 1) or (rng.randf() < 0.30)
+						var sp_name: String = bush_pool[rng.randi_range(0, bush_pool.size() - 1)] if use_bush else species_pool[rng.randi_range(0, species_pool.size() - 1)]
+						var is_boulder: bool = (sp_name == "boulder")
+						var is_shrub: bool = sp_name.begins_with("bush_")
+						var is_hardy: bool = is_shrub or sp_name == "desert_juniper"
+						var is_large_tree: bool = (not is_boulder) and (not is_shrub) and (sp_name != "desert_juniper")
 
-					# 1-2 small nestled stones (65% chance)
-					if rng.randf() < 0.65:
-						var ns: int = rng.randi_range(1, 2)
-						for _si: int in range(ns):
-							var sang: float = rng.randf() * TAU
-							var sr: float = rng.randf_range(1.2, 3.5)
-							var sxp: float = wp.x + cos(sang) * sr
-							var szp: float = wp.z + sin(sang) * sr
-							if peninsula.dist_to_nearest_road_xz(sxp, szp) < 2.2:
+						var sink_y: float = -0.42
+						if is_large_tree:
+							if slope_deg > 23.0 or max_drop > 1.35 or relief > 2.0:
 								continue
-							var syp: float = peninsula.sample_terrain_y(sxp, szp)
-							if syp < min_y or absf(syp - yc) > 1.2:
+							if is_lagoon and (yc < GrandTourRules.OCEAN_Y + 2.4 or max_drop > 0.95 or lat_mag < half_w + 10.0):
 								continue
-							var ssc: float = rng.randf_range(0.28, 0.52)
-							var sb: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.22, 0.22), rng.randf() * TAU, rng.randf_range(-0.22, 0.22))).scaled(Vector3(ssc * rng.randf_range(0.9, 1.2), ssc * rng.randf_range(0.7, 1.0), ssc))
-							(buckets["boulder"] as Array[Transform3D]).append(Transform3D(sb, Vector3(sxp, syp - 0.28, szp)))
-
-					# Optional companion sapling (38% chance in woods/orchard/coast)
-					if is_large_tree and biome in ["twin_peaks_woods", "autumn_orchard", "aegean_coast"] and rng.randf() < 0.38:
-						var pang: float = rng.randf() * TAU
-						var pr: float = rng.randf_range(3.2, 5.6)
-						var px: float = wp.x + cos(pang) * pr
-						var pz: float = wp.z + sin(pang) * pr
-						if peninsula.dist_to_nearest_road_xz(px, pz) >= 3.6:
-							var py: float = peninsula.sample_terrain_y(px, pz)
-							if py >= min_y and absf(py - yc) <= 0.85:
-								var psc: float = rng.randf_range(0.50, 0.72)
-								var pbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.07, 0.07), rng.randf() * TAU, rng.randf_range(-0.07, 0.07))).scaled(Vector3(psc, psc * y_scale_mult, psc))
-								(buckets[sp_name] as Array[Transform3D]).append(Transform3D(pbas, Vector3(px, py - 0.34, pz)))
-								var ptr: float = clampf(rng.randf_range(0.90, 1.16), 0.82, 1.20)
-								(color_buckets[sp_name] as Array[Color]).append(Color(ptr, clampf(ptr + 0.04, 0.84, 1.20), clampf(ptr - 0.04, 0.78, 1.14)))
-
-				elif is_boulder and sc >= 0.75:
-					# Boulder guild: 2-3 satellite talus stones + 3-5 sheltered grass tufts + optional shrub
-					var nsat: int = rng.randi_range(2, 3)
-					for _ki: int in range(nsat):
-						var kang: float = rng.randf() * TAU
-						var kr: float = rng.randf_range(1.2, 3.4)
-						var kx: float = wp.x + cos(kang) * kr
-						var kz: float = wp.z + sin(kang) * kr
-						if peninsula.dist_to_nearest_road_xz(kx, kz) < 2.1:
+							sink_y = -0.42 - (slope_deg / 25.0) * 0.35
+						elif is_hardy:
+							if slope_deg > 32.0 or max_drop > 2.1:
+								continue
+							sink_y = -0.48 - (slope_deg / 32.0) * 0.45
+						else:
+							if slope_deg > 44.0:
+								continue
+							sink_y = -0.45 - clampf(slope_deg / 45.0, 0.0, 1.0) * 0.78
+						if biome == "terracotta_canyon" and (is_boulder or is_shrub) and absf(yc - p.y) > 16.0:
 							continue
-						var ky: float = peninsula.sample_terrain_y(kx, kz)
-						if ky < min_y or absf(ky - yc) > 1.6:
-							continue
-						var ksc: float = rng.randf_range(0.30, 0.56)
-						var kb: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.28, 0.28), rng.randf() * TAU, rng.randf_range(-0.28, 0.28))).scaled(Vector3(ksc * rng.randf_range(0.85, 1.25), ksc * rng.randf_range(0.7, 1.0), ksc))
-						(buckets["boulder"] as Array[Transform3D]).append(Transform3D(kb, Vector3(kx, ky - 0.30, kz)))
 
-					var nbt: int = rng.randi_range(3, 5)
-					for _bti: int in range(nbt):
-						var btang: float = rng.randf() * TAU
-						var btr_m: float = rng.randf_range(1.1, 3.2)
-						var btx: float = wp.x + cos(btang) * btr_m
-						var btz: float = wp.z + sin(btang) * btr_m
-						if peninsula.dist_to_nearest_road_xz(btx, btz) < 1.9:
-							continue
-						var bty: float = peninsula.sample_terrain_y(btx, btz)
-						if bty < GrandTourRules.OCEAN_Y + 0.12 or absf(bty - yc) > 1.2:
-							continue
-						var btsc: float = rng.randf_range(0.75, 1.35)
-						var btbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.08, 0.08), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))).scaled(Vector3(btsc, btsc * rng.randf_range(0.78, 1.22), btsc))
-						tuft_tfs.append(Transform3D(btbas, Vector3(btx, bty - 0.14, btz)))
-						var btj: float = rng.randf_range(-0.07, 0.08)
-						tuft_cols.append(Color(
-							clampf(tuft_base_col.r + btj, 0.08, 0.90),
-							clampf(tuft_base_col.g + btj * 0.85, 0.08, 0.90),
-							clampf(tuft_base_col.b + btj * 0.6, 0.08, 0.85)
-						))
+						wp.y = yc + sink_y
+						var sc: float = rng.randf_range(0.82, 1.48) if not is_shrub else rng.randf_range(0.75, 1.32)
+						var sx: float = sc * rng.randf_range(0.88, 1.14)
+						var sy: float = sc * (y_scale_mult if not is_shrub else 1.0) * rng.randf_range(0.92, 1.12)
+						var lean_x: float = rng.randf_range(-0.085, 0.085)
+						var lean_z: float = rng.randf_range(-0.085, 0.085)
+						if is_coast and not is_shrub and not is_boulder:
+							lean_z += -water_side * rng.randf_range(0.02, 0.07)
+						var b: Basis = Basis.from_euler(Vector3(lean_x, rng.randf() * TAU, lean_z))
+						if is_boulder:
+							var tilt_up: Vector3 = Vector3.UP.lerp(t_norm, 0.45).normalized()
+							var fwd_b: Vector3 = Vector3(cos(rng.randf() * TAU), 0.0, sin(rng.randf() * TAU))
+							var right_b: Vector3 = tilt_up.cross(fwd_b).normalized()
+							if right_b.length_squared() < 0.001:
+								right_b = Vector3.RIGHT
+							fwd_b = right_b.cross(tilt_up).normalized()
+							b = Basis(right_b, tilt_up, fwd_b)
+						b = b.scaled(Vector3(sx, sy, sx))
+						(buckets[sp_name] as Array[Transform3D]).append(Transform3D(b, wp))
+						if sp_name in tintable_species:
+							var tr: float = clampf(rng.randf_range(0.86, 1.14), 0.80, 1.18)
+							var tg: float = clampf(tr + rng.randf_range(-0.08, 0.08), 0.80, 1.18)
+							var tb: float = clampf(tr + rng.randf_range(-0.10, 0.06), 0.78, 1.16)
+							(color_buckets[sp_name] as Array[Color]).append(Color(tr, tg, tb))
 
-					if rng.randf() < 0.55:
-						var rsang: float = rng.randf() * TAU
-						var rsr: float = rng.randf_range(1.4, 2.8)
-						var rsx: float = wp.x + cos(rsang) * rsr
-						var rsz: float = wp.z + sin(rsang) * rsr
-						if peninsula.dist_to_nearest_road_xz(rsx, rsz) >= 2.2:
-							var rsy: float = peninsula.sample_terrain_y(rsx, rsz)
-							if rsy >= min_y and absf(rsy - yc) <= 1.2:
-								var rssp: String = guild_bush_pool[rng.randi_range(0, guild_bush_pool.size() - 1)]
-								var rssc: float = rng.randf_range(0.62, 0.98)
-								var rsb: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.1, 0.1), rng.randf() * TAU, rng.randf_range(-0.1, 0.1))).scaled(Vector3(rssc, rssc * 0.92, rssc))
-								(buckets[rssp] as Array[Transform3D]).append(Transform3D(rsb, Vector3(rsx, rsy - 0.36, rsz)))
-								(color_buckets[rssp] as Array[Color]).append(Color(0.96, 0.96, 0.92))
+						if is_large_tree or sp_name == "desert_juniper":
+							var nb: int = rng.randi_range(2, 3)
+							for _bi: int in range(nb):
+								var bang: float = rng.randf() * TAU
+								var br: float = rng.randf_range(1.6, 4.4)
+								var bx: float = wp.x + cos(bang) * br
+								var bz: float = wp.z + sin(bang) * br
+								if (parent_road_d - br) < 2.5 and peninsula.dist_to_nearest_road_xz(bx, bz) < 2.2:
+									continue
+								var by: float = peninsula.sample_terrain_y(bx, bz)
+								if by < min_y or absf(by - yc) > 1.15:
+									continue
+								var bsp: String = guild_bush_pool[rng.randi_range(0, guild_bush_pool.size() - 1)]
+								var bsc: float = rng.randf_range(0.62, 1.08)
+								var bb: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.08, 0.08), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))).scaled(Vector3(bsc, bsc * rng.randf_range(0.82, 1.12), bsc))
+								(buckets[bsp] as Array[Transform3D]).append(Transform3D(bb, Vector3(bx, by - 0.36, bz)))
+								var btr: float = clampf(rng.randf_range(0.82, 1.08), 0.78, 1.12)
+								(color_buckets[bsp] as Array[Color]).append(Color(btr, clampf(btr + 0.02, 0.78, 1.14), clampf(btr - 0.03, 0.75, 1.10)))
 
-	# 1b. Continuous Twin Peaks Roadside Forest Wall Pass (zero extra draw calls!)
-	if (sz_id_f == "woods_deep_redwoods" or sz_id_f == "woods_misty_creek_climb") and not is_bridge:
-		var fw_step: float = 11.5 if sz_id_f == "woods_deep_redwoods" else 15.5
-		var vig_f: String = str(chunk.get("vignette_kind", ""))
-		var sp_kind_f: String = str(chunk.get("set_piece_kind", ""))
-		var has_sp_f: bool = (not sp_kind_f.is_empty()) and (sp_kind_f != "finish_cape_lighthouse")
-		var fw_d: float = 10.0
-		while fw_d <= c_len - 10.0:
-			if has_stop and absf(fw_d - stop_dist) < 42.0:
-				fw_d += fw_step
-				continue
-			if has_town_f and absf(fw_d - town_dist_f) < 30.0:
-				fw_d += fw_step
-				continue
-			if has_sp_f and absf(fw_d - c_len * 0.5) < 42.0:
-				fw_d += fw_step
-				continue
-			if (vig_f == "woods_sawmill_yard" or vig_f == "woods_covered_bridge") and absf(fw_d - c_len * 0.48) < 36.0:
-				fw_d += fw_step
-				continue
-			var fwp: Vector3 = curve.sample_baked(fw_d)
-			var fwp1: Vector3 = curve.sample_baked(minf(c_len, fw_d + 2.0))
-			var fwfwd: Vector3 = Vector3(fwp1.x - fwp.x, 0.0, fwp1.z - fwp.z).normalized()
-			var fwright: Vector3 = fwfwd.cross(Vector3.UP).normalized()
-			for fw_side: float in [-1.0, 1.0]:
-				for rank_i: int in range(2):
-					var rlat: float = rng.randf_range(half_w + 5.8, half_w + 11.5) if rank_i == 0 else rng.randf_range(half_w + 12.5, half_w + 22.5)
-					var rd_j: float = clampf(fw_d + rng.randf_range(-4.2, 4.2), 6.0, c_len - 6.0)
-					var rp: Vector3 = curve.sample_baked(rd_j) + fwright * (fw_side * rlat)
-					if peninsula.dist_to_nearest_road_xz(rp.x, rp.z) < 4.2:
-						continue
-					var fw_probe: Dictionary = peninsula.sample_terrain_slope_and_rim(rp.x, rp.z, 2.8)
-					var fwy: float = float(fw_probe["y"])
-					if fwy < min_y or float(fw_probe["slope_deg"]) > 26.0 or float(fw_probe["max_drop"]) > 1.65:
-						continue
-					var fw_sp: String = "redwood" if (rank_i == 0 or rng.randf() < 0.62) else "pine"
-					if not buckets.has(fw_sp):
-						buckets[fw_sp] = [] as Array[Transform3D]
-						color_buckets[fw_sp] = [] as Array[Color]
-					var fw_sc: float = rng.randf_range(1.05, 1.58)
-					var fw_sy: float = fw_sc * rng.randf_range(1.28, 1.48)
-					var fw_b: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.06, 0.06), rng.randf() * TAU, rng.randf_range(-0.06, 0.06))).scaled(Vector3(fw_sc, fw_sy, fw_sc))
-					(buckets[fw_sp] as Array[Transform3D]).append(Transform3D(fw_b, Vector3(rp.x, fwy - 0.55 - (float(fw_probe["slope_deg"]) / 26.0) * 0.35, rp.z)))
-					var ftr: float = clampf(rng.randf_range(0.84, 1.12), 0.80, 1.16)
-					(color_buckets[fw_sp] as Array[Color]).append(Color(ftr, clampf(ftr + rng.randf_range(-0.06, 0.06), 0.80, 1.16), clampf(ftr + rng.randf_range(-0.08, 0.05), 0.78, 1.14)))
-					var n_fw_b: int = rng.randi_range(1, 2)
-					for _fbi: int in range(n_fw_b):
-						var fba: float = rng.randf() * TAU
-						var fbr: float = rng.randf_range(1.6, 3.8)
-						var fbx: float = rp.x + cos(fba) * fbr
-						var fbz: float = rp.z + sin(fba) * fbr
-						if peninsula.dist_to_nearest_road_xz(fbx, fbz) < 2.6:
-							continue
-						var fby: float = peninsula.sample_terrain_y(fbx, fbz)
-						if fby < min_y or absf(fby - fwy) > 1.8:
-							continue
-						var fb_sp: String = guild_bush_pool[rng.randi_range(0, guild_bush_pool.size() - 1)]
-						var fb_sc: float = rng.randf_range(0.75, 1.25)
-						var fb_b: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.08, 0.08), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))).scaled(Vector3(fb_sc, fb_sc * 0.92, fb_sc))
-						(buckets[fb_sp] as Array[Transform3D]).append(Transform3D(fb_b, Vector3(fbx, fby - 0.36, fbz)))
-						(color_buckets[fb_sp] as Array[Color]).append(Color(0.92, 0.95, 0.88))
-			fw_d += fw_step
+							# Fast tangent-plane child grass tufts (zero extra sample_terrain_y calls!)
+							var nt: int = rng.randi_range(4, 7)
+							for _ti: int in range(nt):
+								var tang: float = rng.randf() * TAU
+								var tr_m: float = rng.randf_range(0.9, 4.6)
+								var tx: float = wp.x + cos(tang) * tr_m
+								var tz: float = wp.z + sin(tang) * tr_m
+								if (parent_road_d - tr_m) < 2.5 and peninsula.dist_to_nearest_road_xz(tx, tz) < 1.9:
+									continue
+								var ty: float = yc - ((tx - wp.x) * t_norm.x + (tz - wp.z) * t_norm.z) * inv_ny
+								if ty < GrandTourRules.OCEAN_Y + 0.15 or absf(ty - yc) > 1.25:
+									continue
+								var tsc: float = rng.randf_range(0.85, 1.55)
+								var tbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.09, 0.09), rng.randf() * TAU, rng.randf_range(-0.09, 0.09))).scaled(Vector3(tsc, tsc * rng.randf_range(0.82, 1.26), tsc))
+								tuft_tfs.append(Transform3D(tbas, Vector3(tx, ty - 0.14, tz)))
+								var tj: float = rng.randf_range(-0.09, 0.05)
+								tuft_cols.append(Color(
+									clampf(tuft_base_col.r * 0.90 + tj, 0.08, 0.88),
+									clampf(tuft_base_col.g * 0.94 + tj * 0.9, 0.08, 0.88),
+									clampf(tuft_base_col.b * 0.90 + tj * 0.6, 0.08, 0.82)
+								))
 
-	# 1c. Safranbolu - Bartin (D755) Natural Tree Tunnel Canopy Pass (zero extra draw calls!)
-	if sz_id_f == "safranbolu_tree_tunnel" and not is_bridge:
-		var tt_species: Array[String] = ["autumn_gold", "birch_autumn", "olive", "autumn_rust", "umbrella_pine"]
-		var tt_back_species: Array[String] = ["redwood", "pine", "birch_autumn", "autumn_gold"]
-		var tt_d: float = 10.0
-		while tt_d <= c_len - 10.0:
-			if has_stop and absf(tt_d - stop_dist) < 42.0:
-				tt_d += 7.8
-				continue
-			if has_town_f and absf(tt_d - town_dist_f) < 30.0:
-				tt_d += 7.8
-				continue
-			var tp_c: Vector3 = curve.sample_baked(tt_d)
-			var tp_1: Vector3 = curve.sample_baked(minf(c_len, tt_d + 2.0))
-			var t_fwd: Vector3 = Vector3(tp_1.x - tp_c.x, 0.0, tp_1.z - tp_c.z).normalized()
-			var t_right: Vector3 = t_fwd.cross(Vector3.UP).normalized()
-			for side_f: float in [-1.0, 1.0]:
-				# Primary overarching plane/maple canopy tilted inward over highway (keeps >= 4.8m headroom!)
-				var lat_in: float = half_w + rng.randf_range(2.9, 4.1)
-				var xp: Vector3 = tp_c + t_right * (side_f * lat_in)
-				var p_in: Dictionary = peninsula.sample_terrain_slope_and_rim(xp.x, xp.z)
-				var ty_in: float = float(p_in["y"])
-				if ty_in >= min_y and float(p_in["slope_deg"]) <= 30.0:
-					var sp_in: String = tt_species[rng.randi_range(0, tt_species.size() - 1)]
-					if not buckets.has(sp_in):
-						buckets[sp_in] = [] as Array[Transform3D]
-						color_buckets[sp_in] = [] as Array[Color]
-					var sc_h: float = rng.randf_range(1.55, 2.00)
-					var sc_w: float = rng.randf_range(1.36, 1.68)
-					var lean_ang: float = -rng.randf_range(0.30, 0.42) * side_f
-					# Spin trunk around local Y first, then lean local +Y inward toward road center (-t_right * side_f)
-					var lean_bas: Basis = (Basis(t_fwd, lean_ang) * Basis(Vector3.UP, rng.randf() * TAU)).scaled(Vector3(sc_w, sc_h, sc_w))
-					(buckets[sp_in] as Array[Transform3D]).append(Transform3D(lean_bas, Vector3(xp.x, ty_in - 0.55, xp.z)))
-					var j_tt: float = rng.randf_range(0.86, 1.12)
-					(color_buckets[sp_in] as Array[Color]).append(Color(j_tt, clampf(j_tt + rng.randf_range(-0.04, 0.08), 0.80, 1.18), clampf(j_tt * 0.88, 0.72, 1.08)))
-				# Secondary dense forest backdrop wall
-				var lat_bk: float = half_w + rng.randf_range(8.5, 14.0)
-				var xbk: Vector3 = tp_c + t_right * (side_f * lat_bk)
-				var p_bk: Dictionary = peninsula.sample_terrain_slope_and_rim(xbk.x, xbk.z)
-				var ty_bk: float = float(p_bk["y"])
-				if ty_bk >= min_y and float(p_bk["slope_deg"]) <= 32.0:
-					var sp_bk: String = tt_back_species[rng.randi_range(0, tt_back_species.size() - 1)]
-					if not buckets.has(sp_bk):
-						buckets[sp_bk] = [] as Array[Transform3D]
-						color_buckets[sp_bk] = [] as Array[Color]
-					var sc_bk: float = rng.randf_range(1.12, 1.62)
-					var b_bk: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.05, 0.05), rng.randf() * TAU, rng.randf_range(-0.05, 0.05))).scaled(Vector3(sc_bk, sc_bk * rng.randf_range(1.18, 1.42), sc_bk))
-					(buckets[sp_bk] as Array[Transform3D]).append(Transform3D(b_bk, Vector3(xbk.x, ty_bk - 0.60, xbk.z)))
-					var j_bk: float = rng.randf_range(0.82, 1.08)
-					(color_buckets[sp_bk] as Array[Color]).append(Color(j_bk, clampf(j_bk + 0.04, 0.80, 1.14), clampf(j_bk * 0.90, 0.74, 1.08)))
-			tt_d += 7.8
+							if rng.randf() < 0.65:
+								var ns: int = rng.randi_range(1, 2)
+								for _si: int in range(ns):
+									var sang: float = rng.randf() * TAU
+									var sr: float = rng.randf_range(1.2, 3.5)
+									var sxp: float = wp.x + cos(sang) * sr
+									var szp: float = wp.z + sin(sang) * sr
+									if (parent_road_d - sr) < 2.5 and peninsula.dist_to_nearest_road_xz(sxp, szp) < 2.2:
+										continue
+									var syp: float = peninsula.sample_terrain_y(sxp, szp)
+									if syp < min_y or absf(syp - yc) > 1.2:
+										continue
+									var ssc: float = rng.randf_range(0.28, 0.52)
+									var sb: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.22, 0.22), rng.randf() * TAU, rng.randf_range(-0.22, 0.22))).scaled(Vector3(ssc * rng.randf_range(0.9, 1.2), ssc * rng.randf_range(0.7, 1.0), ssc))
+									(buckets["boulder"] as Array[Transform3D]).append(Transform3D(sb, Vector3(sxp, syp - 0.28, szp)))
 
-	# 2. Dedicated coastal & lagoon shoreline ecology (reeds, dune grass, shoreline rocks & low shrubs)
-	if (is_coast or is_lagoon) and not is_bridge:
-		var shore_scans: int = 110 if sz_id_f == "lagoon_reed_estuary" else (75 if is_lagoon else 45)
-		for _sc_i: int in range(shore_scans):
-			var sd: float = rng.randf_range(6.0, c_len - 6.0)
-			if has_stop and absf(sd - stop_dist) < 36.0:
-				continue
-			var sside: float = (1.0 if rng.randf() >= 0.5 else -1.0) if is_lagoon else water_side
-			var slat: float = rng.randf_range(half_w + 5.0, 68.0)
-			if has_town_f and absf(sd - town_dist_f) < 28.0 and (sside * town_side_f > 0.0) and slat < 32.0:
-				continue
-			var sp: Vector3 = curve.sample_baked(sd)
-			var sp1: Vector3 = curve.sample_baked(minf(c_len, sd + 2.0))
-			var sfwd: Vector3 = Vector3(sp1.x - sp.x, 0.0, sp1.z - sp.z).normalized()
-			var sright: Vector3 = sfwd.cross(Vector3.UP).normalized()
-			var sxp: float = sp.x + sright.x * (sside * slat)
-			var szp: float = sp.z + sright.z * (sside * slat)
-			if peninsula.dist_to_nearest_road_xz(sxp, szp) < 2.2:
-				continue
-			var sprobe: Dictionary = peninsula.sample_terrain_slope_and_rim(sxp, szp, 2.2)
-			var syc: float = float(sprobe["y"])
-			var sslope: float = float(sprobe["slope_deg"])
-			if syc < GrandTourRules.OCEAN_Y + 0.08 or syc > GrandTourRules.OCEAN_Y + 3.6 or sslope > 28.0:
-				continue
+							if is_large_tree and biome in ["twin_peaks_woods", "autumn_orchard", "aegean_coast"] and rng.randf() < 0.38:
+								var pang: float = rng.randf() * TAU
+								var pr: float = rng.randf_range(3.2, 5.6)
+								var px: float = wp.x + cos(pang) * pr
+								var pz: float = wp.z + sin(pang) * pr
+								if (parent_road_d - pr) >= 3.6 or peninsula.dist_to_nearest_road_xz(px, pz) >= 3.6:
+									var py: float = peninsula.sample_terrain_y(px, pz)
+									if py >= min_y and absf(py - yc) <= 0.85:
+										var psc: float = rng.randf_range(0.50, 0.72)
+										var pbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.07, 0.07), rng.randf() * TAU, rng.randf_range(-0.07, 0.07))).scaled(Vector3(psc, psc * y_scale_mult, psc))
+										(buckets[sp_name] as Array[Transform3D]).append(Transform3D(pbas, Vector3(px, py - 0.34, pz)))
+										var ptr: float = clampf(rng.randf_range(0.90, 1.16), 0.82, 1.20)
+										(color_buckets[sp_name] as Array[Color]).append(Color(ptr, clampf(ptr + 0.04, 0.84, 1.20), clampf(ptr - 0.04, 0.78, 1.14)))
 
-			# 5-9 coastal reed stalks
-			var nreeds: int = rng.randi_range(5, 9)
-			for _ri: int in range(nreeds):
-				var rang: float = rng.randf() * TAU
-				var rr: float = rng.randf_range(0.6, 3.8)
-				var rx: float = sxp + cos(rang) * rr
-				var rz: float = szp + sin(rang) * rr
-				if peninsula.dist_to_nearest_road_xz(rx, rz) < 1.9:
-					continue
-				var ry: float = peninsula.sample_terrain_y(rx, rz)
-				if ry < GrandTourRules.OCEAN_Y + 0.14 or absf(ry - syc) > 1.3:
-					continue
-				var rsc: float = rng.randf_range(0.75, 1.45)
-				var rbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.10, 0.10), rng.randf() * TAU, rng.randf_range(-0.10, 0.10))).scaled(Vector3(rsc, rsc * rng.randf_range(0.85, 1.25), rsc))
-				reed_tfs.append(Transform3D(rbas, Vector3(rx, ry - 0.10, rz)))
-				var rj: float = rng.randf_range(-0.07, 0.09)
-				reed_cols.append(Color(
-					clampf(0.58 + rj, 0.12, 0.90),
-					clampf(0.56 + rj * 0.9, 0.12, 0.88),
-					clampf(0.32 + rj * 0.6, 0.10, 0.78)
-				))
+						elif is_boulder and sc >= 0.75:
+							var nsat: int = rng.randi_range(2, 3)
+							for _ki: int in range(nsat):
+								var kang: float = rng.randf() * TAU
+								var kr: float = rng.randf_range(1.2, 3.4)
+								var kx: float = wp.x + cos(kang) * kr
+								var kz: float = wp.z + sin(kang) * kr
+								if (parent_road_d - kr) < 2.5 and peninsula.dist_to_nearest_road_xz(kx, kz) < 2.1:
+									continue
+								var ky: float = peninsula.sample_terrain_y(kx, kz)
+								if ky < min_y or absf(ky - yc) > 1.6:
+									continue
+								var ksc: float = rng.randf_range(0.30, 0.56)
+								var kb: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.28, 0.28), rng.randf() * TAU, rng.randf_range(-0.28, 0.28))).scaled(Vector3(ksc * rng.randf_range(0.85, 1.25), ksc * rng.randf_range(0.7, 1.0), ksc))
+								(buckets["boulder"] as Array[Transform3D]).append(Transform3D(kb, Vector3(kx, ky - 0.30, kz)))
 
-			# 3-5 dune grass tufts
-			var ndt: int = rng.randi_range(3, 5)
-			for _dti: int in range(ndt):
-				var dtang: float = rng.randf() * TAU
-				var dtr: float = rng.randf_range(0.8, 3.6)
-				var dtx: float = sxp + cos(dtang) * dtr
-				var dtz: float = szp + sin(dtang) * dtr
-				if peninsula.dist_to_nearest_road_xz(dtx, dtz) < 1.8:
-					continue
-				var dty: float = peninsula.sample_terrain_y(dtx, dtz)
-				if dty < GrandTourRules.OCEAN_Y + 0.28 or absf(dty - syc) > 1.2:
-					continue
-				var dtsc: float = rng.randf_range(0.85, 1.55)
-				var dtbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.08, 0.08), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))).scaled(Vector3(dtsc, dtsc * rng.randf_range(0.80, 1.22), dtsc))
-				tuft_tfs.append(Transform3D(dtbas, Vector3(dtx, dty - 0.14, dtz)))
-				var dtj: float = rng.randf_range(-0.07, 0.08)
-				tuft_cols.append(Color(
-					clampf(0.56 + dtj, 0.10, 0.90),
-					clampf(0.53 + dtj * 0.9, 0.10, 0.90),
-					clampf(0.32 + dtj * 0.6, 0.10, 0.82)
-				))
+							var nbt: int = rng.randi_range(3, 5)
+							for _bti: int in range(nbt):
+								var btang: float = rng.randf() * TAU
+								var btr_m: float = rng.randf_range(1.1, 3.2)
+								var btx: float = wp.x + cos(btang) * btr_m
+								var btz: float = wp.z + sin(btang) * btr_m
+								if (parent_road_d - btr_m) < 2.5 and peninsula.dist_to_nearest_road_xz(btx, btz) < 1.9:
+									continue
+								var bty: float = yc - ((btx - wp.x) * t_norm.x + (btz - wp.z) * t_norm.z) * inv_ny
+								if bty < GrandTourRules.OCEAN_Y + 0.12 or absf(bty - yc) > 1.2:
+									continue
+								var btsc: float = rng.randf_range(0.75, 1.35)
+								var btbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.08, 0.08), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))).scaled(Vector3(btsc, btsc * rng.randf_range(0.78, 1.22), btsc))
+								tuft_tfs.append(Transform3D(btbas, Vector3(btx, bty - 0.14, btz)))
+								var btj: float = rng.randf_range(-0.07, 0.08)
+								tuft_cols.append(Color(
+									clampf(tuft_base_col.r + btj, 0.08, 0.90),
+									clampf(tuft_base_col.g + btj * 0.85, 0.08, 0.90),
+									clampf(tuft_base_col.b + btj * 0.6, 0.08, 0.85)
+								))
 
-			# 1-2 embedded shoreline rocks (55% chance)
-			if rng.randf() < 0.55:
-				var nsr: int = rng.randi_range(1, 2)
-				for _sri: int in range(nsr):
-					var srang: float = rng.randf() * TAU
-					var srr: float = rng.randf_range(0.8, 3.2)
-					var srx: float = sxp + cos(srang) * srr
-					var srz: float = szp + sin(srang) * srr
-					if peninsula.dist_to_nearest_road_xz(srx, srz) < 2.1:
-						continue
-					var sry: float = peninsula.sample_terrain_y(srx, srz)
-					if sry < GrandTourRules.OCEAN_Y - 0.15 or absf(sry - syc) > 1.4:
-						continue
-					var srsc: float = rng.randf_range(0.35, 0.82)
-					var srbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.22, 0.22), rng.randf() * TAU, rng.randf_range(-0.22, 0.22))).scaled(Vector3(srsc * rng.randf_range(0.9, 1.25), srsc * rng.randf_range(0.65, 0.95), srsc))
-					(buckets["boulder"] as Array[Transform3D]).append(Transform3D(srbas, Vector3(srx, sry - 0.35, srz)))
+							if rng.randf() < 0.55:
+								var rsang: float = rng.randf() * TAU
+								var rsr: float = rng.randf_range(1.4, 2.8)
+								var rsx: float = wp.x + cos(rsang) * rsr
+								var rsz: float = wp.z + sin(rsang) * rsr
+								if (parent_road_d - rsr) >= 2.5 or peninsula.dist_to_nearest_road_xz(rsx, rsz) >= 2.2:
+									var rsy: float = peninsula.sample_terrain_y(rsx, rsz)
+									if rsy >= min_y and absf(rsy - yc) <= 1.2:
+										var rssp: String = guild_bush_pool[rng.randi_range(0, guild_bush_pool.size() - 1)]
+										var rssc: float = rng.randf_range(0.62, 0.98)
+										var rsb: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.1, 0.1), rng.randf() * TAU, rng.randf_range(-0.1, 0.1))).scaled(Vector3(rssc, rssc * 0.92, rssc))
+										(buckets[rssp] as Array[Transform3D]).append(Transform3D(rsb, Vector3(rsx, rsy - 0.36, rsz)))
+										(color_buckets[rssp] as Array[Color]).append(Color(0.96, 0.96, 0.92))
+				if timed and (Time.get_ticks_usec() - t0) >= budget_usec:
+					break
+			job["cursor"] = gi
+			if gi >= grove_count:
+				job["stage"] = 1
+				job["sub_stage"] = 0
+				job["sub_f"] = 10.0
+				job["cursor"] = 0
+			elif timed:
+				return
 
-			# 1 low coastal shrub (40% chance)
-			if rng.randf() < 0.40:
-				var shy: float = peninsula.sample_terrain_y(sxp, szp)
-				if shy >= GrandTourRules.OCEAN_Y + 0.35:
-					var shsc: float = rng.randf_range(0.60, 0.95)
-					var shbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.08, 0.08), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))).scaled(Vector3(shsc, shsc * 0.88, shsc))
-					(buckets["bush_med"] as Array[Transform3D]).append(Transform3D(shbas, Vector3(sxp, shy - 0.36, szp)))
-					(color_buckets["bush_med"] as Array[Color]).append(Color(0.94, 0.96, 0.88))
-
-	# 3. Lush roadside verge & density-guided meadow ground-cover pass (single MultiMesh draw call!)
-	# Paket B: ~30% denser roadside verge grass/fern ecology
-	tuft_attempts = int(round(float(tuft_attempts) * 1.30))
-	if _ground_cover_mesh != null and not is_bridge:
-		for _ti: int in range(tuft_attempts):
-			var td: float = rng.randf_range(4.0, c_len - 4.0)
-			if has_stop and absf(td - stop_dist) < 34.0:
-				continue
-			var tside: float = 1.0 if rng.randf() >= 0.5 else -1.0
-			var is_verge: bool = rng.randf() < 0.72
-			var tlat: float = rng.randf_range(half_w + 2.6, half_w + 12.0) if is_verge else rng.randf_range(half_w + 12.5, 64.0)
-			if has_town_f and absf(td - town_dist_f) < 26.0 and (tside * town_side_f > 0.0) and tlat < 30.0:
-				continue
-			var tp: Vector3 = curve.sample_baked(td)
-			var tp1: Vector3 = curve.sample_baked(minf(c_len, td + 2.0))
-			var tfwd: Vector3 = Vector3(tp1.x - tp.x, 0.0, tp1.z - tp.z).normalized()
-			var tright: Vector3 = tfwd.cross(Vector3.UP).normalized()
-			var twp: Vector3 = tp + tright * (tside * tlat)
-			if not is_verge and _ecology_density(twp.x, twp.z, peninsula.world_seed) < 0.30 and rng.randf() < 0.65:
-				continue
-			if peninsula.dist_to_nearest_road_xz(twp.x, twp.z) < 1.8:
-				continue
-			var ty_raw: float = peninsula.sample_terrain_y(twp.x, twp.z)
-			if ty_raw < GrandTourRules.OCEAN_Y + 0.35 or absf(ty_raw - tp.y) > 10.0:
-				continue
-			# Quick 1-tap slope guard so tufts never float on steep cliff drop-offs or water edges
-			var ty_out: float = peninsula.sample_terrain_y(twp.x + tright.x * tside * 2.0, twp.z + tright.z * tside * 2.0)
-			if absf(ty_out - ty_raw) > 0.78:
-				continue
-			twp.y = ty_raw - 0.12
-			var tsc: float = rng.randf_range(0.85, 1.65)
-			var tbasis: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.08, 0.08), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))).scaled(Vector3(tsc, tsc * rng.randf_range(0.78, 1.25), tsc))
-			tuft_tfs.append(Transform3D(tbasis, twp))
-			var j: float = rng.randf_range(-0.08, 0.09)
-			tuft_cols.append(Color(
-				clampf(tuft_base_col.r + j, 0.08, 0.90),
-				clampf(tuft_base_col.g + j * 0.9, 0.08, 0.90),
-				clampf(tuft_base_col.b + j * 0.6, 0.08, 0.85)
-			))
-
-	# 3b. Paket B: Roadside low-shrub & mossy-stone verge dressing (0 extra draw calls!)
-	if not is_bridge:
-		var verge_bush_sp: String = "bush_autumn" if biome in ["autumn_orchard", "twin_peaks_woods"] else "bush_med"
-		for _vi: int in range(18):
-			var vd: float = rng.randf_range(8.0, c_len - 8.0)
-			if has_stop and absf(vd - stop_dist) < 34.0:
-				continue
-			if has_town_f and absf(vd - town_dist_f) < 26.0:
-				continue
-			var vside: float = 1.0 if rng.randf() >= 0.5 else -1.0
-			var vlat: float = half_w + rng.randf_range(3.2, 9.5)
-			var vp0: Vector3 = curve.sample_baked(vd)
-			var vp1: Vector3 = curve.sample_baked(minf(c_len, vd + 2.0))
-			var vfwd: Vector3 = Vector3(vp1.x - vp0.x, 0.0, vp1.z - vp0.z).normalized()
-			var vright: Vector3 = vfwd.cross(Vector3.UP).normalized()
-			var vwp: Vector3 = vp0 + vright * (vside * vlat)
-			var vsamp: Dictionary = peninsula.sample_world_terrain(vwp.x, vwp.z)
-			if float(vsamp.get("d_road", 9999.0)) < half_w + 2.6:
-				continue
-			var vy: float = float(vsamp["y"])
-			if vy < GrandTourRules.OCEAN_Y + 0.5 or absf(vy - vp0.y) > 9.0:
-				continue
-			if rng.randf() < 0.66 and buckets.has(verge_bush_sp):
-				var bsc: float = rng.randf_range(0.55, 0.98)
-				var bbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.08, 0.08), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))).scaled(Vector3(bsc, bsc * rng.randf_range(0.75, 1.05), bsc))
-				(buckets[verge_bush_sp] as Array[Transform3D]).append(Transform3D(bbas, Vector3(vwp.x, vy - 0.34, vwp.z)))
-				var bj: float = rng.randf_range(0.86, 1.12)
-				(color_buckets[verge_bush_sp] as Array[Color]).append(Color(bj, clampf(bj * 0.98, 0.78, 1.12), clampf(bj * 0.90, 0.72, 1.08)))
-			elif buckets.has("boulder"):
-				var rsc: float = rng.randf_range(0.28, 0.62)
-				var rbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.22, 0.22), rng.randf() * TAU, rng.randf_range(-0.22, 0.22))).scaled(Vector3(rsc * rng.randf_range(0.85, 1.25), rsc * rng.randf_range(0.65, 0.95), rsc))
-				(buckets["boulder"] as Array[Transform3D]).append(Transform3D(rbas, Vector3(vwp.x, vy - 0.28, vwp.z)))
-
-	for sp_name: String in buckets.keys():
-		var list: Array[Transform3D] = buckets[sp_name] as Array[Transform3D]
-		if list.is_empty():
-			continue
-		if sp_name == "boulder":
-			var small_boulders: Array[Transform3D] = []
-			var rock_pools: Dictionary = {}
-			var is_alpine_r: bool = (biome == "alpine_pass" or sz_id_f.begins_with("ahmetusta_"))
-			var is_forest_r: bool = (biome in ["twin_peaks_woods", "autumn_orchard"] or sz_id_f.begins_with("safranbolu_") or sz_id_f == "ovacuma_valley")
-			for bi_r: int in range(list.size()):
-				var btf: Transform3D = list[bi_r]
-				var bsc_x: float = btf.basis.get_scale().x
-				var rkey: String = ""
-				if bsc_x >= 0.68:
-					if is_coast or is_lagoon:
-						if _prop_mesh_cache.has("rock_aegean_limestone") and (bi_r % 4 != 0):
-							rkey = "rock_aegean_limestone"
-					elif biome == "terracotta_canyon":
-						if _prop_mesh_cache.has("rock_canyon_spire") and (bi_r % 3 == 0) and bsc_x >= 0.85:
-							rkey = "rock_canyon_spire"
-						elif _prop_mesh_cache.has("rock_canyon_butte"):
-							rkey = "rock_canyon_butte"
-					elif is_alpine_r:
-						if _prop_mesh_cache.has("rock_alpine_crag"):
-							rkey = "rock_alpine_crag"
-					elif is_forest_r:
-						if _prop_mesh_cache.has("rock_forest_mossy"):
-							rkey = "rock_forest_mossy"
-				if rkey.is_empty():
-					small_boulders.append(btf)
+		elif stage == 1:
+			# Stage 1: Forest wall + Green Tunnel grounded canopy + living valley houses
+			var sub_s: int = int(job["sub_stage"])
+			if sub_s == 0:
+				if (sz_id_f == "woods_deep_redwoods" or sz_id_f == "woods_misty_creek_climb") and not is_bridge:
+					var fw_step: float = 11.5 if sz_id_f == "woods_deep_redwoods" else 15.5
+					var vig_f: String = str(chunk.get("vignette_kind", ""))
+					var sp_kind_f: String = str(chunk.get("set_piece_kind", ""))
+					var has_sp_f: bool = (not sp_kind_f.is_empty()) and (sp_kind_f != "finish_cape_lighthouse")
+					var fw_d: float = float(job["sub_f"])
+					while fw_d <= c_len - 10.0:
+						if (not has_stop or absf(fw_d - stop_dist) >= 42.0) and (not has_town_f or absf(fw_d - town_dist_f) >= 30.0) and (not has_sp_f or absf(fw_d - c_len * 0.5) >= 42.0) and (not (vig_f == "woods_sawmill_yard" or vig_f == "woods_covered_bridge") or absf(fw_d - c_len * 0.48) >= 36.0):
+							var fwp: Vector3 = curve.sample_baked(fw_d)
+							var fwp1: Vector3 = curve.sample_baked(minf(c_len, fw_d + 2.0))
+							var fwfwd: Vector3 = Vector3(fwp1.x - fwp.x, 0.0, fwp1.z - fwp.z).normalized()
+							var fwright: Vector3 = fwfwd.cross(Vector3.UP).normalized()
+							for fw_side: float in [-1.0, 1.0]:
+								for rank_i: int in range(2):
+									var rlat: float = rng.randf_range(half_w + 5.8, half_w + 11.5) if rank_i == 0 else rng.randf_range(half_w + 12.5, half_w + 22.5)
+									var rd_j: float = clampf(fw_d + rng.randf_range(-4.2, 4.2), 6.0, c_len - 6.0)
+									var rp: Vector3 = curve.sample_baked(rd_j) + fwright * (fw_side * rlat)
+									var fw_rd: float = peninsula.dist_to_nearest_road_xz(rp.x, rp.z)
+									if fw_rd < 4.2:
+										continue
+									var fw_probe: Dictionary = peninsula.sample_terrain_slope_and_rim(rp.x, rp.z, 2.8)
+									var fwy: float = float(fw_probe["y"])
+									if fwy < min_y or float(fw_probe["slope_deg"]) > 26.0 or float(fw_probe["max_drop"]) > 1.65:
+										continue
+									var fw_sp: String = "redwood" if (rank_i == 0 or rng.randf() < 0.62) else "pine"
+									if not buckets.has(fw_sp):
+										buckets[fw_sp] = [] as Array[Transform3D]
+										color_buckets[fw_sp] = [] as Array[Color]
+									var fw_sc: float = rng.randf_range(1.05, 1.58)
+									var fw_sy: float = fw_sc * rng.randf_range(1.28, 1.48)
+									var fw_b: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.06, 0.06), rng.randf() * TAU, rng.randf_range(-0.06, 0.06))).scaled(Vector3(fw_sc, fw_sy, fw_sc))
+									(buckets[fw_sp] as Array[Transform3D]).append(Transform3D(fw_b, Vector3(rp.x, fwy - 0.55 - (float(fw_probe["slope_deg"]) / 26.0) * 0.35, rp.z)))
+									var ftr: float = clampf(rng.randf_range(0.84, 1.12), 0.80, 1.16)
+									(color_buckets[fw_sp] as Array[Color]).append(Color(ftr, clampf(ftr + rng.randf_range(-0.06, 0.06), 0.80, 1.16), clampf(ftr + rng.randf_range(-0.08, 0.05), 0.78, 1.14)))
+									var n_fw_b: int = rng.randi_range(1, 2)
+									for _fbi: int in range(n_fw_b):
+										var fba: float = rng.randf() * TAU
+										var fbr: float = rng.randf_range(1.6, 3.8)
+										var fbx: float = rp.x + cos(fba) * fbr
+										var fbz: float = rp.z + sin(fba) * fbr
+										if (fw_rd - fbr) < 2.6 and peninsula.dist_to_nearest_road_xz(fbx, fbz) < 2.6:
+											continue
+										var fby: float = peninsula.sample_terrain_y(fbx, fbz)
+										if fby < min_y or absf(fby - fwy) > 1.8:
+											continue
+										var fb_sp: String = guild_bush_pool[rng.randi_range(0, guild_bush_pool.size() - 1)]
+										var fb_sc: float = rng.randf_range(0.75, 1.25)
+										var fb_b: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.08, 0.08), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))).scaled(Vector3(fb_sc, fb_sc * 0.92, fb_sc))
+										(buckets[fb_sp] as Array[Transform3D]).append(Transform3D(fb_b, Vector3(fbx, fby - 0.36, fbz)))
+										(color_buckets[fb_sp] as Array[Color]).append(Color(0.92, 0.95, 0.88))
+						fw_d += fw_step
+						if timed and (Time.get_ticks_usec() - t0) >= budget_usec:
+							break
+					job["sub_f"] = fw_d
+					if fw_d > c_len - 10.0:
+						job["sub_stage"] = 1
+						job["sub_f"] = 8.0
+					elif timed:
+						return
 				else:
-					if not rock_pools.has(rkey):
-						rock_pools[rkey] = [] as Array[Transform3D]
-					var r_sc: float = 0.72 if (rkey in ["rock_canyon_butte", "rock_canyon_spire", "rock_alpine_crag"]) else 0.84
-					var scaled_b: Basis = btf.basis.scaled(Vector3.ONE * r_sc)
-					(rock_pools[rkey] as Array[Transform3D]).append(Transform3D(scaled_b, btf.origin))
-			if not small_boulders.is_empty() and _prop_mesh_cache.has("boulder"):
-				_register_world_batch(idx, "MM_boulder", _prop_mesh_cache["boulder"] as Mesh, small_boulders)
-			for rkey_var: Variant in rock_pools.keys():
-				var rk: String = str(rkey_var)
-				_register_world_batch(idx, "MM_" + rk, _prop_mesh_cache[rk] as Mesh, rock_pools[rk] as Array[Transform3D])
-			continue
-		if not _prop_mesh_cache.has(sp_name):
-			continue
-		var cols: Array[Color] = color_buckets[sp_name] as Array[Color]
-		if sp_name in ["bush_med", "bush_autumn"]:
-			_register_world_batch(idx, "MM_" + sp_name, _prop_mesh_cache[sp_name] as Mesh, list, cols)
+					job["sub_stage"] = 1
+					job["sub_f"] = 8.0
+			elif sub_s == 1:
+				if sz_id_f == "green_tree_tunnel" and not is_bridge:
+					var tt_species: Array[String] = ["autumn_gold", "birch_autumn", "olive", "autumn_rust", "umbrella_pine"]
+					var tt_back_species: Array[String] = ["redwood", "pine", "birch_autumn", "autumn_gold"]
+					var tt_d: float = float(job["sub_f"])
+					while tt_d <= c_len - 8.0:
+						if (not has_stop or absf(tt_d - stop_dist) >= 42.0) and (not has_town_f or absf(tt_d - town_dist_f) >= 30.0):
+							var tp_c: Vector3 = curve.sample_baked(tt_d)
+							var tp_1: Vector3 = curve.sample_baked(minf(c_len, tt_d + 2.0))
+							var t_fwd: Vector3 = Vector3(tp_1.x - tp_c.x, 0.0, tp_1.z - tp_c.z).normalized()
+							var t_right: Vector3 = t_fwd.cross(Vector3.UP).normalized()
+							for side_f: float in [-1.0, 1.0]:
+								var lat_in: float = half_w + rng.randf_range(2.6, 4.2)
+								var xp: Vector3 = tp_c + t_right * (side_f * lat_in)
+								var p_in: Dictionary = peninsula.sample_terrain_slope_and_rim(xp.x, xp.z)
+								var ty_in: float = float(p_in["y"])
+								if ty_in >= min_y and float(p_in["slope_deg"]) <= 34.0:
+									var sp_in: String = tt_species[rng.randi_range(0, tt_species.size() - 1)]
+									if not buckets.has(sp_in):
+										buckets[sp_in] = [] as Array[Transform3D]
+										color_buckets[sp_in] = [] as Array[Color]
+									var sc_h: float = rng.randf_range(1.62, 2.18)
+									var sc_w: float = rng.randf_range(1.48, 1.86)
+									var lean_ang: float = -rng.randf_range(0.44, 0.56) * side_f
+									var lean_bas: Basis = (Basis(t_fwd, lean_ang) * Basis(Vector3.UP, rng.randf() * TAU)).scaled(Vector3(sc_w, sc_h, sc_w))
+									(buckets[sp_in] as Array[Transform3D]).append(Transform3D(lean_bas, Vector3(xp.x, ty_in - 0.78, xp.z)))
+									var j_tt: float = rng.randf_range(0.86, 1.12)
+									(color_buckets[sp_in] as Array[Color]).append(Color(j_tt, clampf(j_tt + rng.randf_range(-0.04, 0.08), 0.80, 1.18), clampf(j_tt * 0.88, 0.72, 1.08)))
+								var lat_bk: float = half_w + rng.randf_range(8.5, 14.0)
+								var xbk: Vector3 = tp_c + t_right * (side_f * lat_bk)
+								var p_bk: Dictionary = peninsula.sample_terrain_slope_and_rim(xbk.x, xbk.z)
+								var ty_bk: float = float(p_bk["y"])
+								if ty_bk >= min_y and float(p_bk["slope_deg"]) <= 34.0:
+									var sp_bk: String = tt_back_species[rng.randi_range(0, tt_back_species.size() - 1)]
+									if not buckets.has(sp_bk):
+										buckets[sp_bk] = [] as Array[Transform3D]
+										color_buckets[sp_bk] = [] as Array[Color]
+									var sc_bk: float = rng.randf_range(1.12, 1.62)
+									var b_bk: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.05, 0.05), rng.randf() * TAU, rng.randf_range(-0.05, 0.05))).scaled(Vector3(sc_bk, sc_bk * rng.randf_range(1.18, 1.42), sc_bk))
+									(buckets[sp_bk] as Array[Transform3D]).append(Transform3D(b_bk, Vector3(xbk.x, ty_bk - 0.65, xbk.z)))
+									var j_bk: float = rng.randf_range(0.82, 1.08)
+									(color_buckets[sp_bk] as Array[Color]).append(Color(j_bk, clampf(j_bk + 0.04, 0.80, 1.14), clampf(j_bk * 0.90, 0.74, 1.08)))
+						tt_d += 5.6
+						if timed and (Time.get_ticks_usec() - t0) >= budget_usec:
+							break
+					job["sub_f"] = tt_d
+					if tt_d > c_len - 8.0:
+						job["sub_stage"] = 2
+					elif timed:
+						return
+				else:
+					job["sub_stage"] = 2
+			else:
+				var sp_kind_vh: String = str(chunk.get("set_piece_kind", ""))
+				var has_sp_vh: bool = (not sp_kind_vh.is_empty()) and (sp_kind_vh != "finish_cape_lighthouse")
+				if sz_id_f in ["timber_foothills", "cedar_valley", "riverbend_road", "riverbend_approach"] and not is_bridge and not has_sp_vh and not has_town_f and _highland_meshes.has("house_highland_timber"):
+					var house_m: Mesh = _highland_meshes["house_highland_timber"] as Mesh
+					var target_h: int = 2 if (idx % 2 == 0) else 1
+					var placed_h: int = 0
+					for _hi: int in range(6):
+						if placed_h >= target_h:
+							break
+						var hd_v: float = rng.randf_range(34.0, maxf(40.0, c_len - 34.0))
+						if has_stop and absf(hd_v - stop_dist) < 48.0:
+							continue
+						var hs: float = 1.0 if rng.randf() >= 0.5 else -1.0
+						var hlat: float = rng.randf_range(14.0, 32.0)
+						var hp_r: Vector3 = curve.sample_baked(hd_v)
+						var hp_r1: Vector3 = curve.sample_baked(minf(c_len, hd_v + 2.0))
+						var hfwd: Vector3 = Vector3(hp_r1.x - hp_r.x, 0.0, hp_r1.z - hp_r.z).normalized()
+						var hright: Vector3 = hfwd.cross(Vector3.UP).normalized()
+						var hwp: Vector3 = hp_r + hright * (hs * hlat)
+						if peninsula.dist_to_nearest_road_xz(hwp.x, hwp.z) < 9.5:
+							continue
+						var hpr: Dictionary = peninsula.sample_terrain_slope_and_rim(hwp.x, hwp.z, 3.0)
+						var hy_c: float = float(hpr["y"])
+						if hy_c < min_y or float(hpr["slope_deg"]) >= 20.0:
+							continue
+						var hyaw: float = atan2(-hfwd.x, -hfwd.z) + (-PI * 0.5 if hs > 0.0 else PI * 0.5)
+						var hb: Basis = Basis(Vector3.UP, hyaw)
+						var hy_min: float = hy_c
+						var hy_max: float = hy_c
+						for cx: float in [-3.6, 3.6]:
+							for cz: float in [-2.9, 2.9]:
+								var cp: Vector3 = hwp + hb * Vector3(cx, 0.0, cz)
+								var cy: float = float(peninsula.sample_terrain_y(cp.x, cp.z))
+								hy_min = minf(hy_min, cy)
+								hy_max = maxf(hy_max, cy)
+						var hy_seat: float = lerpf(hy_min, hy_max, 0.35)
+						var hmi: MeshInstance3D = MeshInstance3D.new()
+						hmi.name = "ValleyHouse_" + str(placed_h)
+						hmi.mesh = house_m
+						hmi.position = Vector3(hwp.x, hy_seat, hwp.z)
+						hmi.rotation.y = hyaw
+						hmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+						parent.add_child(hmi)
+						var plinth_mi: MeshInstance3D = MeshInstance3D.new()
+						plinth_mi.name = "ValleyHousePlinth_" + str(placed_h)
+						var pbx: BoxMesh = BoxMesh.new()
+						pbx.size = Vector3(7.4, 5.2, 6.1)
+						plinth_mi.mesh = pbx
+						plinth_mi.material_override = _mat_masonry_plinth
+						plinth_mi.position = Vector3(hwp.x, hy_seat - 2.95, hwp.z)
+						plinth_mi.rotation.y = hyaw
+						plinth_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+						parent.add_child(plinth_mi)
+						placed_h += 1
+				job["stage"] = 2
+				job["sub_stage"] = 0
+				job["cursor"] = 0
+				if timed and (Time.get_ticks_usec() - t0) >= budget_usec:
+					return
+
+		elif stage == 2:
+			# Stage 2: Coastal shoreline pass + roadside verge grass tufts (budget-checked every 25!) + verge shrubs
+			var sub_s2: int = int(job["sub_stage"])
+			if sub_s2 == 0:
+				if (is_coast or is_lagoon) and not is_bridge:
+					var shore_scans: int = 110 if sz_id_f == "lagoon_reed_estuary" else (75 if is_lagoon else 45)
+					var sc_i: int = int(job["cursor"])
+					while sc_i < shore_scans:
+						sc_i += 1
+						var sd: float = rng.randf_range(6.0, c_len - 6.0)
+						if not has_stop or absf(sd - stop_dist) >= 36.0:
+							var sside: float = (1.0 if rng.randf() >= 0.5 else -1.0) if is_lagoon else water_side
+							var slat: float = rng.randf_range(half_w + 5.0, 68.0)
+							if not has_town_f or absf(sd - town_dist_f) >= 28.0 or (sside * town_side_f <= 0.0) or slat >= 32.0:
+								var sp: Vector3 = curve.sample_baked(sd)
+								var sp1: Vector3 = curve.sample_baked(minf(c_len, sd + 2.0))
+								var sfwd: Vector3 = Vector3(sp1.x - sp.x, 0.0, sp1.z - sp.z).normalized()
+								var sright: Vector3 = sfwd.cross(Vector3.UP).normalized()
+								var sxp: float = sp.x + sright.x * (sside * slat)
+								var szp: float = sp.z + sright.z * (sside * slat)
+								var s_rd: float = peninsula.dist_to_nearest_road_xz(sxp, szp)
+								if s_rd >= 2.2:
+									var sprobe: Dictionary = peninsula.sample_terrain_slope_and_rim(sxp, szp, 2.2)
+									var syc: float = float(sprobe["y"])
+									var sslope: float = float(sprobe["slope_deg"])
+									if syc >= GrandTourRules.OCEAN_Y + 0.08 and syc <= GrandTourRules.OCEAN_Y + 3.6 and sslope <= 28.0:
+										var nreeds: int = rng.randi_range(5, 9)
+										for _ri: int in range(nreeds):
+											var rang: float = rng.randf() * TAU
+											var rr: float = rng.randf_range(0.6, 3.8)
+											var rx: float = sxp + cos(rang) * rr
+											var rz: float = szp + sin(rang) * rr
+											if (s_rd - rr) < 2.5 and peninsula.dist_to_nearest_road_xz(rx, rz) < 1.9:
+												continue
+											var ry: float = peninsula.sample_terrain_y(rx, rz)
+											if ry < GrandTourRules.OCEAN_Y + 0.14 or absf(ry - syc) > 1.3:
+												continue
+											var rsc: float = rng.randf_range(0.75, 1.45)
+											var rbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.10, 0.10), rng.randf() * TAU, rng.randf_range(-0.10, 0.10))).scaled(Vector3(rsc, rsc * rng.randf_range(0.85, 1.25), rsc))
+											reed_tfs.append(Transform3D(rbas, Vector3(rx, ry - 0.10, rz)))
+											var rj: float = rng.randf_range(-0.07, 0.09)
+											reed_cols.append(Color(clampf(0.58 + rj, 0.12, 0.90), clampf(0.56 + rj * 0.9, 0.12, 0.88), clampf(0.32 + rj * 0.6, 0.10, 0.78)))
+										var ndt: int = rng.randi_range(3, 5)
+										for _dti: int in range(ndt):
+											var dtang: float = rng.randf() * TAU
+											var dtr: float = rng.randf_range(0.8, 3.6)
+											var dtx: float = sxp + cos(dtang) * dtr
+											var dtz: float = szp + sin(dtang) * dtr
+											if (s_rd - dtr) < 2.5 and peninsula.dist_to_nearest_road_xz(dtx, dtz) < 1.8:
+												continue
+											var dty: float = peninsula.sample_terrain_y(dtx, dtz)
+											if dty < GrandTourRules.OCEAN_Y + 0.28 or absf(dty - syc) > 1.2:
+												continue
+											var dtsc: float = rng.randf_range(0.85, 1.55)
+											var dtbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.08, 0.08), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))).scaled(Vector3(dtsc, dtsc * rng.randf_range(0.80, 1.22), dtsc))
+											tuft_tfs.append(Transform3D(dtbas, Vector3(dtx, dty - 0.14, dtz)))
+											var dtj: float = rng.randf_range(-0.07, 0.08)
+											tuft_cols.append(Color(clampf(0.56 + dtj, 0.10, 0.90), clampf(0.53 + dtj * 0.9, 0.10, 0.90), clampf(0.32 + dtj * 0.6, 0.10, 0.82)))
+										if rng.randf() < 0.55:
+											var nsr: int = rng.randi_range(1, 2)
+											for _sri: int in range(nsr):
+												var srang: float = rng.randf() * TAU
+												var srr: float = rng.randf_range(0.8, 3.2)
+												var srx: float = sxp + cos(srang) * srr
+												var srz: float = szp + sin(srang) * srr
+												if (s_rd - srr) < 2.5 and peninsula.dist_to_nearest_road_xz(srx, srz) < 2.1:
+													continue
+												var sry: float = peninsula.sample_terrain_y(srx, srz)
+												if sry < GrandTourRules.OCEAN_Y - 0.15 or absf(sry - syc) > 1.4:
+													continue
+												var srsc: float = rng.randf_range(0.35, 0.82)
+												var srbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.22, 0.22), rng.randf() * TAU, rng.randf_range(-0.22, 0.22))).scaled(Vector3(srsc * rng.randf_range(0.9, 1.25), srsc * rng.randf_range(0.65, 0.95), srsc))
+												(buckets["boulder"] as Array[Transform3D]).append(Transform3D(srbas, Vector3(srx, sry - 0.35, srz)))
+										if rng.randf() < 0.40:
+											if syc >= GrandTourRules.OCEAN_Y + 0.35:
+												var shsc: float = rng.randf_range(0.60, 0.95)
+												var shbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.08, 0.08), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))).scaled(Vector3(shsc, shsc * 0.88, shsc))
+												(buckets["bush_med"] as Array[Transform3D]).append(Transform3D(shbas, Vector3(sxp, syc - 0.36, szp)))
+												(color_buckets["bush_med"] as Array[Color]).append(Color(0.94, 0.96, 0.88))
+						if timed and (sc_i % 10 == 0) and (Time.get_ticks_usec() - t0) >= budget_usec:
+							break
+					job["cursor"] = sc_i
+					if sc_i >= shore_scans:
+						job["sub_stage"] = 1
+						job["cursor"] = 0
+					elif timed:
+						return
+				else:
+					job["sub_stage"] = 1
+					job["cursor"] = 0
+			elif sub_s2 == 1:
+				if _ground_cover_mesh != null and not is_bridge:
+					var ti: int = int(job["cursor"])
+					while ti < tuft_attempts:
+						ti += 1
+						var td: float = rng.randf_range(4.0, c_len - 4.0)
+						if not has_stop or absf(td - stop_dist) >= 34.0:
+							var tside: float = 1.0 if rng.randf() >= 0.5 else -1.0
+							var is_verge: bool = rng.randf() < 0.72
+							var tlat: float = rng.randf_range(half_w + 2.6, half_w + 12.0) if is_verge else rng.randf_range(half_w + 12.5, 64.0)
+							if not has_town_f or absf(td - town_dist_f) >= 26.0 or (tside * town_side_f <= 0.0) or tlat >= 30.0:
+								var tp: Vector3 = curve.sample_baked(td)
+								var tp1: Vector3 = curve.sample_baked(minf(c_len, td + 2.0))
+								var tfwd: Vector3 = Vector3(tp1.x - tp.x, 0.0, tp1.z - tp.z).normalized()
+								var tright: Vector3 = tfwd.cross(Vector3.UP).normalized()
+								var twp: Vector3 = tp + tright * (tside * tlat)
+								if (is_verge or _ecology_density(twp.x, twp.z, peninsula.world_seed) >= 0.30 or rng.randf() >= 0.65):
+									if peninsula.dist_to_nearest_road_xz(twp.x, twp.z) >= 1.8:
+										var ty_raw: float = peninsula.sample_terrain_y(twp.x, twp.z)
+										if ty_raw >= GrandTourRules.OCEAN_Y + 0.35 and absf(ty_raw - tp.y) <= 10.0:
+											var ty_out: float = peninsula.sample_terrain_y(twp.x + tright.x * tside * 2.0, twp.z + tright.z * tside * 2.0)
+											if absf(ty_out - ty_raw) <= 0.78:
+												twp.y = ty_raw - 0.12
+												var tsc: float = rng.randf_range(0.85, 1.65)
+												var tbasis: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.08, 0.08), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))).scaled(Vector3(tsc, tsc * rng.randf_range(0.78, 1.25), tsc))
+												tuft_tfs.append(Transform3D(tbasis, twp))
+												var j: float = rng.randf_range(-0.08, 0.09)
+												tuft_cols.append(Color(clampf(tuft_base_col.r + j, 0.08, 0.90), clampf(tuft_base_col.g + j * 0.9, 0.08, 0.90), clampf(tuft_base_col.b + j * 0.6, 0.08, 0.85)))
+						if timed and (ti % 25 == 0) and (Time.get_ticks_usec() - t0) >= budget_usec:
+							break
+					job["cursor"] = ti
+					if ti >= tuft_attempts:
+						job["sub_stage"] = 2
+					elif timed:
+						return
+				else:
+					job["sub_stage"] = 2
+			else:
+				if not is_bridge:
+					var verge_bush_sp: String = "bush_autumn" if biome in ["autumn_orchard", "twin_peaks_woods"] else "bush_med"
+					for _vi: int in range(18):
+						var vd: float = rng.randf_range(8.0, c_len - 8.0)
+						if has_stop and absf(vd - stop_dist) < 34.0:
+							continue
+						if has_town_f and absf(vd - town_dist_f) < 26.0:
+							continue
+						var vside: float = 1.0 if rng.randf() >= 0.5 else -1.0
+						var vlat: float = half_w + rng.randf_range(3.2, 9.5)
+						var vp0: Vector3 = curve.sample_baked(vd)
+						var vp1: Vector3 = curve.sample_baked(minf(c_len, vd + 2.0))
+						var vfwd: Vector3 = Vector3(vp1.x - vp0.x, 0.0, vp1.z - vp0.z).normalized()
+						var vright: Vector3 = vfwd.cross(Vector3.UP).normalized()
+						var vwp: Vector3 = vp0 + vright * (vside * vlat)
+						var vsamp: Dictionary = peninsula.sample_world_terrain(vwp.x, vwp.z)
+						if float(vsamp.get("d_road", 9999.0)) < half_w + 2.6:
+							continue
+						var vy: float = float(vsamp["y"])
+						if vy < GrandTourRules.OCEAN_Y + 0.5 or absf(vy - vp0.y) > 9.0:
+							continue
+						if rng.randf() < 0.66 and buckets.has(verge_bush_sp):
+							var bsc: float = rng.randf_range(0.55, 0.98)
+							var bbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.08, 0.08), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))).scaled(Vector3(bsc, bsc * rng.randf_range(0.75, 1.05), bsc))
+							(buckets[verge_bush_sp] as Array[Transform3D]).append(Transform3D(bbas, Vector3(vwp.x, vy - 0.34, vwp.z)))
+							var bj: float = rng.randf_range(0.86, 1.12)
+							(color_buckets[verge_bush_sp] as Array[Color]).append(Color(bj, clampf(bj * 0.98, 0.78, 1.12), clampf(bj * 0.90, 0.72, 1.08)))
+						elif buckets.has("boulder"):
+							var rsc: float = rng.randf_range(0.28, 0.62)
+							var rbas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.22, 0.22), rng.randf() * TAU, rng.randf_range(-0.22, 0.22))).scaled(Vector3(rsc * rng.randf_range(0.85, 1.25), rsc * rng.randf_range(0.65, 0.95), rsc))
+							(buckets["boulder"] as Array[Transform3D]).append(Transform3D(rbas, Vector3(vwp.x, vy - 0.28, vwp.z)))
+				var ckeys: Array[String] = []
+				for sp_k_v: Variant in buckets.keys():
+					ckeys.append(str(sp_k_v))
+				job["commit_keys"] = ckeys
+				job["stage"] = 3
+				job["cursor"] = 0
+				if timed and (Time.get_ticks_usec() - t0) >= budget_usec:
+					return
+
 		else:
-			var cast_sh: bool = sp_name in SHADOW_CASTER_SPECIES
-			_spawn_multimesh(parent, "MM_" + sp_name, _prop_mesh_cache[sp_name] as Mesh, list, cols, cast_sh, idx)
-
-	# Pack 17B: Sparse dramatic coastal sea stacks along Aegean / Lagoon water edge
-	if (is_coast or is_lagoon) and _prop_mesh_cache.has("rock_aegean_stack"):
-		var stack_tfs: Array[Transform3D] = []
-		var stack_count: int = 3 if is_coast else 2
-		for _sti: int in range(stack_count):
-			var sd_st: float = rng.randf_range(28.0, maxf(32.0, c_len - 28.0))
-			if has_stop and absf(sd_st - stop_dist) < 42.0:
+			# Stage 3: Commit MultiMesh nodes & batch registrations (at most 4 species/step when timed!)
+			var ckeys2: Array[String] = job["commit_keys"] as Array[String]
+			var ci_k: int = int(job["cursor"])
+			var committed_this: int = 0
+			while ci_k < ckeys2.size():
+				var sp_name: String = ckeys2[ci_k]
+				ci_k += 1
+				var list: Array[Transform3D] = buckets[sp_name] as Array[Transform3D]
+				if list.is_empty():
+					continue
+				if sp_name == "boulder":
+					var small_boulders: Array[Transform3D] = []
+					var rock_pools: Dictionary = {}
+					var is_alpine_r: bool = (biome == "alpine_pass" or sz_id_f.begins_with("mistwood_"))
+					var is_forest_r: bool = (biome in ["twin_peaks_woods", "autumn_orchard"] or sz_id_f.begins_with("timber_") or sz_id_f in ["green_tree_tunnel", "cedar_valley", "riverbend_road", "riverbend_approach"])
+					for bi_r: int in range(list.size()):
+						var btf: Transform3D = list[bi_r]
+						var bsc_x: float = btf.basis.get_scale().x
+						var rkey: String = ""
+						if bsc_x >= 0.68:
+							if is_coast or is_lagoon:
+								if _prop_mesh_cache.has("rock_aegean_limestone") and (bi_r % 4 != 0):
+									rkey = "rock_aegean_limestone"
+							elif biome == "terracotta_canyon":
+								if _prop_mesh_cache.has("rock_canyon_spire") and (bi_r % 3 == 0) and bsc_x >= 0.85:
+									rkey = "rock_canyon_spire"
+								elif _prop_mesh_cache.has("rock_canyon_butte"):
+									rkey = "rock_canyon_butte"
+							elif is_alpine_r:
+								if _prop_mesh_cache.has("rock_alpine_crag"):
+									rkey = "rock_alpine_crag"
+							elif is_forest_r:
+								if _prop_mesh_cache.has("rock_forest_mossy"):
+									rkey = "rock_forest_mossy"
+						if rkey.is_empty():
+							small_boulders.append(btf)
+						else:
+							if not rock_pools.has(rkey):
+								rock_pools[rkey] = [] as Array[Transform3D]
+							var r_sc: float = 0.72 if (rkey in ["rock_canyon_butte", "rock_canyon_spire", "rock_alpine_crag"]) else 0.84
+							var scaled_b: Basis = btf.basis.scaled(Vector3.ONE * r_sc)
+							(rock_pools[rkey] as Array[Transform3D]).append(Transform3D(scaled_b, btf.origin))
+					if not small_boulders.is_empty() and _prop_mesh_cache.has("boulder"):
+						_register_world_batch(idx, "MM_boulder", _prop_mesh_cache["boulder"] as Mesh, small_boulders)
+					for rkey_var: Variant in rock_pools.keys():
+						var rk: String = str(rkey_var)
+						_register_world_batch(idx, "MM_" + rk, _prop_mesh_cache[rk] as Mesh, rock_pools[rk] as Array[Transform3D])
+					committed_this += 1
+				elif _prop_mesh_cache.has(sp_name):
+					var cols: Array[Color] = color_buckets[sp_name] as Array[Color]
+					if sp_name in ["bush_med", "bush_autumn"]:
+						_register_world_batch(idx, "MM_" + sp_name, _prop_mesh_cache[sp_name] as Mesh, list, cols)
+					else:
+						var cast_sh: bool = sp_name in SHADOW_CASTER_SPECIES
+						_spawn_multimesh(parent, "MM_" + sp_name, _prop_mesh_cache[sp_name] as Mesh, list, cols, cast_sh, idx)
+					committed_this += 1
+				if timed and committed_this >= 4:
+					break
+			job["cursor"] = ci_k
+			if ci_k < ckeys2.size():
+				if timed:
+					return
 				continue
-			var sp_st: Vector3 = curve.sample_baked(sd_st)
-			var sp_st1: Vector3 = curve.sample_baked(minf(c_len, sd_st + 2.0))
-			var sfwd_st: Vector3 = Vector3(sp_st1.x - sp_st.x, 0.0, sp_st1.z - sp_st.z).normalized()
-			var sright_st: Vector3 = sfwd_st.cross(Vector3.UP).normalized()
-			var slat_st: float = rng.randf_range(26.0, 62.0) * water_side
-			var swp_st: Vector3 = sp_st + sright_st * slat_st
-			var sy_st: float = peninsula.sample_terrain_y(swp_st.x, swp_st.z)
-			if sy_st <= GrandTourRules.OCEAN_Y + 2.4:
-				var s_sc: float = rng.randf_range(0.85, 1.55)
-				var s_bas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.04, 0.04), rng.randf() * TAU, rng.randf_range(-0.04, 0.04))).scaled(Vector3(s_sc, s_sc * rng.randf_range(0.82, 1.32), s_sc))
-				stack_tfs.append(Transform3D(s_bas, Vector3(swp_st.x, GrandTourRules.OCEAN_Y - rng.randf_range(0.15, 0.55), swp_st.z)))
-		if not stack_tfs.is_empty():
-			_register_world_batch(idx, "MM_rock_aegean_stack", _prop_mesh_cache["rock_aegean_stack"] as Mesh, stack_tfs)
 
-	if _ground_cover_mesh != null and not tuft_tfs.is_empty():
-		_spawn_multimesh(parent, "MM_GroundCover", _ground_cover_mesh, tuft_tfs, tuft_cols)
-	if _reed_cover_mesh != null and not reed_tfs.is_empty():
-		_spawn_multimesh(parent, "MM_CoastalReeds", _reed_cover_mesh, reed_tfs, reed_cols)
+			# Final commit: coastal sea stacks + ground cover + coastal reeds
+			if (is_coast or is_lagoon) and _prop_mesh_cache.has("rock_aegean_stack"):
+				var stack_tfs: Array[Transform3D] = []
+				var stack_count: int = 3 if is_coast else 2
+				for _sti: int in range(stack_count):
+					var sd_st: float = rng.randf_range(28.0, maxf(32.0, c_len - 28.0))
+					if has_stop and absf(sd_st - stop_dist) < 42.0:
+						continue
+					var sp_st: Vector3 = curve.sample_baked(sd_st)
+					var sp_st1: Vector3 = curve.sample_baked(minf(c_len, sd_st + 2.0))
+					var sfwd_st: Vector3 = Vector3(sp_st1.x - sp_st.x, 0.0, sp_st1.z - sp_st.z).normalized()
+					var sright_st: Vector3 = sfwd_st.cross(Vector3.UP).normalized()
+					var slat_st: float = rng.randf_range(26.0, 62.0) * water_side
+					var swp_st: Vector3 = sp_st + sright_st * slat_st
+					var sy_st: float = peninsula.sample_terrain_y(swp_st.x, swp_st.z)
+					if sy_st <= GrandTourRules.OCEAN_Y + 2.4:
+						var s_sc: float = rng.randf_range(0.85, 1.55)
+						var s_bas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.04, 0.04), rng.randf() * TAU, rng.randf_range(-0.04, 0.04))).scaled(Vector3(s_sc, s_sc * rng.randf_range(0.82, 1.32), s_sc))
+						stack_tfs.append(Transform3D(s_bas, Vector3(swp_st.x, GrandTourRules.OCEAN_Y - rng.randf_range(0.15, 0.55), swp_st.z)))
+				if not stack_tfs.is_empty():
+					_register_world_batch(idx, "MM_rock_aegean_stack", _prop_mesh_cache["rock_aegean_stack"] as Mesh, stack_tfs)
 
-	# Sis V2 (Paket A): legacy flat ValleyMistSheet quad removed — superseded by 3D-noise ValleyMistVolume + Aerial Perspective V2 wisps.
+			if _ground_cover_mesh != null and not tuft_tfs.is_empty():
+				_spawn_multimesh(parent, "MM_GroundCover", _ground_cover_mesh, tuft_tfs, tuft_cols)
+			if _reed_cover_mesh != null and not reed_tfs.is_empty():
+				_spawn_multimesh(parent, "MM_CoastalReeds", _reed_cover_mesh, reed_tfs, reed_cols)
+
+			_active_foliage_job.clear()
+			return
 
 
 func _populate_hillside_forest_canopy(parent: Node3D, chunk: Dictionary) -> void:
@@ -4120,10 +4603,10 @@ func _populate_hillside_forest_canopy(parent: Node3D, chunk: Dictionary) -> void
 			broad_ratio = 0.20
 			palette_con = [Color(0.28, 0.34, 0.20), Color(0.34, 0.36, 0.22)]
 			palette_brd = [Color(0.46, 0.40, 0.22)]
-	if sz_id.begins_with("safranbolu_") or sz_id == "ovacuma_valley" or sz_id == "abdipasa_river_road" or sz_id == "bartin_valley_finish":
+	if sz_id.begins_with("timber_") or sz_id in ["green_tree_tunnel", "cedar_valley", "riverbend_road", "riverbend_approach"]:
 		target_count = 74
-		broad_ratio = 0.56 if sz_id != "safranbolu_pine_climb" else 0.32
-	elif sz_id.begins_with("ahmetusta_"):
+		broad_ratio = 0.56 if sz_id != "timber_pine_climb" else 0.32
+	elif sz_id.begins_with("mistwood_"):
 		target_count = 44
 		broad_ratio = 0.16
 
@@ -4158,9 +4641,18 @@ func _populate_hillside_forest_canopy(parent: Node3D, chunk: Dictionary) -> void
 		if wy < GrandTourRules.OCEAN_Y + 2.8:
 			continue
 		var sc: float = rng.randf_range(1.05, 1.95)
+		var c_off: float = 3.5 * sc
+		var cy_px: float = float(peninsula.sample_terrain_y(wp.x + c_off, wp.z))
+		var cy_nx: float = float(peninsula.sample_terrain_y(wp.x - c_off, wp.z))
+		var cy_pz: float = float(peninsula.sample_terrain_y(wp.x, wp.z + c_off))
+		var cy_nz: float = float(peninsula.sample_terrain_y(wp.x, wp.z - c_off))
+		var c_min_y: float = minf(wy, minf(minf(cy_px, cy_nx), minf(cy_pz, cy_nz)))
+		var c_max_y: float = maxf(wy, maxf(maxf(cy_px, cy_nx), maxf(cy_pz, cy_nz)))
+		if c_max_y - c_min_y > 5.0:
+			continue
 		var sc_y: float = sc * rng.randf_range(0.88, 1.24)
 		var bas: Basis = Basis.from_euler(Vector3(rng.randf_range(-0.04, 0.04), rng.randf() * TAU, rng.randf_range(-0.04, 0.04))).scaled(Vector3(sc, sc_y, sc))
-		var tf: Transform3D = Transform3D(bas, Vector3(wp.x, wy - 1.4, wp.z))
+		var tf: Transform3D = Transform3D(bas, Vector3(wp.x, c_min_y - 1.15, wp.z))
 		var j: float = rng.randf_range(0.84, 1.16)
 		if rng.randf() < broad_ratio:
 			var bc: Color = palette_brd[rng.randi_range(0, palette_brd.size() - 1)]
@@ -4309,6 +4801,10 @@ func _populate_chunk_micro_landmarks(parent: Node3D, chunk: Dictionary) -> void:
 
 
 func _build_flat_lot(parent: Node3D, local_pos: Vector3, lot_size: Vector2, mat: Material) -> StaticBody3D:
+	if _mat_lot_plinth == null:
+		_mat_lot_plinth = StandardMaterial3D.new()
+		_mat_lot_plinth.albedo_color = Color(0.24, 0.24, 0.23)
+		_mat_lot_plinth.roughness = 0.94
 	var sb: StaticBody3D = StaticBody3D.new()
 	sb.collision_layer = 1
 	sb.position = local_pos + Vector3(0.0, -0.14, 0.0)
@@ -4325,6 +4821,21 @@ func _build_flat_lot(parent: Node3D, local_pos: Vector3, lot_size: Vector2, mat:
 	bs.size = bm.size
 	col.shape = bs
 	sb.add_child(col)
+	# Fix 2: Deep solid retaining foundation plinth so sloped service aprons never visually float
+	var plinth_mi: MeshInstance3D = MeshInstance3D.new()
+	var pbm: BoxMesh = BoxMesh.new()
+	pbm.size = Vector3(maxf(0.5, lot_size.x - 0.25), 11.0, maxf(0.5, lot_size.y - 0.25))
+	plinth_mi.mesh = pbm
+	plinth_mi.material_override = _mat_lot_plinth
+	plinth_mi.position = Vector3(0.0, -5.64, 0.0)
+	plinth_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sb.add_child(plinth_mi)
+	var pcol: CollisionShape3D = CollisionShape3D.new()
+	var pbs: BoxShape3D = BoxShape3D.new()
+	pbs.size = Vector3(pbm.size.x, 3.5, pbm.size.z)
+	pcol.shape = pbs
+	pcol.position = Vector3(0.0, -1.89, 0.0)
+	sb.add_child(pcol)
 	return sb
 
 

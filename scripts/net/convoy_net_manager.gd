@@ -46,6 +46,7 @@ var _steam_signals_connected: bool = false
 var _steam_pending_action: String = "" # "", "host", "join"
 var _steam_pending_lobby_id: int = 0
 var _pending_cli_lobby_id: int = 0
+var _last_steam_init_attempt_msec: int = -10000
 
 var _proxy_root: Node3D = null
 var _attached_world: Node = null
@@ -154,17 +155,17 @@ func _ensure_steam_initialized() -> bool:
 	if _steam_initialized:
 		return true
 
-	var st: Object = Engine.get_singleton("Steam")
-	var running_now: bool = bool(st.call("isSteamRunning"))
-	_steam_running = running_now
-	if not running_now:
-		_steam_error_msg = "Steam client is not running."
-		return false
+	_last_steam_init_attempt_msec = Time.get_ticks_msec()
+	OS.set_environment("SteamAppId", str(STEAM_APP_ID))
+	OS.set_environment("SteamGameId", str(STEAM_APP_ID))
 
+	var st: Object = Engine.get_singleton("Steam")
 	# Never call restartAppIfNecessary — allow launching directly from Godot/desktop.
+	# Let steamInitEx() be the authoritative check (isSteamRunning() can return false before init).
 	var res: Dictionary = st.call("steamInitEx", STEAM_APP_ID, false) as Dictionary
 	var status: int = int(res.get("status", -1))
 	if status != 0:
+		_steam_running = false
 		_steam_error_msg = str(res.get("verbal", "Steam init failed (%d)" % status))
 		return false
 
@@ -216,21 +217,24 @@ func _disconnect_steam_signals() -> void:
 
 func get_steam_status() -> Dictionary:
 	var installed: bool = Engine.has_singleton("Steam") and ClassDB.class_exists("SteamMultiplayerPeer")
-	var running: bool = _steam_running
+	var running: bool = _steam_initialized and _steam_running
 	var err_msg: String = _steam_error_msg
 	if not installed:
 		running = false
 		err_msg = "GodotSteam extension not installed."
-	elif not GameState._is_audit_mode() and not _steam_initialized:
-		var st: Object = Engine.get_singleton("Steam")
-		running = bool(st.call("isSteamRunning"))
-		err_msg = "" if running else "Steam client is not running."
 	elif GameState._is_audit_mode():
 		running = false
 		err_msg = "Disabled in audit mode."
+	elif not _steam_initialized:
+		var now_ms: int = Time.get_ticks_msec()
+		if now_ms - _last_steam_init_attempt_msec >= 2000:
+			_ensure_steam_initialized()
+		running = _steam_initialized and _steam_running
+		err_msg = _steam_error_msg
 	return {
 		"installed": installed,
 		"running": running,
+		"initialized": _steam_initialized,
 		"app_id": STEAM_APP_ID,
 		"steam_id": _steam_id,
 		"persona_name": _steam_persona_name,
@@ -257,9 +261,26 @@ func host_steam_lobby(player_name: String) -> Dictionary:
 	return {"ok": true, "msg": "Creating Steam lobby...", "lobby_id": ""}
 
 
+func _extract_lobby_id(raw_str: String) -> String:
+	var stripped: String = raw_str.strip_edges()
+	if stripped.is_valid_int():
+		return stripped
+	var best_digits: String = ""
+	var cur_digits: String = ""
+	for i: int in range(stripped.length()):
+		var ch: String = stripped[i]
+		if ch >= "0" and ch <= "9":
+			cur_digits += ch
+			if cur_digits.length() > best_digits.length():
+				best_digits = cur_digits
+		else:
+			cur_digits = ""
+	return best_digits
+
+
 func join_steam_lobby(player_name: String, lobby_id_str: String) -> Dictionary:
-	var clean_id: String = lobby_id_str.strip_edges()
-	if not clean_id.is_valid_int():
+	var clean_id: String = _extract_lobby_id(lobby_id_str)
+	if clean_id.is_empty() or not clean_id.is_valid_int():
 		return {"ok": false, "msg": "Enter a valid numeric Steam Lobby ID.", "lobby_id": ""}
 	var lobby_id: int = int(clean_id)
 	if lobby_id <= 0:

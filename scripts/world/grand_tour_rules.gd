@@ -1081,6 +1081,21 @@ func _generate_next_chunk() -> void:
 			fine_yaws.append(yaw)
 		_prev_end_dy = 0.0 if is_start_chunk else last_step_dy
 
+	# Fix 2: Smoothly flatten vertical grade around service stops (BOTH real-road & synthetic chunks)
+	# so gas canopy, flat parking lot & apron never overhang sloped terrain.
+	if wants_stop and not is_start_chunk and fine_pts.size() >= 3:
+		var stop_approx_idx: int = clampi(int(round(float(total_steps) * lot_center_t)), 1, fine_pts.size() - 2)
+		var stop_y_flat: float = fine_pts[stop_approx_idx].y
+		for si: int in range(1, fine_pts.size()):
+			var dist_from_stop: float = absf(float(si - stop_approx_idx) * ds)
+			var flat_w: float = 1.0 - smoothstep(24.0, 46.0, dist_from_stop)
+			if flat_w > 0.0:
+				var fp_tmp: Vector3 = fine_pts[si]
+				fp_tmp.y = lerpf(fp_tmp.y, stop_y_flat, flat_w)
+				fine_pts[si] = fp_tmp
+		_prev_end_dy = fine_pts[fine_pts.size() - 1].y - fine_pts[fine_pts.size() - 2].y
+		p = fine_pts[fine_pts.size() - 1]
+
 	# Decimate into smooth C1-continuous Curve3D (13 control points, exact endpoint tangents)
 	var pts: Array[Vector3] = []
 	var yaws: Array[float] = []
@@ -1844,11 +1859,11 @@ func sample_world_terrain(wx: float, wz: float) -> Dictionary:
 
 	# Flatten clean service stop apron on +X & -X shoulders
 	if is_stop:
-		var in_apron: bool = (lat_signed >= -15.0 and lat_signed <= 38.0)
+		var in_apron: bool = (lat_signed >= -16.0 and lat_signed <= 38.0)
 		if in_apron:
 			var is_start_apron: bool = (wz > -75.0 and wz < 15.0 and absf(wx) < 60.0)
-			var fw: float = (1.0 - smoothstep(32.0, 44.0, _cl_stop_d[best_i])) if is_start_apron else (1.0 - smoothstep(20.0, 34.0, _cl_stop_d[best_i]))
-			y = lerpf(y, ref_p.y - 0.32, clampf(fw, 0.0, 1.0))
+			var fw: float = (1.0 - smoothstep(32.0, 44.0, _cl_stop_d[best_i])) if is_start_apron else (1.0 - smoothstep(28.0, 42.0, _cl_stop_d[best_i]))
+			y = lerpf(y, ref_p.y - 0.30, clampf(fw, 0.0, 1.0))
 
 	# Flatten clean town plaza / tea garden terrace apron strictly BELOW flat hub elevation
 	if (flags & 16) != 0:

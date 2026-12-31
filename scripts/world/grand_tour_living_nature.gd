@@ -397,21 +397,21 @@ func populate_chunk_wildflowers(parent: Node3D, chunk: Dictionary, pen: Variant)
 	var clusters_per_patch_min: int = 4
 	var clusters_per_patch_max: int = 8
 
-	var is_tree_tunnel: bool = (sz_id == "safranbolu_tree_tunnel")
+	var is_tree_tunnel: bool = (sz_id == "green_tree_tunnel")
 	# Biome & expedition sub-zone tailored wildflower mixes
-	if sz_id in ["safranbolu_tree_tunnel", "ovacuma_valley", "woods_autumn_foothills", "woods_deep_redwoods", "woods_misty_creek_climb"]:
+	if sz_id in ["green_tree_tunnel", "cedar_valley", "woods_autumn_foothills", "woods_deep_redwoods", "woods_misty_creek_climb"]:
 		species_pool = ["fern_bloom", "fern_bloom", "daisy", "daisy", "poppy"]
 		patch_count = 36 if is_tree_tunnel else (20 if sz_id == "woods_deep_redwoods" else 28)
 		clusters_per_patch_min = 5 if is_tree_tunnel else 4
 		clusters_per_patch_max = 9 if is_tree_tunnel else 8
-	elif sz_id in ["safranbolu_foothills", "safranbolu_pine_climb", "abdipasa_river_road", "bartin_valley_finish"]:
+	elif sz_id in ["timber_foothills", "timber_pine_climb", "riverbend_road", "riverbend_approach"]:
 		species_pool = ["autumn_meadow", "autumn_meadow", "autumn_meadow", "daisy", "daisy"]
 		patch_count = 30
 		clusters_per_patch_min = 5
 		clusters_per_patch_max = 9
-	elif sz_id in ["ahmetusta_switchbacks", "ahmetusta_summit", "alpine_timberline_climb", "alpine_slate_summit", "alpine_descent_gorge"]:
+	elif sz_id in ["mistwood_switchbacks", "mistwood_summit", "alpine_timberline_climb", "alpine_slate_summit", "alpine_descent_gorge"]:
 		species_pool = ["daisy", "daisy", "lavender"]
-		patch_count = 12 if sz_id in ["alpine_slate_summit", "ahmetusta_summit"] else 20
+		patch_count = 12 if sz_id in ["alpine_slate_summit", "mistwood_summit"] else 20
 		clusters_per_patch_min = 3
 		clusters_per_patch_max = 6
 	else:
@@ -938,12 +938,12 @@ func _refresh_bird_targets() -> void:
 	var target_hawks: int = 0
 	var target_songbirds: int = 0
 
-	if _cur_sub_zone in ["ahmetusta_switchbacks", "ahmetusta_summit"]:
+	if _cur_sub_zone in ["mistwood_switchbacks", "mistwood_summit"]:
 		target_hawks = 5
-	elif _cur_sub_zone in ["safranbolu_tree_tunnel", "ovacuma_valley"]:
+	elif _cur_sub_zone in ["green_tree_tunnel", "cedar_valley"]:
 		target_songbirds = 15
 		target_hawks = 3
-	elif _cur_sub_zone in ["safranbolu_foothills", "safranbolu_pine_climb", "abdipasa_river_road", "bartin_valley_finish"]:
+	elif _cur_sub_zone in ["timber_foothills", "timber_pine_climb", "riverbend_road", "riverbend_approach"]:
 		target_songbirds = 14
 		target_hawks = 2
 	else:
@@ -987,16 +987,16 @@ func _update_biome_particles() -> void:
 	# 1. Pollen / Sun Motes
 	var pollen_r: float = 0.0
 	if not is_heavy_rain and day_vis > 0.02:
-		if _cur_biome in ["aegean_coast", "twin_peaks_woods", "autumn_orchard", "coastal_lagoon"] or _cur_sub_zone == "safranbolu_tree_tunnel":
+		if _cur_biome in ["aegean_coast", "twin_peaks_woods", "autumn_orchard", "coastal_lagoon"] or _cur_sub_zone == "green_tree_tunnel":
 			pollen_r = day_vis * (0.45 if _cur_biome == "coastal_lagoon" else 0.90)
 	_set_particles_state(_pollen_particles, _anchor_pos + Vector3(0.0, 2.8, 0.0), pollen_r)
 
 	# 2. Drifting Autumn Leaves
 	var leaf_r: float = 0.0
 	if _cur_weather != "storm" and day_vis > 0.02:
-		if _cur_biome == "autumn_orchard" or _cur_sub_zone in ["safranbolu_foothills", "safranbolu_pine_climb", "safranbolu_tree_tunnel", "abdipasa_river_road", "bartin_valley_finish", "woods_autumn_foothills"]:
-			leaf_r = day_vis * (1.0 if _cur_sub_zone == "safranbolu_tree_tunnel" else 0.85)
-		elif _cur_biome == "twin_peaks_woods" or _cur_sub_zone == "ovacuma_valley":
+		if _cur_biome == "autumn_orchard" or _cur_sub_zone in ["timber_foothills", "timber_pine_climb", "green_tree_tunnel", "riverbend_road", "riverbend_approach", "woods_autumn_foothills"]:
+			leaf_r = day_vis * (1.0 if _cur_sub_zone == "green_tree_tunnel" else 0.85)
+		elif _cur_biome == "twin_peaks_woods" or _cur_sub_zone == "cedar_valley":
 			leaf_r = day_vis * 0.35
 	_set_particles_state(_leaf_particles, _anchor_pos + Vector3(0.0, 4.6, 0.0), leaf_r)
 
@@ -1011,13 +1011,13 @@ func _update_biome_particles() -> void:
 
 	# 4. Alpine Snow Flurries
 	var snow_r: float = 0.0
-	var is_alpine: bool = (_cur_biome == "alpine_pass" or _cur_sub_zone in ["ahmetusta_switchbacks", "ahmetusta_summit", "alpine_slate_summit", "alpine_descent_gorge", "alpine_timberline_climb"])
+	var is_alpine: bool = (_cur_biome == "alpine_pass" or _cur_sub_zone in ["mistwood_switchbacks", "mistwood_summit", "alpine_slate_summit", "alpine_descent_gorge", "alpine_timberline_climb"])
 	if is_alpine:
 		if _cur_weather == "storm":
 			snow_r = 1.0
 		elif _cur_weather == "rain" or _cur_weather == "mist":
 			snow_r = 0.82
-		elif _cur_sub_zone in ["alpine_slate_summit", "ahmetusta_summit"]:
+		elif _cur_sub_zone in ["alpine_slate_summit", "mistwood_summit"]:
 			snow_r = 0.45
 		else:
 			snow_r = 0.28
@@ -1029,8 +1029,8 @@ func _update_biome_particles() -> void:
 		var ff_biome_ok: bool = (
 			_cur_biome in ["twin_peaks_woods", "autumn_orchard"]
 			or _cur_sub_zone in [
-				"safranbolu_tree_tunnel", "ovacuma_valley", "safranbolu_foothills",
-				"abdipasa_river_road", "bartin_valley_finish", "aegean_olive_villages",
+				"green_tree_tunnel", "cedar_valley", "timber_foothills",
+				"riverbend_road", "riverbend_approach", "aegean_olive_villages",
 				"lagoon_reed_estuary"
 			]
 		)

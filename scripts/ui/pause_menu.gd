@@ -19,6 +19,7 @@ var _btn_convoy_host: Button = null
 var _btn_convoy_join: Button = null
 var _btn_regroup: Button = null
 var _btn_disconnect: Button = null
+var _btn_convoy_resume: Button = null
 var _convoy_timer: Timer = null
 var _convoy_feedback: String = ""
 var _convoy_prefs_loaded: bool = false
@@ -112,7 +113,9 @@ func open_menu(show_audio: bool = false) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	visible = true
 	_fit_to_viewport()
-	get_tree().paused = true
+	var mgr_open: Node = _get_convoy_manager(false)
+	var is_net_online: bool = (mgr_open != null and mgr_open.has_method("is_online") and bool(mgr_open.call("is_online")))
+	get_tree().paused = not is_net_online
 	_refresh_status_header()
 	if _status_label != null:
 		_status_label.text = ""
@@ -366,13 +369,13 @@ func _build_ui() -> void:
 	btn_convoy.pressed.connect(show_convoy_panel)
 	_main_panel.add_child(btn_convoy)
 
+	var btn_new_timber: Button = _make_menu_button("New Timber Ridge Highway (76 km)")
+	btn_new_timber.pressed.connect(_on_new_timber_ridge_pressed)
+	_main_panel.add_child(btn_new_timber)
+
 	var btn_new_exp: Button = _make_menu_button("New Coast to Cape Expedition (220 km)")
 	btn_new_exp.pressed.connect(_on_new_expedition_pressed)
 	_main_panel.add_child(btn_new_exp)
-
-	var btn_new_d755: Button = _make_menu_button("Safranbolu - Bartin Tree Tunnel (Real D755)")
-	btn_new_d755.pressed.connect(_on_new_safranbolu_pressed)
-	_main_panel.add_child(btn_new_d755)
 
 	var btn_new_endless: Button = _make_menu_button("New Endless Highway (Free Roam)")
 	btn_new_endless.pressed.connect(_on_new_endless_pressed)
@@ -631,6 +634,7 @@ func _build_ui() -> void:
 	_edit_lobby_id = _make_line_edit("EditLobbyID", "", "Paste Steam Lobby ID...")
 	_edit_lobby_id.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_edit_lobby_id.size_flags_stretch_ratio = 2.1
+	_edit_lobby_id.text_submitted.connect(func(_t: String) -> void: _on_steam_join_pressed())
 	lobby_row.add_child(_edit_lobby_id)
 
 	_btn_copy_lobby = _make_menu_button("Copy ID", false)
@@ -731,6 +735,12 @@ func _build_ui() -> void:
 	_btn_disconnect.pressed.connect(_on_convoy_disconnect_pressed)
 	act_row.add_child(_btn_disconnect)
 
+	_btn_convoy_resume = _make_menu_button("Drive Now (Lobby Live)", true)
+	_btn_convoy_resume.name = "BtnConvoyDriveNow"
+	_btn_convoy_resume.visible = false
+	_btn_convoy_resume.pressed.connect(close_menu)
+	_convoy_panel.add_child(_btn_convoy_resume)
+
 	var btn_convoy_back: Button = _make_menu_button("Back", true)
 	btn_convoy_back.name = "BtnConvoyBack"
 	btn_convoy_back.pressed.connect(show_main_panel)
@@ -779,8 +789,8 @@ func _on_new_expedition_pressed() -> void:
 	GameState.start_expedition("coast_to_cape", next_seed)
 
 
-func _on_new_safranbolu_pressed() -> void:
-	GameState.start_expedition("safranbolu_bartin", 1994)
+func _on_new_timber_ridge_pressed() -> void:
+	GameState.start_expedition("timber_ridge_highway", 1994)
 
 
 func _on_new_endless_pressed() -> void:
@@ -1081,28 +1091,41 @@ func _sync_convoy_panel() -> void:
 	if _enet_box != null:
 		_enet_box.visible = not is_steam_tab
 
+	var is_host_now: bool = bool(st.get("is_host", false))
+	var steam_installed: bool = false
 	var steam_running: bool = false
 	var steam_name: String = ""
+	var steam_err: String = ""
 	if mgr != null and mgr.has_method("get_steam_status"):
 		var s_info: Dictionary = mgr.call("get_steam_status") as Dictionary
+		steam_installed = bool(s_info.get("installed", false))
 		steam_running = bool(s_info.get("running", false))
 		steam_name = str(s_info.get("persona_name", ""))
+		steam_err = str(s_info.get("error_msg", ""))
 	if _steam_state_label != null:
-		if steam_running:
+		if not steam_installed:
+			_steam_state_label.text = "GodotSteam not loaded — pull latest & restart Godot (Windows x64)"
+			_steam_state_label.add_theme_color_override("font_color", Color(0.98, 0.56, 0.42))
+		elif steam_running:
 			var disp_n: String = steam_name if not steam_name.is_empty() else "Steam User"
 			_steam_state_label.text = "Steam Ready • %s (AppID 480)" % disp_n
 			_steam_state_label.add_theme_color_override("font_color", Color(0.72, 0.96, 0.76))
 		else:
-			_steam_state_label.text = "Steam Offline — Open Steam client to host/join (AppID 480)"
+			var off_txt: String = "Steam Offline — Open Steam client, then click Host/Join"
+			if not steam_err.is_empty():
+				off_txt += " (%s)" % steam_err
+			_steam_state_label.text = off_txt
 			_steam_state_label.add_theme_color_override("font_color", Color(0.96, 0.78, 0.56))
 
 	if online and active_tmode == "steam" and not active_lid.is_empty() and _edit_lobby_id != null and not _edit_lobby_id.has_focus():
 		_edit_lobby_id.text = active_lid
 
+	# Keep Join Lobby clickable whenever GodotSteam is installed so clicking retries steamInitEx()
+	# or cleanly disconnects any stuck attempt and shows exact feedback if Steam is truly closed.
 	if _btn_host_steam != null:
-		_btn_host_steam.disabled = (not steam_running or online)
+		_btn_host_steam.disabled = (not steam_installed) or (online and is_host_now)
 	if _btn_join_steam != null:
-		_btn_join_steam.disabled = (not steam_running or online)
+		_btn_join_steam.disabled = (not steam_installed)
 	if _btn_invite_steam != null:
 		_btn_invite_steam.disabled = not (online and active_tmode == "steam" and not active_lid.is_empty())
 	if _btn_copy_lobby != null:
@@ -1112,17 +1135,21 @@ func _sync_convoy_panel() -> void:
 		_btn_regroup.disabled = not online
 	if _btn_disconnect != null:
 		_btn_disconnect.disabled = not online
+	if _btn_convoy_resume != null:
+		_btn_convoy_resume.visible = online
 	if _btn_convoy_host != null:
 		_btn_convoy_host.disabled = online
 	if _btn_convoy_join != null:
 		_btn_convoy_join.disabled = online
+	if visible:
+		get_tree().paused = not online
 
 	if not online:
 		var base_txt: String = "Offline • Steam Lobby (Valve SDR)\n(No VPN or port forwarding needed)" if is_steam_tab else "Offline • Direct ENet UDP\n(Use LAN / Tailscale / Radmin VPN)"
 		_convoy_status_label.text = (base_txt + "\n" + _convoy_feedback) if not _convoy_feedback.is_empty() else base_txt
 		return
 
-	var role_raw: String = "HOST" if bool(st.get("is_host", false)) else "CLIENT"
+	var role_raw: String = "HOST" if is_host_now else "CLIENT"
 	var role_lbl: String = ("STEAM " + role_raw + ((" • LOBBY " + active_lid) if not active_lid.is_empty() else "")) if active_tmode == "steam" else role_raw
 	var pc: int = int(st.get("peer_count", 1))
 	var max_p: int = int(st.get("max_players", 4))
@@ -1133,6 +1160,8 @@ func _sync_convoy_panel() -> void:
 	var lines: Array[String] = [
 		"%s\n%d/%d drivers • %s • TX %.2f / RX %.2f KB/s" % [role_lbl, pc, max_p, ping_txt, tx, rx]
 	]
+	if is_host_now and pc <= 1:
+		lines.append("Lobby is LIVE — click 'Drive Now' (or Esc) to drive; friends drop right in!")
 	var peers_arr: Array = st.get("peers", []) as Array
 	for pv: Variant in peers_arr:
 		if pv is Dictionary:

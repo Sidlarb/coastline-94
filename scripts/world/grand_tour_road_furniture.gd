@@ -88,7 +88,7 @@ var _cur_buckets: Dictionary = {}
 var _batch_root: Node3D = null
 var _chunk_mm_data: Dictionary = {} # chunk_idx -> Dictionary(pool_name -> Array[Transform3D])
 var _batch_mm_nodes: Dictionary = {} # pool_name -> MultiMeshInstance3D
-var _batches_dirty: bool = false
+var _dirty_pools: Dictionary = {} # pool_name -> true
 
 
 func init_materials() -> void:
@@ -430,35 +430,48 @@ func register_world_root(parent: Node3D) -> void:
 	_batch_root = Node3D.new()
 	_batch_root.name = "FurnitureBatchedMM"
 	parent.add_child(_batch_root)
-	_batches_dirty = true
+	for pk_init: String in [
+		"MM_LampA", "MM_LampB", "MM_LampC",
+		"MM_ConeA", "MM_ConeB", "MM_ConeC",
+		"MM_BollardC", "MM_Delineator",
+		"MM_SignChevron", "MM_SignDiamond", "MM_SignSpeed", "MM_SignHighway"
+	]:
+		_dirty_pools[pk_init] = true
 
 
 func remove_chunk(ci: int) -> void:
 	if _chunk_mm_data.has(ci):
+		var old_d: Dictionary = _chunk_mm_data[ci] as Dictionary
+		for pk_var: Variant in old_d.keys():
+			_dirty_pools[str(pk_var)] = true
 		_chunk_mm_data.erase(ci)
-		_batches_dirty = true
 
 
-func flush_batches() -> void:
-	if not _batches_dirty or _batch_root == null or not is_instance_valid(_batch_root):
+func flush_batches(max_pools: int = -1) -> void:
+	if _dirty_pools.is_empty() or _batch_root == null or not is_instance_valid(_batch_root):
 		return
-	var pool_specs: Array[Array] = [
-		["MM_LampA", _glb_lamp_a],
-		["MM_LampB", _glb_lamp_b],
-		["MM_LampC", _glb_lamp_c],
-		["MM_ConeA", _cone_mesh_a],
-		["MM_ConeB", _cone_mesh_b],
-		["MM_ConeC", _cone_mesh_c],
-		["MM_BollardC", _glb_bollard_c],
-		["MM_Delineator", _glb_delineator],
-		["MM_SignChevron", _glb_sign_chevron],
-		["MM_SignDiamond", _glb_sign_diamond],
-		["MM_SignSpeed", _glb_sign_speed],
-		["MM_SignHighway", _glb_sign_highway]
-	]
-	for spec: Array in pool_specs:
-		var p_name: String = str(spec[0])
-		var mesh: Mesh = spec[1] as Mesh
+	var mesh_map: Dictionary = {
+		"MM_LampA": _glb_lamp_a,
+		"MM_LampB": _glb_lamp_b,
+		"MM_LampC": _glb_lamp_c,
+		"MM_ConeA": _cone_mesh_a,
+		"MM_ConeB": _cone_mesh_b,
+		"MM_ConeC": _cone_mesh_c,
+		"MM_BollardC": _glb_bollard_c,
+		"MM_Delineator": _glb_delineator,
+		"MM_SignChevron": _glb_sign_chevron,
+		"MM_SignDiamond": _glb_sign_diamond,
+		"MM_SignSpeed": _glb_sign_speed,
+		"MM_SignHighway": _glb_sign_highway
+	}
+	var keys_to_flush: Array[String] = []
+	for k_var: Variant in _dirty_pools.keys():
+		keys_to_flush.append(str(k_var))
+		if max_pools > 0 and keys_to_flush.size() >= max_pools:
+			break
+	for p_name: String in keys_to_flush:
+		_dirty_pools.erase(p_name)
+		var mesh: Mesh = mesh_map.get(p_name, null) as Mesh
 		if mesh == null:
 			continue
 		var merged: Array[Transform3D] = []
@@ -491,7 +504,6 @@ func flush_batches() -> void:
 			mm_fresh.set_instance_transform(i, merged[i])
 		mmi.multimesh = mm_fresh
 		mmi.visible = true
-	_batches_dirty = false
 
 
 func _add_mm_tf(pool_name: String, xf: Transform3D) -> void:
@@ -592,13 +604,13 @@ func _spawn_lamp_type_b(parent: Node3D, ground_pos: Vector3, fwd: Vector3, side:
 		_add_road_spot(lamp, Vector3(hx, 6.40, 0.0), Color(1.0, 0.80, 0.56), 24.0, 60.0, 10.0, flicker_seed)
 
 
-func _spawn_lamp_type_c(parent: Node3D, ground_pos: Vector3, fwd: Vector3, side: float, flicker_seed: float) -> void:
+func _spawn_lamp_type_c(parent: Node3D, ground_pos: Vector3, fwd: Vector3, side: float, flicker_seed: float, energy_override: float = 8.5, range_override: float = 20.0, angle_override: float = 58.0) -> void:
 	if _glb_lamp_c != null:
 		var yaw: float = atan2(-fwd.x, -fwd.z) + (PI if side > 0.0 else 0.0)
 		var xf: Transform3D = Transform3D(Basis(Vector3.UP, yaw), ground_pos)
 		_add_mm_tf("MM_LampC", xf)
 		_add_mm_tf("MM_ConeC", xf * Transform3D(Basis.IDENTITY, Vector3(1.28, 4.60, 0.0)))
-		_add_road_spot(parent, xf * Vector3(1.28, 4.46, 0.0), Color(1.0, 0.72, 0.34), 20.0, 58.0, 8.5, flicker_seed)
+		_add_road_spot(parent, xf * Vector3(1.28, 4.46, 0.0), Color(1.0, 0.72, 0.34), range_override, angle_override, energy_override, flicker_seed)
 	else:
 		var lamp: Node3D = Node3D.new()
 		lamp.position = ground_pos
@@ -612,7 +624,7 @@ func _spawn_lamp_type_c(parent: Node3D, ground_pos: Vector3, fwd: Vector3, side:
 		lamp.add_child(_make_mi(_shade_c_mesh, _mat_enamel_green, Vector3(hx, 4.74, 0.0)))
 		lamp.add_child(_make_mi(_bulb_c_mesh, _mat_bulb_c, Vector3(hx, 4.62, 0.0)))
 		lamp.add_child(_make_mi(_cone_mesh_c, _mat_cone_c, Vector3(hx, 4.60, 0.0)))
-		_add_road_spot(lamp, Vector3(hx, 4.46, 0.0), Color(1.0, 0.72, 0.34), 20.0, 58.0, 8.5, flicker_seed)
+		_add_road_spot(lamp, Vector3(hx, 4.46, 0.0), Color(1.0, 0.72, 0.34), range_override, angle_override, energy_override, flicker_seed)
 
 
 func _spawn_wood_bollard(parent: Node3D, ground_pos: Vector3, fwd: Vector3) -> void:
@@ -643,8 +655,13 @@ func populate_road_furniture(parent: Node3D, chunk: Dictionary, pen: Variant) ->
 	if _batch_root != null and is_instance_valid(_batch_root):
 		var ci: int = int(chunk.get("idx", -1))
 		if ci >= 0:
+			if _chunk_mm_data.has(ci):
+				var prev_d: Dictionary = _chunk_mm_data[ci] as Dictionary
+				for prev_k: Variant in prev_d.keys():
+					_dirty_pools[str(prev_k)] = true
 			_chunk_mm_data[ci] = _cur_buckets.duplicate(true)
-			_batches_dirty = true
+			for cur_k: Variant in _cur_buckets.keys():
+				_dirty_pools[str(cur_k)] = true
 		_cur_buckets.clear()
 	else:
 		_flush_mm_buckets(fur_root)
@@ -676,9 +693,9 @@ func _populate_lamps_and_bollards(parent: Node3D, chunk: Dictionary, pen: Varian
 
 	# Keep utility lamps on opposite side of coastal water when possible
 	var base_side: float = -water_side if (biome == "aegean_coast") else 1.0
-	var is_tree_tunnel: bool = (sz_id == "safranbolu_tree_tunnel")
-	var is_woods: bool = (biome == "twin_peaks_woods" or sz_id == "ovacuma_valley")
-	var is_pass: bool = (biome == "alpine_pass" or sz_id.begins_with("ahmetusta_"))
+	var is_tree_tunnel: bool = (sz_id == "green_tree_tunnel")
+	var is_woods: bool = (biome == "twin_peaks_woods" or sz_id == "cedar_valley")
+	var is_pass: bool = (biome == "alpine_pass" or sz_id.begins_with("mistwood_"))
 
 	if is_bridge:
 		# Sparse Type A Cobra-Head lamps along viaduct deck
@@ -753,13 +770,16 @@ func _populate_lamps_and_bollards(parent: Node3D, chunk: Dictionary, pen: Varian
 					"A":
 						_spawn_lamp_type_a(parent, gpos, fwd, right, side, fseed2)
 					"C":
-						_spawn_lamp_type_c(parent, gpos, fwd, side, fseed2)
+						if is_tree_tunnel:
+							_spawn_lamp_type_c(parent, gpos, fwd, side, fseed2, 12.5, 24.0, 62.0)
+						else:
+							_spawn_lamp_type_c(parent, gpos, fwd, side, fseed2)
 					_:
 						_spawn_lamp_type_b(parent, gpos, fwd, side, fseed2)
 				last_lamp_d = d
 			d += step_now
 
-	# Type C glowing wooden bollards in D755 Natural Tree Tunnel & Twin Peaks Woods (zero Light3D cost!)
+	# Type C glowing wooden bollards in The Green Tunnel & Twin Peaks Woods (zero Light3D cost!)
 	if is_tree_tunnel or is_woods:
 		var bol_step: float = 28.0 if is_tree_tunnel else 38.0
 		var bd2: float = 22.0
@@ -853,8 +873,8 @@ func _populate_road_signs(parent: Node3D, chunk: Dictionary, pen: Variant, is_br
 		_spawn_diamond_warning(parent, wpos, wfwd, warn_text)
 
 	# 3. Retro Speed Limit Sign (50 town/stop/tunnel, 70 pass/climb, 90 open highway)
-	var is_slow_zone: bool = has_town or has_stop or sz_id == "safranbolu_tree_tunnel"
-	var is_climb_zone: bool = biome == "alpine_pass" or sz_id.begins_with("ahmetusta_") or sz_id == "safranbolu_pine_climb"
+	var is_slow_zone: bool = has_town or has_stop or sz_id == "green_tree_tunnel"
+	var is_climb_zone: bool = biome == "alpine_pass" or sz_id.begins_with("mistwood_") or sz_id == "timber_pine_climb"
 	if idx > 0 and (idx % 2 == 1 or is_slow_zone):
 		var spd_val: int = 50 if is_slow_zone else (70 if is_climb_zone else 90)
 		var spd_d: float = 26.0

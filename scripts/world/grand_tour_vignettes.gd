@@ -24,6 +24,8 @@ var _mat_buoy_green: StandardMaterial3D
 var _mat_bulb_warm: StandardMaterial3D
 var _mat_cable: StandardMaterial3D
 var _mat_awning_red: StandardMaterial3D
+var _granite_crag_mesh: Mesh = null
+var _granite_crag_checked: bool = false
 var _initialized: bool = false
 
 
@@ -172,7 +174,7 @@ func build_vignette(parent: Node3D, chunk: Dictionary, pen: GrandTourRules, prop
 		"alpine_stone_chalet_pass":
 			_v_alpine_stone_chalet(root, curve, c_len, hw, biome, pen)
 		"alpine_granite_overlook":
-			_v_alpine_granite_overlook(root, curve, c_len, hw, biome, pen, rng)
+			_v_alpine_granite_overlook(root, curve, c_len, hw, biome, pen, rng, chunk)
 		"lagoon_fishing_stilts":
 			_v_lagoon_fishing_stilts(root, curve, c_len, hw, props)
 		"lagoon_reed_islets":
@@ -675,18 +677,82 @@ func _v_alpine_stone_chalet(root: Node3D, curve: Curve3D, c_len: float, hw: floa
 	sign_n.add_child(lbl)
 
 
-func _v_alpine_granite_overlook(root: Node3D, curve: Curve3D, c_len: float, hw: float, biome: String, pen: GrandTourRules, rng: RandomNumberGenerator) -> void:
+func _get_granite_crag_mesh() -> Mesh:
+	if _granite_crag_checked:
+		return _granite_crag_mesh
+	_granite_crag_checked = true
+	const CRAG_PATH: String = "res://assets/models/rock_alpine_granite_crag.glb"
+	if not ResourceLoader.exists(CRAG_PATH):
+		return null
+	var ps: PackedScene = load(CRAG_PATH) as PackedScene
+	if ps == null:
+		return null
+	var inst: Node = ps.instantiate()
+	if inst == null:
+		return null
+	var mi: MeshInstance3D = inst.find_child("*", true, false) as MeshInstance3D
+	if mi == null and inst is MeshInstance3D:
+		mi = inst as MeshInstance3D
+	if mi == null:
+		for c: Node in inst.find_children("*", "MeshInstance3D", true, false):
+			mi = c as MeshInstance3D
+			if mi != null:
+				break
+	if mi != null and mi.mesh != null:
+		var dup: Mesh = mi.mesh.duplicate(true) as Mesh
+		for si: int in range(dup.get_surface_count()):
+			var sm: Material = dup.surface_get_material(si)
+			if sm is BaseMaterial3D:
+				var bmat: BaseMaterial3D = sm as BaseMaterial3D
+				bmat.vertex_color_use_as_albedo = true
+				bmat.roughness = maxf(bmat.roughness, 0.88)
+		_granite_crag_mesh = dup
+	inst.free()
+	return _granite_crag_mesh
+
+
+func _v_alpine_granite_overlook(root: Node3D, curve: Curve3D, c_len: float, hw: float, biome: String, pen: GrandTourRules, rng: RandomNumberGenerator, chunk: Dictionary = {}) -> void:
+	var crag_mesh: Mesh = _get_granite_crag_mesh()
+	var stop_info: Dictionary = chunk.get("stop", {}) as Dictionary
+	var has_stop: bool = not stop_info.is_empty()
+	var stop_dist: float = float(stop_info.get("dist_m", -999.0))
+	var pullout_dists: Array[float] = []
+	for hz_v: Variant in (chunk.get("hazards", []) as Array):
+		var hz: Dictionary = hz_v as Dictionary
+		if str(hz.get("kind", "")) == "scenic_pullout":
+			pullout_dists.append(float(hz.get("dist_m", -999.0)))
+
 	for i: int in range(6):
 		var d: float = lerpf(c_len * 0.22, c_len * 0.78, float(i) / 5.0)
+		if has_stop and absf(d - stop_dist) < 14.0:
+			continue
 		var f: Dictionary = _sample_frame(curve, d, c_len)
 		var p: Vector3 = f["pos"] as Vector3
 		var r: Vector3 = f["right"] as Vector3
 		var side: float = 1.0 if (i % 2 == 0) else -1.0
-		var lat: float = side * (hw + rng.randf_range(6.8, 12.0))
+		var lat: float = side * (hw + rng.randf_range(8.5, 14.5))
 		var rp: Vector3 = p + r * lat
-		rp.y = _ground_y(pen, rp, p.y, lat, hw, biome) - 1.5
-		var rh: float = rng.randf_range(8.5, 16.0)
-		_add_box(root, Vector3(4.8, rh, 6.2), rp + Vector3(0.0, rh * 0.4, 0.0), _mat_stone_grey, Vector3(0.0, float(f["yaw"]), side * 0.18))
+		var too_close: bool = false
+		for pd: float in pullout_dists:
+			if absf(d - pd) < 14.0:
+				too_close = true
+				break
+		if too_close:
+			continue
+		rp.y = _ground_y(pen, rp, p.y, lat, hw, biome) - 1.2
+		if crag_mesh != null:
+			var mi: MeshInstance3D = MeshInstance3D.new()
+			mi.mesh = crag_mesh
+			mi.position = rp
+			var sc_h: float = rng.randf_range(1.45, 2.25)
+			var sc_v: float = rng.randf_range(1.30, 2.10)
+			mi.scale = Vector3(sc_h, sc_v, sc_h * rng.randf_range(0.88, 1.14))
+			mi.rotation = Vector3(rng.randf_range(-0.08, 0.08), rng.randf() * TAU, rng.randf_range(-0.08, 0.08))
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(mi)
+		else:
+			var rh: float = rng.randf_range(6.5, 11.0)
+			_add_box(root, Vector3(4.2, rh, 5.4), rp + Vector3(0.0, rh * 0.4, 0.0), _mat_stone_grey, Vector3(0.0, float(f["yaw"]), side * 0.16))
 
 
 # --- 6. COASTAL LAGOON (3) ---

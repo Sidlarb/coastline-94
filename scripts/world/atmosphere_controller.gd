@@ -181,16 +181,22 @@ func _get_sub_zone_color_script(cam_pos: Vector3) -> Dictionary:
 			return _make_color_script(Color(0.06, 0.38, 0.80), Color(0.74, 0.86, 0.88), Color(0.24, 0.46, 0.52), Color(1.0, 0.94, 0.82), Color(0.74, 0.88, 0.90), Color(0.38, 0.64, 0.80), Color(0.22, 0.38, 0.62), 0.48, 0.0040, 2.3, 24.0)
 		"lagoon_cape_headland":
 			return _make_color_script(Color(0.05, 0.32, 0.78), Color(0.68, 0.80, 0.88), Color(0.30, 0.40, 0.46), Color(1.0, 0.90, 0.74), Color(0.74, 0.82, 0.88), Color(0.40, 0.60, 0.80), Color(0.24, 0.36, 0.58), 0.52, 0.0046, 2.6, 36.0)
-		"safranbolu_foothills", "safranbolu_pine_climb":
-			return _make_color_script(Color(0.08, 0.30, 0.66), Color(0.76, 0.76, 0.68), Color(0.44, 0.36, 0.22), Color(1.0, 0.88, 0.66), Color(0.78, 0.74, 0.62), Color(0.48, 0.54, 0.62), Color(0.26, 0.32, 0.48), 0.54, 0.0054, 2.9, 44.0)
-		"ahmetusta_switchbacks", "ahmetusta_summit":
-			return _make_color_script(Color(0.06, 0.26, 0.64), Color(0.68, 0.76, 0.86), Color(0.30, 0.36, 0.38), Color(0.96, 0.93, 0.86), Color(0.70, 0.78, 0.86), Color(0.38, 0.52, 0.72), Color(0.22, 0.30, 0.52), 0.52, 0.0050, 2.8, 78.0)
-		"ovacuma_valley":
+		"timber_foothills":
+			return _make_color_script(Color(0.08, 0.31, 0.68), Color(0.78, 0.77, 0.67), Color(0.46, 0.36, 0.21), Color(1.0, 0.89, 0.65), Color(0.80, 0.75, 0.60), Color(0.49, 0.55, 0.62), Color(0.27, 0.33, 0.49), 0.52, 0.0052, 2.9, 42.0)
+		"timber_pine_climb":
+			return _make_color_script(Color(0.07, 0.28, 0.62), Color(0.70, 0.74, 0.68), Color(0.36, 0.34, 0.22), Color(0.99, 0.89, 0.68), Color(0.72, 0.73, 0.62), Color(0.42, 0.52, 0.60), Color(0.23, 0.30, 0.48), 0.56, 0.0062, 3.1, 48.0)
+		"mistwood_switchbacks":
+			return _make_color_script(Color(0.06, 0.26, 0.62), Color(0.66, 0.75, 0.84), Color(0.28, 0.35, 0.38), Color(0.96, 0.93, 0.86), Color(0.68, 0.77, 0.84), Color(0.37, 0.51, 0.70), Color(0.21, 0.30, 0.50), 0.58, 0.0066, 3.0, 74.0)
+		"mistwood_summit":
+			return _make_color_script(Color(0.05, 0.24, 0.66), Color(0.70, 0.79, 0.88), Color(0.33, 0.38, 0.44), Color(0.95, 0.94, 0.92), Color(0.72, 0.80, 0.88), Color(0.40, 0.55, 0.76), Color(0.22, 0.31, 0.54), 0.54, 0.0058, 2.9, 88.0)
+		"cedar_valley":
 			return _make_color_script(Color(0.07, 0.24, 0.48), Color(0.62, 0.68, 0.62), Color(0.24, 0.34, 0.20), Color(0.98, 0.88, 0.66), Color(0.64, 0.68, 0.58), Color(0.36, 0.46, 0.50), Color(0.18, 0.26, 0.38), 0.60, 0.0074, 3.3, 52.0)
-		"safranbolu_tree_tunnel":
-			return _make_color_script(Color(0.06, 0.22, 0.42), Color(0.60, 0.68, 0.56), Color(0.26, 0.34, 0.16), Color(1.0, 0.86, 0.56), Color(0.66, 0.70, 0.50), Color(0.34, 0.46, 0.44), Color(0.18, 0.26, 0.36), 0.62, 0.0088, 3.8, 48.0)
-		"abdipasa_river_road", "bartin_valley_finish":
-			return _make_color_script(Color(0.07, 0.32, 0.68), Color(0.78, 0.78, 0.68), Color(0.42, 0.36, 0.22), Color(1.0, 0.90, 0.68), Color(0.80, 0.76, 0.62), Color(0.48, 0.58, 0.64), Color(0.26, 0.36, 0.52), 0.50, 0.0048, 2.7, 36.0)
+		"green_tree_tunnel":
+			return _make_color_script(Color(0.06, 0.22, 0.42), Color(0.58, 0.68, 0.56), Color(0.24, 0.34, 0.16), Color(1.0, 0.86, 0.54), Color(0.64, 0.70, 0.50), Color(0.32, 0.46, 0.44), Color(0.17, 0.26, 0.36), 0.64, 0.0094, 4.1, 48.0)
+		"riverbend_road":
+			return _make_color_script(Color(0.07, 0.31, 0.66), Color(0.76, 0.78, 0.68), Color(0.40, 0.36, 0.22), Color(1.0, 0.90, 0.68), Color(0.78, 0.76, 0.62), Color(0.46, 0.57, 0.64), Color(0.25, 0.35, 0.51), 0.52, 0.0052, 2.8, 38.0)
+		"riverbend_approach":
+			return _make_color_script(Color(0.08, 0.33, 0.70), Color(0.82, 0.79, 0.66), Color(0.45, 0.36, 0.21), Color(1.0, 0.90, 0.64), Color(0.84, 0.77, 0.60), Color(0.52, 0.60, 0.64), Color(0.28, 0.37, 0.52), 0.48, 0.0046, 2.7, 34.0)
 
 	# Fallback per biome for endless_highway mode
 	match biome:
@@ -551,6 +557,20 @@ func _apply_atmosphere() -> void:
 			target_wet = 0.78
 		elif GameState.weather_mode == "mist":
 			target_wet = 0.24
+		# Regional shaded/misty road moisture floor so forest asphalt catches golden & lamp specular
+		var pen_wet: Variant = _parent_world.get("peninsula")
+		if pen_wet != null and pen_wet.has_method("get_chunk_index_near") and pen_wet.has_method("get_chunk"):
+			var wci: int = int(pen_wet.call("get_chunk_index_near", cam_pos))
+			var wch: Dictionary = pen_wet.call("get_chunk", wci) as Dictionary
+			var wsz: String = str(wch.get("sub_zone_id", ""))
+			var forest_damp: float = 0.0
+			if wsz == "green_tree_tunnel":
+				forest_damp = 0.26
+			elif wsz in ["mistwood_switchbacks", "mistwood_summit"]:
+				forest_damp = 0.18
+			elif wsz in ["cedar_valley", "riverbend_road"]:
+				forest_damp = 0.10
+			target_wet = maxf(target_wet, forest_damp)
 		var r_mats_var: Variant = _parent_world.get("_road_mats")
 		if r_mats_var is Dictionary:
 			var r_mats: Dictionary = r_mats_var as Dictionary
@@ -794,8 +814,10 @@ func _apply_atmosphere() -> void:
 				if hm_var is ShaderMaterial:
 					var hsm: ShaderMaterial = hm_var as ShaderMaterial
 					var ridge_tint: Color = hor_col.lerp(top_col, 0.26 + float(hi) * 0.10)
-					hsm.set_shader_parameter("horizon_color", fog_tint.lerp(hor_col, 0.55))
-					hsm.set_shader_parameter("ridge_color", ridge_tint.darkened(0.08 * float(maxi(0, 2 - hi))))
+					var h_col_eff: Color = fog_tint.lerp(hor_col, 0.55).lerp(Color(0.003, 0.005, 0.011), deep_night)
+					var r_col_eff: Color = ridge_tint.darkened(0.08 * float(maxi(0, 2 - hi))).lerp(Color(0.005, 0.008, 0.017), deep_night)
+					hsm.set_shader_parameter("horizon_color", h_col_eff)
+					hsm.set_shader_parameter("ridge_color", r_col_eff)
 					hsm.set_shader_parameter("sun_color", sun_col_eff)
 					hsm.set_shader_parameter("sun_dir", sun_vec)
 					hsm.set_shader_parameter("haze_mix", clampf(0.32 + float(hi) * 0.22 + (0.18 if GameState.weather_mode == "mist" else 0.0), 0.18, 0.88))

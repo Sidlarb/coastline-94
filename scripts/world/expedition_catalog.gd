@@ -7,18 +7,18 @@ extends RefCounted
 
 
 static func get_expedition_ids() -> Array[String]:
-	return ["coast_to_cape", "safranbolu_bartin", "endless_highway"]
+	return ["timber_ridge_highway", "coast_to_cape", "endless_highway"]
 
 
 static func get_expedition(exp_id: String) -> Dictionary:
 	match exp_id:
-		"safranbolu_bartin":
-			var d755_legs: Array[Dictionary] = [
+		"timber_ridge_highway", "safranbolu_bartin":
+			var tr_legs: Array[Dictionary] = [
 				{
 					"index": 0,
 					"start_chunk": 0,
 					"end_chunk": 11,
-					"name": "Safranbolu Foothills & Climb",
+					"name": "Old Stone Foothills & Climb",
 					"primary_biome": "autumn_orchard",
 					"accent_biome": "twin_peaks_woods",
 					"target_elev": 0.42,
@@ -27,15 +27,15 @@ static func get_expedition(exp_id: String) -> Dictionary:
 					"weather_pool": ["sunny", "sunny", "mist"] as Array[String],
 					"difficulty": 2,
 					"sub_zones": [
-						{"id": "safranbolu_foothills", "name": "Safranbolu Stone Foothills", "start_chunk": 0, "end_chunk": 5},
-						{"id": "safranbolu_pine_climb", "name": "Karabuk Pine Climb", "start_chunk": 6, "end_chunk": 11}
+						{"id": "timber_foothills", "name": "Old Stone Foothills", "start_chunk": 0, "end_chunk": 5},
+						{"id": "timber_pine_climb", "name": "Red Pine Climb", "start_chunk": 6, "end_chunk": 11}
 					] as Array[Dictionary]
 				},
 				{
 					"index": 1,
 					"start_chunk": 12,
 					"end_chunk": 26,
-					"name": "Ahmetusta Pass (1,030 m)",
+					"name": "Mistwood Pass (1,030 m)",
 					"primary_biome": "alpine_pass",
 					"accent_biome": "twin_peaks_woods",
 					"target_elev": 0.78,
@@ -44,15 +44,15 @@ static func get_expedition(exp_id: String) -> Dictionary:
 					"weather_pool": ["sunny", "mist", "rain"] as Array[String],
 					"difficulty": 3,
 					"sub_zones": [
-						{"id": "ahmetusta_switchbacks", "name": "Ahmetusta Mountain Switchbacks", "start_chunk": 12, "end_chunk": 19},
-						{"id": "ahmetusta_summit", "name": "Ahmetusta Ridge Summit", "start_chunk": 20, "end_chunk": 26}
+						{"id": "mistwood_switchbacks", "name": "Mistwood Switchbacks", "start_chunk": 12, "end_chunk": 19},
+						{"id": "mistwood_summit", "name": "Mistwood Ridge Summit", "start_chunk": 20, "end_chunk": 26}
 					] as Array[Dictionary]
 				},
 				{
 					"index": 2,
 					"start_chunk": 27,
 					"end_chunk": 47,
-					"name": "Ovacuma & Natural Tree Tunnel (D755)",
+					"name": "Cedar Valley & The Green Tunnel",
 					"primary_biome": "twin_peaks_woods",
 					"accent_biome": "autumn_orchard",
 					"target_elev": 0.48,
@@ -61,15 +61,15 @@ static func get_expedition(exp_id: String) -> Dictionary:
 					"weather_pool": ["sunny", "mist", "sunny"] as Array[String],
 					"difficulty": 3,
 					"sub_zones": [
-						{"id": "ovacuma_valley", "name": "Ovacuma Forest Valley", "start_chunk": 27, "end_chunk": 36},
-						{"id": "safranbolu_tree_tunnel", "name": "D755 Natural Tree Tunnel", "start_chunk": 37, "end_chunk": 47}
+						{"id": "cedar_valley", "name": "Cedar Creek Valley", "start_chunk": 27, "end_chunk": 36},
+						{"id": "green_tree_tunnel", "name": "The Green Tunnel", "start_chunk": 37, "end_chunk": 47}
 					] as Array[Dictionary]
 				},
 				{
 					"index": 3,
 					"start_chunk": 48,
 					"end_chunk": 61,
-					"name": "Abdipasa - Bartin River Valley",
+					"name": "Riverbend Valley & Bridge",
 					"primary_biome": "autumn_orchard",
 					"accent_biome": "twin_peaks_woods",
 					"target_elev": 0.24,
@@ -78,23 +78,28 @@ static func get_expedition(exp_id: String) -> Dictionary:
 					"weather_pool": ["sunny", "mist"] as Array[String],
 					"difficulty": 2,
 					"sub_zones": [
-						{"id": "abdipasa_river_road", "name": "Abdipasa Winding Valley", "start_chunk": 48, "end_chunk": 55},
-						{"id": "bartin_valley_finish", "name": "Bartin River Approach", "start_chunk": 56, "end_chunk": 61}
+						{"id": "riverbend_road", "name": "Riverbend Winding Valley", "start_chunk": 48, "end_chunk": 55},
+						{"id": "riverbend_approach", "name": "Riverbend Bridge Approach", "start_chunk": 56, "end_chunk": 61}
 					] as Array[Dictionary]
 				}
 			]
 			return {
-				"id": "safranbolu_bartin",
-				"name": "Safranbolu - Bartin (Real D755)",
-				"subtitle": "Real Route • 75.8 km Scale",
+				"id": "timber_ridge_highway",
+				"name": "Timber Ridge Highway",
+				"subtitle": "4 Legs • 76 km Forest & Pass Route",
 				"is_endless": false,
 				"real_road_path": "res://data/routes/safranbolu_bartin_d755.json",
 				"total_chunks": 62,
 				"finish_chunk_idx": 61,
 				"display_scale": 3.40,
-				"finish_name": "Bartin Valley Bridge",
-				"legs": d755_legs,
-				"set_pieces": {61: "finish_cape_lighthouse"}
+				"finish_name": "Riverbend Stone Bridge",
+				"legs": tr_legs,
+				"set_pieces": {
+					8: "highland_teahouse_stop",
+					22: "mistwood_pass_summit",
+					33: "cedar_gorge_hamlet",
+					61: "finish_riverbend_bridge"
+				}
 			}
 		"endless_highway":
 			return {
