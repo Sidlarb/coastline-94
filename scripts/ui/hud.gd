@@ -407,8 +407,8 @@ func _update_driving_state(is_driving: bool) -> void:
 		_hud_refresh_timer = 0.0
 		_refresh_from_active_vehicle()
 		_prompt_panel.visible = false
-		_hints_label.text = "[WASD] Drive • [C] Cam • [Tab] %s • [Esc] Menu" % map_lbl
-		_crosshair.visible = not GameState.is_third_person_camera
+		_hints_label.text = "[WASD] Drive • [Tab] %s • [Esc] Menu" % map_lbl
+		_crosshair.visible = true
 	else:
 		_hints_label.text = "[WASD] Walk • [F] Light • [Tab] %s • [E] Interact" % map_lbl
 		_crosshair.visible = true

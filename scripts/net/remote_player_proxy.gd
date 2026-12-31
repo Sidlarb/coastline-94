@@ -1,8 +1,9 @@
 class_name RemotePlayerProxy
 extends Node3D
 
-## Animated stylized avatar representing a remote convoy friend walking on foot.
-## Visible ONLY when that peer's on_foot flag is true (while their RemoteCarProxy stays parked).
+## Lightweight avatar representing a remote convoy friend walking on foot OR seated inside any vehicle.
+## Renders the player's chosen stylized 90s Blender driver outfit in both standing and seated modes
+## (driver seat reaches to the wheel, passenger seat rests hands in lap).
 
 const DRIVER_MODEL_PATHS: Dictionary = {
 	"leather": "res://assets/models/driver_leather.glb",
@@ -10,7 +11,7 @@ const DRIVER_MODEL_PATHS: Dictionary = {
 	"flannel": "res://assets/models/driver_flannel.glb",
 	"windbreaker": "res://assets/models/driver_windbreaker.glb"
 }
-const NPC_FALLBACK_PATH: String = "res://assets/models/npc_mechanic.glb"
+const NPC_MODEL_PATH: String = "res://assets/models/npc_mechanic.glb"
 const INTERP_TAU: float = 0.075
 const SNAP_DISTANCE: float = 25.0
 
@@ -20,17 +21,29 @@ var driver_style: String = "leather"
 
 var _target_pos: Vector3 = Vector3.ZERO
 var _target_yaw: float = 0.0
+var _target_head_yaw: float = 0.0
+var _target_steer: float = 0.0
 var _flashlight_on: bool = false
 var _has_snapshot: bool = false
 var _walk_bob_t: float = 0.0
+var _walk_phase: float = 0.0
+var _attached_vehicle: Node3D = null
+var _attached_seat_index: int = 0
 
 var _visual_root: Node3D = null
-var _limb_torso: Node3D = null
-var _limb_head: Node3D = null
-var _limb_arm_l: Node3D = null
-var _limb_arm_r: Node3D = null
-var _limb_leg_l: Node3D = null
-var _limb_leg_r: Node3D = null
+var _walk_head: Node3D = null
+var _walk_arm_l: Node3D = null
+var _walk_arm_r: Node3D = null
+var _walk_leg_l: Node3D = null
+var _walk_leg_r: Node3D = null
+
+var _seated_rig: Node3D = null
+var _seated_head: Node3D = null
+var _seated_arm_l: Node3D = null
+var _seated_arm_r: Node3D = null
+var _seated_leg_l: Node3D = null
+var _seated_leg_r: Node3D = null
+
 var _flashlight_spot: SpotLight3D = null
 var _nametag: Label3D = null
 
@@ -39,49 +52,138 @@ func _ready() -> void:
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	visible = false
 	_build_visual()
+	_build_seated_rig()
 	_build_flashlight()
 	_build_nametag()
 
 
+func _sanitize_style(raw_style: String) -> String:
+	var clean: String = raw_style.strip_edges().to_lower()
+	return clean if DRIVER_MODEL_PATHS.has(clean) else "leather"
+
+
 func set_driver_style(style_id: String) -> void:
-	var clean: String = style_id.strip_edges().to_lower()
-	if not DRIVER_MODEL_PATHS.has(clean):
-		clean = "leather"
-	if clean == driver_style and _visual_root != null:
+	var clean: String = _sanitize_style(style_id)
+	if clean == driver_style and is_instance_valid(_visual_root) and is_instance_valid(_seated_rig):
 		return
+	var keep_vis: bool = visible
+	var keep_walk_vis: bool = _visual_root.visible if _visual_root != null else true
+	var keep_seat_vis: bool = _seated_rig.visible if _seated_rig != null else false
 	driver_style = clean
-	if is_node_ready():
-		_build_visual()
+	_clear_visual_nodes()
+	_build_visual()
+	_build_seated_rig()
+	if _visual_root != null:
+		_visual_root.visible = keep_walk_vis
+	if _seated_rig != null:
+		_seated_rig.visible = keep_seat_vis
+	visible = keep_vis
+	if _attached_seat_index > 0:
+		_apply_seated_pose(1.0)
+
+
+func _clear_visual_nodes() -> void:
+	if is_instance_valid(_visual_root):
+		_visual_root.queue_free()
+	if is_instance_valid(_seated_rig):
+		_seated_rig.queue_free()
+	_visual_root = null
+	_walk_head = null
+	_walk_arm_l = null
+	_walk_arm_r = null
+	_walk_leg_l = null
+	_walk_leg_r = null
+	_seated_rig = null
+	_seated_head = null
+	_seated_arm_l = null
+	_seated_arm_r = null
+	_seated_leg_l = null
+	_seated_leg_r = null
+
+
+func _instantiate_driver_model() -> Node3D:
+	var path: String = str(DRIVER_MODEL_PATHS.get(driver_style, DRIVER_MODEL_PATHS["leather"]))
+	if ResourceLoader.exists(path):
+		var packed: PackedScene = load(path) as PackedScene
+		if packed != null:
+			var inst: Node3D = packed.instantiate() as Node3D
+			if inst != null:
+				_prepare_driver_materials(inst)
+				return inst
+	if ResourceLoader.exists(NPC_MODEL_PATH):
+		var fallback_packed: PackedScene = load(NPC_MODEL_PATH) as PackedScene
+		if fallback_packed != null:
+			var fallback_inst: Node3D = fallback_packed.instantiate() as Node3D
+			if fallback_inst != null:
+				_disable_shadows_recursive(fallback_inst)
+				return fallback_inst
+	return null
+
+
+func _prepare_driver_materials(node: Node) -> void:
+	if node is GeometryInstance3D:
+		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if node is MeshInstance3D:
+		var mi: MeshInstance3D = node as MeshInstance3D
+		if mi.mesh != null:
+			for si: int in range(mi.mesh.get_surface_count()):
+				var mat: Material = mi.get_surface_override_material(si)
+				if mat == null:
+					mat = mi.mesh.surface_get_material(si)
+				if mat is StandardMaterial3D and mat.resource_name.begins_with("Mat_Driver"):
+					var dup: StandardMaterial3D = mat.duplicate() as StandardMaterial3D
+					dup.vertex_color_use_as_albedo = true
+					dup.roughness = maxf(dup.roughness, 0.84)
+					mi.set_surface_override_material(si, dup)
+	for child: Node in node.get_children():
+		_prepare_driver_materials(child)
+
+
+func _bind_limbs(node: Node, is_seated: bool) -> void:
+	if node is Node3D:
+		var nm: String = node.name
+		var n3: Node3D = node as Node3D
+		if is_seated:
+			if nm.begins_with("Head"):
+				_seated_head = n3
+			elif nm.begins_with("ArmL"):
+				_seated_arm_l = n3
+			elif nm.begins_with("ArmR"):
+				_seated_arm_r = n3
+			elif nm.begins_with("LegL"):
+				_seated_leg_l = n3
+				n3.rotation = Vector3(1.48, 0.0, 0.0)
+				n3.scale = Vector3(1.0, 0.72, 1.0)
+			elif nm.begins_with("LegR"):
+				_seated_leg_r = n3
+				n3.rotation = Vector3(1.48, 0.0, 0.0)
+				n3.scale = Vector3(1.0, 0.72, 1.0)
+		else:
+			if nm.begins_with("Head"):
+				_walk_head = n3
+			elif nm.begins_with("ArmL"):
+				_walk_arm_l = n3
+			elif nm.begins_with("ArmR"):
+				_walk_arm_r = n3
+			elif nm.begins_with("LegL"):
+				_walk_leg_l = n3
+			elif nm.begins_with("LegR"):
+				_walk_leg_r = n3
+	for child: Node in node.get_children():
+		_bind_limbs(child, is_seated)
 
 
 func _build_visual() -> void:
-	if _visual_root != null and is_instance_valid(_visual_root):
-		_visual_root.queue_free()
-		_visual_root = null
-	_limb_torso = null
-	_limb_head = null
-	_limb_arm_l = null
-	_limb_arm_r = null
-	_limb_leg_l = null
-	_limb_leg_r = null
-
 	_visual_root = Node3D.new()
 	_visual_root.name = "AvatarVisual"
 	add_child(_visual_root)
 
-	var model_path: String = str(DRIVER_MODEL_PATHS.get(driver_style, DRIVER_MODEL_PATHS["leather"]))
-	if not ResourceLoader.exists(model_path):
-		model_path = NPC_FALLBACK_PATH
-	if ResourceLoader.exists(model_path):
-		var packed: PackedScene = load(model_path) as PackedScene
-		if packed != null:
-			var inst: Node3D = packed.instantiate() as Node3D
-			if inst != null:
-				inst.name = "DriverAvatarModel"
-				_prepare_driver_meshes_recursive(inst)
-				_visual_root.add_child(inst)
-				_cache_limbs_recursive(inst)
-				return
+	var inst: Node3D = _instantiate_driver_model()
+	if inst != null:
+		inst.name = "DriverAvatarModel"
+		_bind_limbs(inst, false)
+		_visual_root.add_child(inst)
+		return
 
 	# Safe fallback capsule if GLB is unavailable
 	var mi: MeshInstance3D = MeshInstance3D.new()
@@ -98,23 +200,35 @@ func _build_visual() -> void:
 	_visual_root.add_child(mi)
 
 
-func _cache_limbs_recursive(node: Node) -> void:
-	if node is Node3D:
-		var nm: String = node.name
-		if nm.begins_with("Torso"):
-			_limb_torso = node as Node3D
-		elif nm.begins_with("Head"):
-			_limb_head = node as Node3D
-		elif nm.begins_with("ArmL"):
-			_limb_arm_l = node as Node3D
-		elif nm.begins_with("ArmR"):
-			_limb_arm_r = node as Node3D
-		elif nm.begins_with("LegL"):
-			_limb_leg_l = node as Node3D
-		elif nm.begins_with("LegR"):
-			_limb_leg_r = node as Node3D
-	for child: Node in node.get_children():
-		_cache_limbs_recursive(child)
+func _build_seated_rig() -> void:
+	_seated_rig = Node3D.new()
+	_seated_rig.name = "SeatedAvatarRig"
+	_seated_rig.visible = false
+	add_child(_seated_rig)
+
+	var inst: Node3D = _instantiate_driver_model()
+	if inst != null:
+		var sc: float = 0.83
+		inst.name = "SeatedDriverModel"
+		inst.scale = Vector3.ONE * sc
+		inst.position = Vector3(0.0, -0.82 * sc, 0.0)
+		_bind_limbs(inst, true)
+		_seated_rig.add_child(inst)
+		_apply_seated_pose(1.0)
+		return
+
+	# Safe fallback box if GLB is unavailable
+	var mat_slate: StandardMaterial3D = StandardMaterial3D.new()
+	mat_slate.albedo_color = Color(0.32, 0.38, 0.44)
+	mat_slate.roughness = 0.86
+	var fallback: MeshInstance3D = MeshInstance3D.new()
+	var bm: BoxMesh = BoxMesh.new()
+	bm.size = Vector3(0.38, 0.62, 0.24)
+	fallback.mesh = bm
+	fallback.position = Vector3(0.0, 0.31, 0.0)
+	fallback.material_override = mat_slate
+	fallback.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_seated_rig.add_child(fallback)
 
 
 func _build_flashlight() -> void:
@@ -156,6 +270,49 @@ func set_display_name(new_name: String) -> void:
 
 
 func apply_snapshot(on_foot: bool, world_pos: Vector3, yaw: float, flashlight: bool) -> void:
+	apply_convoy_state(on_foot, world_pos, yaw, flashlight, null, 0, 0.0, 0.0, false)
+
+
+func apply_convoy_state(
+	on_foot: bool,
+	world_pos: Vector3,
+	yaw: float,
+	flashlight: bool,
+	seated_vehicle: Node3D,
+	seat_index: int,
+	head_yaw: float,
+	steer_angle: float,
+	hide_nametag: bool
+) -> void:
+	var is_seated: bool = (not on_foot) and (seat_index == 1 or seat_index == 2) and is_instance_valid(seated_vehicle)
+	if is_seated:
+		visible = true
+		_attached_vehicle = seated_vehicle
+		_attached_seat_index = seat_index
+		_target_head_yaw = head_yaw
+		_target_steer = steer_angle
+		if _visual_root != null:
+			_visual_root.visible = false
+		if _seated_rig != null:
+			_seated_rig.visible = true
+		if _flashlight_spot != null:
+			_flashlight_spot.visible = false
+		if _nametag != null:
+			_nametag.visible = not hide_nametag
+			_nametag.position = Vector3(0.0, 1.05, 0.0)
+		_sync_seated_transform(1.0)
+		return
+
+	_attached_vehicle = null
+	_attached_seat_index = 0
+	if _seated_rig != null:
+		_seated_rig.visible = false
+	if _visual_root != null:
+		_visual_root.visible = true
+	if _nametag != null:
+		_nametag.visible = on_foot
+		_nametag.position = Vector3(0.0, 2.15, 0.0)
+
 	visible = on_foot
 	_flashlight_on = on_foot and flashlight
 	if _flashlight_spot != null:
@@ -171,39 +328,58 @@ func apply_snapshot(on_foot: bool, world_pos: Vector3, yaw: float, flashlight: b
 		_has_snapshot = true
 
 
+func is_seated_visible() -> bool:
+	return visible and _seated_rig != null and _seated_rig.visible and _attached_seat_index > 0
+
+
 func update_distance_label(local_ref_pos: Vector3) -> void:
-	if _nametag == null or not visible:
+	if _nametag == null or not visible or not _nametag.visible:
 		return
 	var dist_m: int = int(round(global_position.distance_to(local_ref_pos)))
 	_nametag.text = "%s • %d m" % [display_name, dist_m]
 
 
-func set_debug_walk_pose(phase: float, flashlight: bool = false) -> void:
-	_flashlight_on = flashlight
-	if _flashlight_spot != null:
-		_flashlight_spot.visible = flashlight
-	_apply_limb_pose(phase, 1.0)
+func _apply_seated_pose(blend: float) -> void:
+	if is_instance_valid(_seated_head):
+		_seated_head.rotation.y = lerp_angle(_seated_head.rotation.y, clampf(_target_head_yaw, -1.15, 1.15), blend)
+	if _attached_seat_index == 2:
+		if is_instance_valid(_seated_arm_l):
+			_seated_arm_l.rotation = _seated_arm_l.rotation.lerp(Vector3(0.55, 0.0, 0.08), blend)
+		if is_instance_valid(_seated_arm_r):
+			_seated_arm_r.rotation = _seated_arm_r.rotation.lerp(Vector3(0.55, 0.0, -0.08), blend)
+	else:
+		var steer_off: float = clampf(_target_steer * 0.18, -0.16, 0.16)
+		if is_instance_valid(_seated_arm_l):
+			_seated_arm_l.rotation = _seated_arm_l.rotation.lerp(Vector3(1.18 + steer_off, 0.0, 0.14), blend)
+		if is_instance_valid(_seated_arm_r):
+			_seated_arm_r.rotation = _seated_arm_r.rotation.lerp(Vector3(1.18 - steer_off, 0.0, -0.14), blend)
 
 
-func _apply_limb_pose(phase: float, stride_blend: float) -> void:
-	var swing_leg: float = sin(phase) * 0.52 * stride_blend
-	var swing_arm: float = sin(phase) * 0.42 * stride_blend
-	if _limb_leg_l != null:
-		_limb_leg_l.rotation.x = swing_leg
-	if _limb_leg_r != null:
-		_limb_leg_r.rotation.x = -swing_leg
-	if _limb_arm_r != null:
-		_limb_arm_r.rotation.x = swing_arm
-	if _limb_arm_l != null:
-		_limb_arm_l.rotation.x = 0.85 if _flashlight_on else -swing_arm
-	if _limb_torso != null:
-		_limb_torso.rotation.y = sin(phase) * 0.06 * stride_blend
-	if _limb_head != null:
-		_limb_head.rotation.y = -sin(phase) * 0.04 * stride_blend
+func _sync_seated_transform(blend: float) -> void:
+	if not is_instance_valid(_attached_vehicle) or _attached_seat_index <= 0:
+		return
+	var veh_xform: Transform3D = _attached_vehicle.global_transform
+	if _attached_vehicle is RigidBody3D:
+		veh_xform = (_attached_vehicle as RigidBody3D).get_global_transform_interpolated()
+	var seat_local: Vector3 = Vector3(-0.36, 0.22, 0.04) if _attached_seat_index == 1 else Vector3(0.36, 0.22, 0.04)
+	if _attached_vehicle.has_method("get_seat_anchor_local"):
+		seat_local = _attached_vehicle.call("get_seat_anchor_local", _attached_seat_index) as Vector3
+	global_transform = veh_xform * Transform3D(Basis.IDENTITY, seat_local)
+	_apply_seated_pose(blend)
 
 
 func _process(delta: float) -> void:
-	if not visible or not _has_snapshot:
+	if not visible:
+		return
+	if _attached_seat_index > 0:
+		if not is_instance_valid(_attached_vehicle):
+			_attached_vehicle = null
+			_attached_seat_index = 0
+			visible = false
+			return
+		_sync_seated_transform(clampf(delta * 14.0, 0.0, 1.0))
+		return
+	if not _has_snapshot:
 		return
 	var prev_pos: Vector3 = global_position
 	var alpha: float = 1.0 - exp(-delta / INTERP_TAU)
@@ -212,42 +388,36 @@ func _process(delta: float) -> void:
 
 	var horiz_speed: float = Vector2(global_position.x - prev_pos.x, global_position.z - prev_pos.z).length() / maxf(delta, 0.001)
 	if _visual_root != null:
-		if horiz_speed > 0.30:
-			_walk_bob_t += delta * clampf(horiz_speed * 2.9, 5.5, 11.5)
-			_visual_root.position.y = absf(sin(_walk_bob_t)) * 0.04
-			_apply_limb_pose(_walk_bob_t, clampf(horiz_speed / 2.2, 0.35, 1.0))
+		if horiz_speed > 0.35:
+			var step_rate: float = clampf(horiz_speed * 2.8, 5.5, 11.5)
+			_walk_bob_t += delta * step_rate
+			_walk_phase += delta * step_rate * 0.5
+			_visual_root.position.y = absf(sin(_walk_bob_t)) * 0.045
+			var swing: float = sin(_walk_phase) * 0.42
+			if is_instance_valid(_walk_leg_l):
+				_walk_leg_l.rotation.x = swing
+			if is_instance_valid(_walk_leg_r):
+				_walk_leg_r.rotation.x = -swing
+			if is_instance_valid(_walk_arm_l):
+				_walk_arm_l.rotation.x = 1.38 if _flashlight_on else -swing * 0.72
+			if is_instance_valid(_walk_arm_r):
+				_walk_arm_r.rotation.x = swing * 0.72
 		else:
 			_walk_bob_t += delta * 1.9
 			_visual_root.position.y = lerpf(_visual_root.position.y, sin(_walk_bob_t) * 0.008, clampf(delta * 6.0, 0.0, 1.0))
-			var relax: float = clampf(delta * 9.0, 0.0, 1.0)
-			if _limb_leg_l != null:
-				_limb_leg_l.rotation.x = lerpf(_limb_leg_l.rotation.x, 0.0, relax)
-			if _limb_leg_r != null:
-				_limb_leg_r.rotation.x = lerpf(_limb_leg_r.rotation.x, 0.0, relax)
-			if _limb_arm_r != null:
-				_limb_arm_r.rotation.x = lerpf(_limb_arm_r.rotation.x, 0.0, relax)
-			if _limb_arm_l != null:
-				_limb_arm_l.rotation.x = lerpf(_limb_arm_l.rotation.x, 0.85 if _flashlight_on else 0.0, relax)
-			if _limb_torso != null:
-				_limb_torso.rotation.y = lerpf(_limb_torso.rotation.y, 0.0, relax)
-			if _limb_head != null:
-				_limb_head.rotation.y = lerpf(_limb_head.rotation.y, 0.0, relax)
+			var relax: float = clampf(delta * 8.0, 0.0, 1.0)
+			if is_instance_valid(_walk_leg_l):
+				_walk_leg_l.rotation.x = lerpf(_walk_leg_l.rotation.x, 0.0, relax)
+			if is_instance_valid(_walk_leg_r):
+				_walk_leg_r.rotation.x = lerpf(_walk_leg_r.rotation.x, 0.0, relax)
+			if is_instance_valid(_walk_arm_l):
+				_walk_arm_l.rotation.x = lerpf(_walk_arm_l.rotation.x, 1.38 if _flashlight_on else 0.0, relax)
+			if is_instance_valid(_walk_arm_r):
+				_walk_arm_r.rotation.x = lerpf(_walk_arm_r.rotation.x, 0.0, relax)
 
 
-func _prepare_driver_meshes_recursive(node: Node) -> void:
+func _disable_shadows_recursive(node: Node) -> void:
 	if node is GeometryInstance3D:
 		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	if node is MeshInstance3D:
-		var mi: MeshInstance3D = node as MeshInstance3D
-		if mi.mesh != null:
-			for si: int in range(mi.mesh.get_surface_count()):
-				var mat: Material = mi.get_surface_override_material(si)
-				if mat == null:
-					mat = mi.mesh.surface_get_material(si)
-				if mat is StandardMaterial3D and mat.resource_name.begins_with("Mat_Driver"):
-					var dup: StandardMaterial3D = mat.duplicate() as StandardMaterial3D
-					dup.vertex_color_use_as_albedo = true
-					dup.roughness = maxf(dup.roughness, 0.84)
-					mi.set_surface_override_material(si, dup)
 	for child: Node in node.get_children():
-		_prepare_driver_meshes_recursive(child)
+		_disable_shadows_recursive(child)

@@ -24,7 +24,9 @@ const DEFAULT_COLLISION_MASK: int = LAYER_WORLD | LAYER_VEHICLE | LAYER_CARGO
 @export var destination_id: String = "pinecrest_motel"
 @export var box_size: Vector3 = Vector3(0.55, 0.4, 0.45)
 @export var box_color: Color = Color(0.76, 0.58, 0.36)
+@export var net_cargo_id: String = ""
 
+var net_owner_peer_id: int = 0
 var integrity: float = 100.0
 var freshness_left: float = 180.0
 var is_held: bool = false
@@ -34,6 +36,7 @@ var origin_board_id: String = ""
 
 var _prev_linear_velocity: Vector3 = Vector3.ZERO
 var _impact_cooldown: float = 0.0
+var _soft_settle_timer: float = 0.0
 
 @onready var _mesh_instance: MeshInstance3D = $MeshInstance3D
 @onready var _collision_shape: CollisionShape3D = $CollisionShape3D
@@ -54,6 +57,11 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	if _impact_cooldown > 0.0:
 		_impact_cooldown = maxf(0.0, _impact_cooldown - delta)
+	if _soft_settle_timer > 0.0:
+		_soft_settle_timer = maxf(0.0, _soft_settle_timer - delta)
+		if _soft_settle_timer <= 0.0 and not is_held and not is_secured_in_trunk:
+			linear_damp = 0.25
+			angular_damp = 0.45
 
 	if cargo_type == "fish" and not is_delivered and freshness_left > 0.0:
 		freshness_left = maxf(0.0, freshness_left - delta)
@@ -248,3 +256,25 @@ func unsecure_from_car(world_parent: Node3D) -> void:
 	freeze = false
 	sleeping = false
 	reset_physics_interpolation()
+
+
+func begin_soft_settle(duration: float = 0.35) -> void:
+	_soft_settle_timer = duration
+	linear_damp = 5.0
+	angular_damp = 7.0
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
+
+
+func serialize_cargo_spec() -> Dictionary:
+	return {
+		"name": cargo_name,
+		"type": cargo_type,
+		"weight": weight_kg,
+		"payout": base_payout,
+		"dest": destination_id,
+		"size": box_size,
+		"color": box_color,
+		"integrity": integrity,
+		"freshness_left": freshness_left
+	}
