@@ -24,9 +24,11 @@ const SLEEP_VOTE_TIMEOUT: float = 25.0
 const HUD_REFRESH_INTERVAL: float = 0.25
 const MAX_BUMP_IMPULSE: float = 1400.0
 const MAX_BUMP_DELTA_V: float = 2.6
+const DRIVER_STYLES: Array[String] = ["leather", "denim", "flannel", "windbreaker"]
 
 var _transport: RefCounted = null
 var _local_player_name: String = "Driver"
+var _local_driver_style: String = "leather"
 var _last_address: String = "127.0.0.1"
 var _last_port: int = DEFAULT_PORT
 var _seq: int = 0
@@ -69,6 +71,7 @@ var _last_steam_init_attempt_msec: int = -10000
 var _proxy_root: Node3D = null
 var _attached_world: Node = null
 var _peer_names: Dictionary = {}        # peer_id (int) -> String
+var _peer_styles: Dictionary = {}       # peer_id (int) -> String
 var _car_proxies: Dictionary = {}       # peer_id (int) -> RemoteCarProxy (AnimatableBody3D)
 var _player_proxies: Dictionary = {}    # peer_id (int) -> RemotePlayerProxy (Node3D)
 var _last_peer_states: Dictionary = {}  # peer_id (int) -> Dictionary
@@ -100,6 +103,7 @@ func _ready() -> void:
 	_transport = TRANSPORT_SCRIPT.new() as RefCounted
 	var prefs: Dictionary = load_net_prefs()
 	_local_player_name = str(prefs.get("player_name", "Driver"))
+	_local_driver_style = _sanitize_driver_style(str(prefs.get("driver_style", "leather")))
 	_last_address = str(prefs.get("address", "127.0.0.1"))
 	_last_port = int(prefs.get("port", DEFAULT_PORT))
 
@@ -645,6 +649,7 @@ func on_world_ready(world_node: Node) -> void:
 func load_net_prefs() -> Dictionary:
 	var defaults: Dictionary = {
 		"player_name": "Driver",
+		"driver_style": "leather",
 		"address": "127.0.0.1",
 		"port": DEFAULT_PORT
 	}
@@ -660,6 +665,7 @@ func load_net_prefs() -> Dictionary:
 	var d: Dictionary = parsed as Dictionary
 	return {
 		"player_name": _sanitize_name(str(d.get("player_name", "Driver"))),
+		"driver_style": _sanitize_driver_style(str(d.get("driver_style", "leather"))),
 		"address": str(d.get("address", "127.0.0.1")).strip_edges(),
 		"port": clampi(int(d.get("port", DEFAULT_PORT)), 1024, 65535)
 	}
@@ -673,11 +679,42 @@ func save_net_prefs(player_name: String, address: String, port: int) -> void:
 		return
 	var payload: Dictionary = {
 		"player_name": _sanitize_name(player_name),
+		"driver_style": _sanitize_driver_style(_local_driver_style),
 		"address": address.strip_edges(),
 		"port": clampi(port, 1024, 65535)
 	}
 	f.store_string(JSON.stringify(payload, "\t"))
 	f.close()
+
+
+func get_local_driver_style() -> String:
+	return _local_driver_style
+
+
+func set_local_driver_style(style_id: String) -> void:
+	_local_driver_style = _sanitize_driver_style(style_id)
+	save_net_prefs(_local_player_name, _last_address, _last_port)
+	if get_tree() != null:
+		get_tree().call_group("local_driver_visual", "set_driver_style", _local_driver_style)
+	if is_online() and multiplayer != null and not multiplayer.get_peers().is_empty():
+		if is_host():
+			rx_peer_style.rpc(multiplayer.get_unique_id(), _local_driver_style)
+		else:
+			rx_driver_style.rpc_id(1, _local_driver_style)
+
+
+func _sanitize_driver_style(raw_style: String) -> String:
+	var clean: String = raw_style.strip_edges().to_lower()
+	return clean if DRIVER_STYLES.has(clean) else "leather"
+
+
+func _apply_peer_style(peer_id: int, style_id: String) -> void:
+	var clean_style: String = _sanitize_driver_style(style_id)
+	_peer_styles[peer_id] = clean_style
+	if _car_proxies.has(peer_id) and is_instance_valid(_car_proxies[peer_id] as Node):
+		(_car_proxies[peer_id] as Node3D).call("set_driver_style", clean_style)
+	if _player_proxies.has(peer_id) and is_instance_valid(_player_proxies[peer_id] as Node):
+		(_player_proxies[peer_id] as Node3D).call("set_driver_style", clean_style)
 
 
 func _process(delta: float) -> void:
@@ -918,39 +955,67 @@ func rx_world_sync(expedition_id: String, world_seed: int, time_of_day: float, w
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func rx_hello(sender_name: String) -> void:
+func rx_hello(sender_name: String, driver_style: String = "leather") -> void:
 	var rpc_sender: int = multiplayer.get_remote_sender_id()
 	if rpc_sender <= 0:
 		return
 	var clean_name: String = _sanitize_name(sender_name)
+	var clean_style: String = _sanitize_driver_style(driver_style)
 	_peer_names[rpc_sender] = clean_name
+	_peer_styles[rpc_sender] = clean_style
 	_ensure_peer_proxies(rpc_sender, clean_name)
 	if _car_proxies.has(rpc_sender):
 		(_car_proxies[rpc_sender] as Node3D).call("set_display_name", clean_name)
 	if _player_proxies.has(rpc_sender):
 		(_player_proxies[rpc_sender] as Node3D).call("set_display_name", clean_name)
+	_apply_peer_style(rpc_sender, clean_style)
 
 	if is_host():
 		for other_id: int in multiplayer.get_peers():
 			if other_id != rpc_sender:
-				rx_peer_name.rpc_id(other_id, rpc_sender, clean_name)
+				rx_peer_name.rpc_id(other_id, rpc_sender, clean_name, clean_style)
 				if _peer_names.has(other_id):
-					rx_peer_name.rpc_id(rpc_sender, other_id, str(_peer_names[other_id]))
+					rx_peer_name.rpc_id(rpc_sender, other_id, str(_peer_names[other_id]), str(_peer_styles.get(other_id, "leather")))
 		_broadcast_world_sync(rpc_sender)
 	GameState.show_toast("%s joined the convoy!" % clean_name)
 	_refresh_hud_pill()
 
 
 @rpc("authority", "call_remote", "reliable")
-func rx_peer_name(target_peer_id: int, peer_name: String) -> void:
+func rx_peer_name(target_peer_id: int, peer_name: String, driver_style: String = "leather") -> void:
 	if is_host() or target_peer_id == multiplayer.get_unique_id():
 		return
 	var clean_name: String = _sanitize_name(peer_name)
+	var clean_style: String = _sanitize_driver_style(driver_style)
 	_peer_names[target_peer_id] = clean_name
+	_peer_styles[target_peer_id] = clean_style
 	if _car_proxies.has(target_peer_id):
 		(_car_proxies[target_peer_id] as Node3D).call("set_display_name", clean_name)
 	if _player_proxies.has(target_peer_id):
 		(_player_proxies[target_peer_id] as Node3D).call("set_display_name", clean_name)
+	_apply_peer_style(target_peer_id, clean_style)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func rx_driver_style(style_id: String) -> void:
+	if not is_online():
+		return
+	var sender: int = multiplayer.get_remote_sender_id()
+	if sender <= 0:
+		return
+	var clean_style: String = _sanitize_driver_style(style_id)
+	_apply_peer_style(sender, clean_style)
+	if is_host():
+		for other_id: int in multiplayer.get_peers():
+			if other_id != sender:
+				rx_peer_style.rpc_id(other_id, sender, clean_style)
+
+
+@rpc("authority", "call_remote", "reliable")
+func rx_peer_style(target_peer_id: int, style_id: String) -> void:
+	if is_host() or target_peer_id == multiplayer.get_unique_id():
+		return
+	_apply_peer_style(target_peer_id, style_id)
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -993,7 +1058,7 @@ func _on_peer_connected(peer_id: int) -> void:
 	if not _peer_names.has(peer_id):
 		_peer_names[peer_id] = "Driver %d" % peer_id
 	_ensure_peer_proxies(peer_id, str(_peer_names[peer_id]))
-	rx_hello.rpc_id(peer_id, _local_player_name)
+	rx_hello.rpc_id(peer_id, _local_player_name, _local_driver_style)
 	if is_host():
 		_broadcast_world_sync(peer_id)
 	_refresh_hud_pill()
@@ -1002,6 +1067,7 @@ func _on_peer_connected(peer_id: int) -> void:
 func _on_peer_disconnected(peer_id: int) -> void:
 	var old_name: String = str(_peer_names.get(peer_id, "Driver"))
 	_peer_names.erase(peer_id)
+	_peer_styles.erase(peer_id)
 	_peer_rtts.erase(peer_id)
 	_last_peer_states.erase(peer_id)
 	_remove_peer_proxies(peer_id)
@@ -1018,7 +1084,7 @@ func _on_peer_disconnected(peer_id: int) -> void:
 func _on_connected_to_server() -> void:
 	_joining_in_progress = false
 	_set_world_traffic_suppressed(true)
-	rx_hello.rpc_id(1, _local_player_name)
+	rx_hello.rpc_id(1, _local_player_name, _local_driver_style)
 	if _steam_lobby_id > 0:
 		GameState.show_toast("Joined Steam convoy (Valve SDR)!")
 	else:

@@ -75,6 +75,7 @@ const SET_PIECES_SCRIPT: Script = preload("res://scripts/world/grand_tour_set_pi
 const STAMPS_SCRIPT: Script = preload("res://scripts/world/grand_tour_stamps.gd")
 const ROAD_FURNITURE_SCRIPT: Script = preload("res://scripts/world/grand_tour_road_furniture.gd")
 const LIVING_NATURE_SCRIPT: Script = preload("res://scripts/world/grand_tour_living_nature.gd")
+const LOCAL_DRIVER_VISUAL_SCRIPT: Script = preload("res://scripts/net/local_driver_visual.gd")
 
 const BIOME_ENV_GLB_PATHS: Dictionary = {
 	"rock_aegean_limestone": "res://assets/models/rock_aegean_limestone_slab.glb",
@@ -317,6 +318,10 @@ func _ready() -> void:
 	_living_nature = LIVING_NATURE_SCRIPT.new() as Node3D
 	add_child(_living_nature)
 	_living_nature.call("setup", self)
+
+	var local_drv: Node3D = LOCAL_DRIVER_VISUAL_SCRIPT.new() as Node3D
+	local_drv.name = "LocalDriverVisual"
+	add_child(local_drv)
 
 	_world_batches_root = Node3D.new()
 	_world_batches_root.name = "WorldBatchedProps"
@@ -1396,6 +1401,39 @@ func _add_quad_col_uv(
 	st.add_vertex(b)
 
 
+func _add_quad_col_uv_nrm(
+	st: SurfaceTool,
+	a: Vector3, b: Vector3, c: Vector3, d: Vector3,
+	ca: Color, cb: Color, cc: Color, cd: Color,
+	ua: Vector2, ub: Vector2, uc: Vector2, ud: Vector2,
+	na: Vector3, nb: Vector3, nc: Vector3, nd: Vector3
+) -> void:
+	st.set_normal(na)
+	st.set_color(ca)
+	st.set_uv(ua)
+	st.add_vertex(a)
+	st.set_normal(nd)
+	st.set_color(cd)
+	st.set_uv(ud)
+	st.add_vertex(d)
+	st.set_normal(nc)
+	st.set_color(cc)
+	st.set_uv(uc)
+	st.add_vertex(c)
+	st.set_normal(na)
+	st.set_color(ca)
+	st.set_uv(ua)
+	st.add_vertex(a)
+	st.set_normal(nc)
+	st.set_color(cc)
+	st.set_uv(uc)
+	st.add_vertex(c)
+	st.set_normal(nb)
+	st.set_color(cb)
+	st.set_uv(ub)
+	st.add_vertex(b)
+
+
 func _biome_ground_color(biome: String, y: float, lat_signed: float, is_bridge: bool, wx: float = 0.0, wz: float = 0.0) -> Color:
 	var c_verge: Color = Color(0.54, 0.48, 0.34)
 	var c_olive_hill: Color = Color(0.36, 0.44, 0.24)
@@ -1923,6 +1961,36 @@ func _build_real_terrain_tile(tx: int, tz: int) -> Node3D:
 		grid_uv.append(ruv)
 		grid_d.append(rd)
 
+	var rn_last: int = REAL_TERRAIN_TILE_CELLS
+	var halo_y: Array = []
+	for hz: int in range(rn_last + 3):
+		var rz_rel: int = hz - 1
+		var wz_h: float = float(gz0 + rz_rel) * GRID_STEP
+		var hy_row: Array[float] = []
+		for hx: int in range(rn_last + 3):
+			var rx_rel: int = hx - 1
+			if rx_rel >= 0 and rx_rel <= rn_last and rz_rel >= 0 and rz_rel <= rn_last:
+				hy_row.append(((grid_v[rz_rel] as Array[Vector3])[rx_rel]).y)
+			else:
+				var wx_h: float = float(gx0 + rx_rel) * GRID_STEP
+				var hs: Dictionary = peninsula.sample_world_terrain(wx_h, wz_h)
+				hy_row.append(float(hs["y"]))
+		halo_y.append(hy_row)
+
+	var grid_n: Array = []
+	for rz: int in range(rn_last + 1):
+		var rn_row: Array[Vector3] = []
+		var hy_mid: Array[float] = halo_y[rz + 1] as Array[float]
+		var hy_up: Array[float] = halo_y[rz] as Array[float]
+		var hy_dn: Array[float] = halo_y[rz + 2] as Array[float]
+		for rx: int in range(rn_last + 1):
+			var h_l: float = hy_mid[rx]
+			var h_r: float = hy_mid[rx + 2]
+			var h_u: float = hy_up[rx + 1]
+			var h_d: float = hy_dn[rx + 1]
+			rn_row.append(Vector3(h_l - h_r, 2.0 * GRID_STEP, h_u - h_d).normalized())
+		grid_n.append(rn_row)
+
 	var col_r_limit: float = TERRAIN_COL_HALF_X + 14.0
 	for rz: int in range(REAL_TERRAIN_TILE_CELLS):
 		var r0: Array[Vector3] = grid_v[rz] as Array[Vector3]
@@ -1931,6 +1999,8 @@ func _build_real_terrain_tile(tx: int, tz: int) -> Node3D:
 		var c1: Array[Color] = grid_c[rz + 1] as Array[Color]
 		var u0: Array[Vector2] = grid_uv[rz] as Array[Vector2]
 		var u1: Array[Vector2] = grid_uv[rz + 1] as Array[Vector2]
+		var n0: Array[Vector3] = grid_n[rz] as Array[Vector3]
+		var n1: Array[Vector3] = grid_n[rz + 1] as Array[Vector3]
 		var d0: Array[float] = grid_d[rz] as Array[float]
 		var d1: Array[float] = grid_d[rz + 1] as Array[float]
 		for rx: int in range(REAL_TERRAIN_TILE_CELLS):
@@ -1938,14 +2008,18 @@ func _build_real_terrain_tile(tx: int, tz: int) -> Node3D:
 			var b: Vector3 = r0[rx + 1]
 			var c: Vector3 = r1[rx + 1]
 			var d: Vector3 = r1[rx]
-			_add_quad_col_uv(vis_st, d, c, b, a, c1[rx], c1[rx + 1], c0[rx + 1], c0[rx], u1[rx], u1[rx + 1], u0[rx + 1], u0[rx])
+			_add_quad_col_uv_nrm(vis_st, d, c, b, a, c1[rx], c1[rx + 1], c0[rx + 1], c0[rx], u1[rx], u1[rx + 1], u0[rx + 1], u0[rx], n1[rx], n1[rx + 1], n0[rx + 1], n0[rx])
 			if minf(minf(d0[rx], d0[rx + 1]), minf(d1[rx], d1[rx + 1])) <= col_r_limit:
 				_add_quad(col_st, d, c, b, a)
 
 	# Fix 4: Outward-facing perimeter skirts (-85m, visual only, 0 extra DC) so exposed high-valley
-	# tile rims never appear as floating paper slivers from below!
+	# tile rims never appear as floating paper slivers from below! Flat outward normals keep top-surface
+	# seam normals strictly continuous across adjacent 80m tiles.
 	var skirt_drop: Vector3 = Vector3(0.0, -85.0, 0.0)
-	var rn_last: int = REAL_TERRAIN_TILE_CELLS
+	var n_north: Vector3 = Vector3(0.0, 0.0, -1.0)
+	var n_south: Vector3 = Vector3(0.0, 0.0, 1.0)
+	var n_west: Vector3 = Vector3(-1.0, 0.0, 0.0)
+	var n_east: Vector3 = Vector3(1.0, 0.0, 0.0)
 	var north_v: Array[Vector3] = grid_v[0] as Array[Vector3]
 	var north_c: Array[Color] = grid_c[0] as Array[Color]
 	var north_u: Array[Vector2] = grid_uv[0] as Array[Vector2]
@@ -1957,12 +2031,12 @@ func _build_real_terrain_tile(tx: int, tz: int) -> Node3D:
 		var np1: Vector3 = north_v[rx + 1]
 		var nc0: Color = north_c[rx].darkened(0.18)
 		var nc1: Color = north_c[rx + 1].darkened(0.18)
-		_add_quad_col_uv(vis_st, np0, np1, np1 + skirt_drop, np0 + skirt_drop, north_c[rx], north_c[rx + 1], nc1, nc0, north_u[rx], north_u[rx + 1], north_u[rx + 1], north_u[rx])
+		_add_quad_col_uv_nrm(vis_st, np0, np1, np1 + skirt_drop, np0 + skirt_drop, north_c[rx], north_c[rx + 1], nc1, nc0, north_u[rx], north_u[rx + 1], north_u[rx + 1], north_u[rx], n_north, n_north, n_north, n_north)
 		var sp0: Vector3 = south_v[rx]
 		var sp1: Vector3 = south_v[rx + 1]
 		var sc0: Color = south_c[rx].darkened(0.18)
 		var sc1: Color = south_c[rx + 1].darkened(0.18)
-		_add_quad_col_uv(vis_st, sp1, sp0, sp0 + skirt_drop, sp1 + skirt_drop, south_c[rx + 1], south_c[rx], sc0, sc1, south_u[rx + 1], south_u[rx], south_u[rx], south_u[rx + 1])
+		_add_quad_col_uv_nrm(vis_st, sp1, sp0, sp0 + skirt_drop, sp1 + skirt_drop, south_c[rx + 1], south_c[rx], sc0, sc1, south_u[rx + 1], south_u[rx], south_u[rx], south_u[rx + 1], n_south, n_south, n_south, n_south)
 	for rz: int in range(rn_last):
 		var w0: Vector3 = (grid_v[rz] as Array[Vector3])[0]
 		var w1: Vector3 = (grid_v[rz + 1] as Array[Vector3])[0]
@@ -1970,16 +2044,15 @@ func _build_real_terrain_tile(tx: int, tz: int) -> Node3D:
 		var wc1: Color = (grid_c[rz + 1] as Array[Color])[0]
 		var wu0: Vector2 = (grid_uv[rz] as Array[Vector2])[0]
 		var wu1: Vector2 = (grid_uv[rz + 1] as Array[Vector2])[0]
-		_add_quad_col_uv(vis_st, w1, w0, w0 + skirt_drop, w1 + skirt_drop, wc1, wc0, wc0.darkened(0.18), wc1.darkened(0.18), wu1, wu0, wu0, wu1)
+		_add_quad_col_uv_nrm(vis_st, w1, w0, w0 + skirt_drop, w1 + skirt_drop, wc1, wc0, wc0.darkened(0.18), wc1.darkened(0.18), wu1, wu0, wu0, wu1, n_west, n_west, n_west, n_west)
 		var e0: Vector3 = (grid_v[rz] as Array[Vector3])[rn_last]
 		var e1: Vector3 = (grid_v[rz + 1] as Array[Vector3])[rn_last]
 		var ec0: Color = (grid_c[rz] as Array[Color])[rn_last]
 		var ec1: Color = (grid_c[rz + 1] as Array[Color])[rn_last]
 		var eu0: Vector2 = (grid_uv[rz] as Array[Vector2])[rn_last]
 		var eu1: Vector2 = (grid_uv[rz + 1] as Array[Vector2])[rn_last]
-		_add_quad_col_uv(vis_st, e0, e1, e1 + skirt_drop, e0 + skirt_drop, ec0, ec1, ec1.darkened(0.18), ec0.darkened(0.18), eu0, eu1, eu1, eu0)
+		_add_quad_col_uv_nrm(vis_st, e0, e1, e1 + skirt_drop, e0 + skirt_drop, ec0, ec1, ec1.darkened(0.18), ec0.darkened(0.18), eu0, eu1, eu1, eu0, n_east, n_east, n_east, n_east)
 
-	vis_st.generate_normals()
 	_add_mesh_body(tile, "SideTerrainVisual", vis_st.commit(), _mat_terrain_vcol, false, "")
 	var col_mesh: ArrayMesh = col_st.commit()
 	if col_mesh != null and col_mesh.get_surface_count() > 0:

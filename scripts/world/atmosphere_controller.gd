@@ -358,11 +358,14 @@ func _build_rain_particles() -> void:
 	_rain_particles.process_material = proc_mat
 
 	var drop_mesh: BoxMesh = BoxMesh.new()
-	drop_mesh.size = Vector3(0.025, 0.72, 0.025)
+	drop_mesh.size = Vector3(0.016, 0.62, 0.016)
 	var drop_mat: StandardMaterial3D = StandardMaterial3D.new()
 	drop_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	drop_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	drop_mat.albedo_color = Color(0.76, 0.88, 0.96, 0.42)
+	drop_mat.albedo_color = Color(0.76, 0.86, 0.94, 0.34)
+	drop_mat.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_ALPHA
+	drop_mat.distance_fade_min_distance = 1.50
+	drop_mat.distance_fade_max_distance = 2.80
 	drop_mat.render_priority = 1
 	drop_mesh.material = drop_mat
 	_rain_particles.draw_pass_1 = drop_mesh
@@ -395,12 +398,16 @@ func _build_leaf_particles() -> void:
 	var leaf_mesh: BoxMesh = BoxMesh.new()
 	leaf_mesh.size = Vector3(0.10, 0.01, 0.07)
 	var leaf_mat: StandardMaterial3D = StandardMaterial3D.new()
+	leaf_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	leaf_mat.albedo_color = Color(0.86, 0.44, 0.18)
 	leaf_mat.emission_enabled = true
 	leaf_mat.emission = Color(0.86, 0.42, 0.16)
 	leaf_mat.emission_energy_multiplier = 0.22
 	leaf_mat.roughness = 0.85
-	leaf_mat.render_priority = 1
+	leaf_mat.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_ALPHA
+	leaf_mat.distance_fade_min_distance = 1.50
+	leaf_mat.distance_fade_max_distance = 2.80
+	leaf_mat.render_priority = 2
 	leaf_mesh.material = leaf_mat
 	_leaf_particles.draw_pass_1 = leaf_mesh
 	add_child(_leaf_particles)
@@ -478,6 +485,18 @@ func _apply_atmosphere() -> void:
 			_sun_light.light_energy = lerpf(0.88, 1.82, sun_up) * weather_dim + _lightning_flash * 2.2
 			_sun_light.light_volumetric_fog_energy = (zone_vol_energy * 0.62 + golden * 0.72) * weather_dim
 			_sun_light.shadow_enabled = true
+			if GameState.weather_mode == "storm":
+				_sun_light.shadow_opacity = 0.18
+				_sun_light.shadow_blur = 3.2
+			elif GameState.weather_mode == "rain":
+				_sun_light.shadow_opacity = 0.34
+				_sun_light.shadow_blur = 2.8
+			elif GameState.weather_mode == "mist":
+				_sun_light.shadow_opacity = 0.62
+				_sun_light.shadow_blur = 2.1
+			else:
+				_sun_light.shadow_opacity = 0.92
+				_sun_light.shadow_blur = 1.35
 
 	if _moon_light != null:
 		_moon_light.rotation_degrees = Vector3(-36.0, -34.0, 0.0)
@@ -642,9 +661,9 @@ func _apply_atmosphere() -> void:
 			# Hybrid Sky3D volumetric cumulus/cirrus + Milky Way + Moon synced to Coastline '94 Color Script
 			var day_tint: Color = Color(0.72, 0.86, 1.0).lerp(day_top.lightened(0.35), 0.45)
 			if GameState.weather_mode == "storm":
-				day_tint = day_tint.lerp(Color(0.30, 0.36, 0.46), 0.68)
+				day_tint = day_tint.lerp(Color(0.20, 0.26, 0.34), 0.86)
 			elif GameState.weather_mode == "rain":
-				day_tint = day_tint.lerp(Color(0.46, 0.54, 0.64), 0.50)
+				day_tint = day_tint.lerp(Color(0.36, 0.43, 0.52), 0.76)
 			var hor_tint: Color = hor_col.lerp(Color(1.0, 0.56, 0.30), golden * 0.72)
 			var dusk_cloud_dim: float = smoothstep(0.10, 0.85, night_factor)
 			sky_shader_mat.set_shader_parameter("atm_day_tint", day_tint)
@@ -653,7 +672,7 @@ func _apply_atmosphere() -> void:
 			sky_shader_mat.set_shader_parameter("atm_darkness", lerpf(0.46, 0.72, deep_night))
 			sky_shader_mat.set_shader_parameter("sun_light_color", sun_col_eff)
 			sky_shader_mat.set_shader_parameter("ground_color", night_top.lerp(ground_bounce, sun_up))
-			sky_shader_mat.set_shader_parameter("cumulus_coverage", clampf(lerpf(0.36, 0.72, cloud_cov) * lerpf(1.0, 0.58, dusk_cloud_dim), 0.22, 0.76))
+			sky_shader_mat.set_shader_parameter("cumulus_coverage", clampf(lerpf(0.36, 0.88, cloud_cov) * lerpf(1.0, 0.58, dusk_cloud_dim), 0.22, 0.90))
 			sky_shader_mat.set_shader_parameter("cumulus_intensity", lerpf(0.56, 0.24, clampf(1.0 - weather_dim, 0.0, 1.0)) * lerpf(1.0, 0.08, dusk_cloud_dim))
 			sky_shader_mat.set_shader_parameter("cumulus_position", _cloud_drift)
 			sky_shader_mat.set_shader_parameter("cirrus_coverage", clampf(cloud_cov * 0.78, 0.18, 0.72))
@@ -703,7 +722,7 @@ func _apply_atmosphere() -> void:
 		env.ssao_intensity = lerpf(1.45, 0.65, deep_night) * _ssao_preset_scale
 	env.ssil_enabled = _ssil_preset_enabled
 	if env.ssil_enabled:
-		env.ssil_intensity = lerpf(0.85, 0.15, deep_night)
+		env.ssil_intensity = lerpf(0.42, 0.10, deep_night)
 
 	# Synchronized drifting cloud shadows across terrain, road, architecture & foliage
 	var cloud_sh_str: float = clampf(sun_up * weather_dim * sin(clampf(cloud_cov, 0.0, 1.0) * PI), 0.0, 1.0) * 0.36 * (1.0 - night_factor)

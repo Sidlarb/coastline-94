@@ -12,6 +12,8 @@ var _graphics_preset_buttons: Dictionary = {}
 var _graphics_summary_label: Label = null
 var _convoy_panel: VBoxContainer = null
 var _edit_player_name: LineEdit = null
+var _driver_style_buttons: Dictionary = {}
+var _selected_driver_style: String = "leather"
 var _edit_host_ip: LineEdit = null
 var _edit_port: LineEdit = null
 var _convoy_status_label: Label = null
@@ -585,6 +587,34 @@ func _build_ui() -> void:
 	_edit_player_name = _make_line_edit("EditPlayerName", "Driver", "Driver")
 	_convoy_panel.add_child(_edit_player_name)
 
+	var style_lbl: Label = Label.new()
+	style_lbl.text = "Driver Outfit"
+	style_lbl.add_theme_font_size_override("font_size", 12)
+	style_lbl.add_theme_color_override("font_color", Color(0.88, 0.85, 0.78))
+	_convoy_panel.add_child(style_lbl)
+
+	var style_row: HBoxContainer = HBoxContainer.new()
+	style_row.name = "DriverOutfitRow"
+	style_row.add_theme_constant_override("separation", 6)
+	_convoy_panel.add_child(style_row)
+	var style_defs: Array[Array] = [
+		["leather", "Leather"],
+		["denim", "Denim"],
+		["flannel", "Flannel"],
+		["windbreaker", "90s Track"]
+	]
+	for sd: Array in style_defs:
+		var sid: String = str(sd[0])
+		var slbl: String = str(sd[1])
+		var sbtn: Button = _make_menu_button(slbl, sid == _selected_driver_style)
+		sbtn.name = "BtnStyle_" + sid
+		sbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sbtn.custom_minimum_size = Vector2(0.0, 32.0)
+		sbtn.add_theme_font_size_override("font_size", 12)
+		sbtn.pressed.connect(_on_driver_style_pressed.bind(sid))
+		style_row.add_child(sbtn)
+		_driver_style_buttons[sid] = sbtn
+
 	# --- STEAM LOBBY TAB (AppID 480, Valve SDR) ---
 	_steam_box = VBoxContainer.new()
 	_steam_box.name = "SteamConvoyBox"
@@ -934,6 +964,19 @@ func _load_convoy_prefs_into_fields() -> void:
 		_edit_host_ip.text = str(prefs["address"])
 	if _edit_port != null and int(prefs.get("port", 0)) > 0:
 		_edit_port.text = str(int(prefs["port"]))
+	if prefs.has("driver_style"):
+		_selected_driver_style = str(prefs["driver_style"])
+
+
+func _on_driver_style_pressed(style_id: String) -> void:
+	_selected_driver_style = style_id
+	var mgr: Node = _get_convoy_manager(not GameState._is_audit_mode())
+	if mgr != null and mgr.has_method("set_local_driver_style"):
+		mgr.call("set_local_driver_style", style_id)
+	if get_tree() != null:
+		get_tree().call_group("local_driver_visual", "set_driver_style", style_id)
+	AudioManager.play_sfx("radio_click", -10.0, 1.08)
+	_sync_convoy_panel()
 
 
 func _read_convoy_port() -> int:
@@ -1086,6 +1129,13 @@ func _sync_convoy_panel() -> void:
 		_apply_button_highlight(_btn_mode_steam, is_steam_tab)
 	if _btn_mode_enet != null:
 		_apply_button_highlight(_btn_mode_enet, not is_steam_tab)
+	if mgr != null and mgr.has_method("get_local_driver_style"):
+		_selected_driver_style = str(mgr.call("get_local_driver_style"))
+	for sid_var: Variant in _driver_style_buttons.keys():
+		var sid: String = str(sid_var)
+		var sbtn: Button = _driver_style_buttons[sid] as Button
+		if sbtn != null:
+			_apply_button_highlight(sbtn, sid == _selected_driver_style)
 	if _steam_box != null:
 		_steam_box.visible = is_steam_tab
 	if _enet_box != null:

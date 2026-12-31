@@ -679,6 +679,9 @@ func _make_particle_quad_mat(tex: Texture2D, tint: Color, additive: bool, quad_s
 	mat.vertex_color_use_as_albedo = true
 	mat.albedo_texture = tex
 	mat.albedo_color = tint
+	mat.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_ALPHA
+	mat.distance_fade_min_distance = 1.50
+	mat.distance_fade_max_distance = 2.80
 	mat.render_priority = 2
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 

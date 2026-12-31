@@ -10,6 +10,12 @@ signal bump_detected(peer_id: int, impulse: Vector3)
 
 const CAR_SPEC_SCRIPT: Script = preload("res://scripts/vehicle/car_spec.gd")
 const WAGON_WEAR_SHADER: Shader = preload("res://resources/shaders/wagon_paint_wear.gdshader")
+const DRIVER_MODEL_PATHS: Dictionary = {
+	"leather": "res://assets/models/driver_leather.glb",
+	"denim": "res://assets/models/driver_denim.glb",
+	"flannel": "res://assets/models/driver_flannel.glb",
+	"windbreaker": "res://assets/models/driver_windbreaker.glb"
+}
 
 const INTERP_DELAY_SEC: float = 0.095
 const MAX_EXTRAP_SEC: float = 0.14
@@ -25,6 +31,7 @@ const MAX_BUMP_IMPULSE: float = 1400.0
 var peer_id: int = 0
 var display_name: String = "Driver"
 var current_spec_id: String = ""
+var driver_style: String = "leather"
 
 var _target_pos: Vector3 = Vector3.ZERO
 var _target_vel: Vector3 = Vector3.ZERO
@@ -68,6 +75,11 @@ var _headlight_r: SpotLight3D = null
 var _steam_particles: GPUParticles3D = null
 var _bump_area: Area3D = null
 var _nametag: Label3D = null
+var _driver_root: Node3D = null
+var _drv_head: Node3D = null
+var _drv_arm_l: Node3D = null
+var _drv_arm_r: Node3D = null
+var _drv_on_foot: bool = false
 var _horn_player: AudioStreamPlayer3D = null
 var _horn_playback: AudioStreamGeneratorPlayback = null
 
@@ -168,6 +180,17 @@ func set_nametag_visible(is_vis: bool) -> void:
 		_nametag.visible = is_vis
 
 
+func set_driver_style(style_id: String) -> void:
+	var clean: String = style_id.strip_edges().to_lower()
+	if not DRIVER_MODEL_PATHS.has(clean):
+		clean = "leather"
+	if clean == driver_style and _driver_root != null:
+		return
+	driver_style = clean
+	if is_node_ready() and _visual_root != null:
+		_rebuild_seated_driver(current_spec_id)
+
+
 func apply_snapshot(state: Dictionary, now_sec: float) -> void:
 	if state.is_empty():
 		return
@@ -193,7 +216,10 @@ func apply_snapshot(state: Dictionary, now_sec: float) -> void:
 	_target_trunk = bool(state.get("trunk", false))
 	_target_steam = bool(state.get("overheat_steam", false))
 	_target_horn = bool(state.get("horn", false))
-	set_nametag_visible(not bool(state.get("on_foot", false)))
+	_drv_on_foot = bool(state.get("on_foot", false))
+	set_nametag_visible(not _drv_on_foot)
+	if _driver_root != null:
+		_driver_root.visible = not _drv_on_foot
 
 	var incoming_spec: String = str(state.get("spec_id", "wagon"))
 	if incoming_spec != current_spec_id:
@@ -383,6 +409,15 @@ func _animate_hinges_and_wheels(delta: float) -> void:
 	for spin_node: Node3D in _wheel_spin_nodes:
 		spin_node.rotation.x = -_wheel_spin_angle
 
+	# Subtle animated driver look-into-turn & steering-arm tilt
+	if _driver_root != null and _driver_root.visible:
+		if _drv_head != null:
+			_drv_head.rotation.y = lerpf(_drv_head.rotation.y, clampf(_smoothed_steer * 0.55, -0.32, 0.32), clampf(delta * 7.0, 0.0, 1.0))
+		if _drv_arm_l != null:
+			_drv_arm_l.rotation.x = 1.18 + clampf(_smoothed_steer * 0.18, -0.16, 0.16)
+		if _drv_arm_r != null:
+			_drv_arm_r.rotation.x = 1.18 - clampf(_smoothed_steer * 0.18, -0.16, 0.16)
+
 
 func _update_lights_and_steam(delta: float) -> void:
 	var hl_on: bool = _target_headlight_mode > 0
@@ -555,6 +590,81 @@ func _rebuild_visuals(spec_id: String) -> void:
 
 	_bind_materials_and_disable_shadows(_visual_root)
 	_apply_paint(_target_paint)
+	_rebuild_seated_driver(spec_id)
+
+
+func _rebuild_seated_driver(spec_id: String) -> void:
+	if _driver_root != null and is_instance_valid(_driver_root):
+		_driver_root.queue_free()
+		_driver_root = null
+	_drv_head = null
+	_drv_arm_l = null
+	_drv_arm_r = null
+	if _visual_root == null:
+		return
+	var model_path: String = str(DRIVER_MODEL_PATHS.get(driver_style, DRIVER_MODEL_PATHS["leather"]))
+	if not ResourceLoader.exists(model_path):
+		return
+	var packed: PackedScene = load(model_path) as PackedScene
+	if packed == null:
+		return
+	var inst: Node3D = packed.instantiate() as Node3D
+	if inst == null:
+		return
+
+	# Hip anchor & scale aligned with CarSpec steering wheel / cockpit / roof clearance
+	var hip_pos: Vector3 = Vector3(-0.36, 0.21, 0.04)
+	var sc: float = 0.85
+	if spec_id == "touring_sedan":
+		hip_pos = Vector3(-0.35, 0.14, 0.04)
+		sc = 0.79
+	elif spec_id == "compact_4x4":
+		hip_pos = Vector3(-0.33, 0.30, 0.12)
+		sc = 0.83
+
+	_driver_root = Node3D.new()
+	_driver_root.name = "SeatedDriver"
+	_driver_root.position = hip_pos
+	_driver_root.visible = not _drv_on_foot
+	_visual_root.add_child(_driver_root)
+
+	inst.scale = Vector3.ONE * sc
+	inst.position = Vector3(0.0, -0.82 * sc, 0.0) # Standing hips at y=0.82 -> anchored exactly at hip_pos
+	_driver_root.add_child(inst)
+	_prepare_driver_meshes_and_limbs(inst)
+
+
+func _prepare_driver_meshes_and_limbs(node: Node) -> void:
+	if node is GeometryInstance3D:
+		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if node is MeshInstance3D:
+		var mi: MeshInstance3D = node as MeshInstance3D
+		if mi.mesh != null:
+			for si: int in range(mi.mesh.get_surface_count()):
+				var mat: Material = mi.get_surface_override_material(si)
+				if mat == null:
+					mat = mi.mesh.surface_get_material(si)
+				if mat is StandardMaterial3D and mat.resource_name.begins_with("Mat_Driver"):
+					var dup: StandardMaterial3D = mat.duplicate() as StandardMaterial3D
+					dup.vertex_color_use_as_albedo = true
+					dup.roughness = maxf(dup.roughness, 0.84)
+					mi.set_surface_override_material(si, dup)
+	if node is Node3D:
+		var nm: String = node.name
+		var n3: Node3D = node as Node3D
+		if nm.begins_with("Head"):
+			_drv_head = n3
+		elif nm.begins_with("ArmL"):
+			_drv_arm_l = n3
+			n3.rotation = Vector3(1.18, 0.0, 0.14)
+		elif nm.begins_with("ArmR"):
+			_drv_arm_r = n3
+			n3.rotation = Vector3(1.18, 0.0, -0.14)
+		elif nm.begins_with("LegL") or nm.begins_with("LegR"):
+			n3.rotation = Vector3(1.48, 0.0, 0.0)
+			n3.scale = Vector3(1.0, 0.72, 1.0) # Bent-knee seated tuck under dashboard
+	for child: Node in node.get_children():
+		_prepare_driver_meshes_and_limbs(child)
 
 
 func _spawn_model(parent: Node3D, path: String, node_name: String) -> Node3D:

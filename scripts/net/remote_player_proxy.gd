@@ -1,15 +1,22 @@
 class_name RemotePlayerProxy
 extends Node3D
 
-## Lightweight avatar representing a remote convoy friend walking on foot.
+## Animated stylized avatar representing a remote convoy friend walking on foot.
 ## Visible ONLY when that peer's on_foot flag is true (while their RemoteCarProxy stays parked).
 
-const NPC_MODEL_PATH: String = "res://assets/models/npc_mechanic.glb"
+const DRIVER_MODEL_PATHS: Dictionary = {
+	"leather": "res://assets/models/driver_leather.glb",
+	"denim": "res://assets/models/driver_denim.glb",
+	"flannel": "res://assets/models/driver_flannel.glb",
+	"windbreaker": "res://assets/models/driver_windbreaker.glb"
+}
+const NPC_FALLBACK_PATH: String = "res://assets/models/npc_mechanic.glb"
 const INTERP_TAU: float = 0.075
 const SNAP_DISTANCE: float = 25.0
 
 var peer_id: int = 0
 var display_name: String = "Driver"
+var driver_style: String = "leather"
 
 var _target_pos: Vector3 = Vector3.ZERO
 var _target_yaw: float = 0.0
@@ -18,6 +25,12 @@ var _has_snapshot: bool = false
 var _walk_bob_t: float = 0.0
 
 var _visual_root: Node3D = null
+var _limb_torso: Node3D = null
+var _limb_head: Node3D = null
+var _limb_arm_l: Node3D = null
+var _limb_arm_r: Node3D = null
+var _limb_leg_l: Node3D = null
+var _limb_leg_r: Node3D = null
 var _flashlight_spot: SpotLight3D = null
 var _nametag: Label3D = null
 
@@ -30,19 +43,44 @@ func _ready() -> void:
 	_build_nametag()
 
 
+func set_driver_style(style_id: String) -> void:
+	var clean: String = style_id.strip_edges().to_lower()
+	if not DRIVER_MODEL_PATHS.has(clean):
+		clean = "leather"
+	if clean == driver_style and _visual_root != null:
+		return
+	driver_style = clean
+	if is_node_ready():
+		_build_visual()
+
+
 func _build_visual() -> void:
+	if _visual_root != null and is_instance_valid(_visual_root):
+		_visual_root.queue_free()
+		_visual_root = null
+	_limb_torso = null
+	_limb_head = null
+	_limb_arm_l = null
+	_limb_arm_r = null
+	_limb_leg_l = null
+	_limb_leg_r = null
+
 	_visual_root = Node3D.new()
 	_visual_root.name = "AvatarVisual"
 	add_child(_visual_root)
 
-	if ResourceLoader.exists(NPC_MODEL_PATH):
-		var packed: PackedScene = load(NPC_MODEL_PATH) as PackedScene
+	var model_path: String = str(DRIVER_MODEL_PATHS.get(driver_style, DRIVER_MODEL_PATHS["leather"]))
+	if not ResourceLoader.exists(model_path):
+		model_path = NPC_FALLBACK_PATH
+	if ResourceLoader.exists(model_path):
+		var packed: PackedScene = load(model_path) as PackedScene
 		if packed != null:
 			var inst: Node3D = packed.instantiate() as Node3D
 			if inst != null:
-				inst.name = "NpcAvatarModel"
-				_disable_shadows_recursive(inst)
+				inst.name = "DriverAvatarModel"
+				_prepare_driver_meshes_recursive(inst)
 				_visual_root.add_child(inst)
+				_cache_limbs_recursive(inst)
 				return
 
 	# Safe fallback capsule if GLB is unavailable
@@ -58,6 +96,25 @@ func _build_visual() -> void:
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_visual_root.add_child(mi)
+
+
+func _cache_limbs_recursive(node: Node) -> void:
+	if node is Node3D:
+		var nm: String = node.name
+		if nm.begins_with("Torso"):
+			_limb_torso = node as Node3D
+		elif nm.begins_with("Head"):
+			_limb_head = node as Node3D
+		elif nm.begins_with("ArmL"):
+			_limb_arm_l = node as Node3D
+		elif nm.begins_with("ArmR"):
+			_limb_arm_r = node as Node3D
+		elif nm.begins_with("LegL"):
+			_limb_leg_l = node as Node3D
+		elif nm.begins_with("LegR"):
+			_limb_leg_r = node as Node3D
+	for child: Node in node.get_children():
+		_cache_limbs_recursive(child)
 
 
 func _build_flashlight() -> void:
@@ -121,6 +178,30 @@ func update_distance_label(local_ref_pos: Vector3) -> void:
 	_nametag.text = "%s • %d m" % [display_name, dist_m]
 
 
+func set_debug_walk_pose(phase: float, flashlight: bool = false) -> void:
+	_flashlight_on = flashlight
+	if _flashlight_spot != null:
+		_flashlight_spot.visible = flashlight
+	_apply_limb_pose(phase, 1.0)
+
+
+func _apply_limb_pose(phase: float, stride_blend: float) -> void:
+	var swing_leg: float = sin(phase) * 0.52 * stride_blend
+	var swing_arm: float = sin(phase) * 0.42 * stride_blend
+	if _limb_leg_l != null:
+		_limb_leg_l.rotation.x = swing_leg
+	if _limb_leg_r != null:
+		_limb_leg_r.rotation.x = -swing_leg
+	if _limb_arm_r != null:
+		_limb_arm_r.rotation.x = swing_arm
+	if _limb_arm_l != null:
+		_limb_arm_l.rotation.x = 0.85 if _flashlight_on else -swing_arm
+	if _limb_torso != null:
+		_limb_torso.rotation.y = sin(phase) * 0.06 * stride_blend
+	if _limb_head != null:
+		_limb_head.rotation.y = -sin(phase) * 0.04 * stride_blend
+
+
 func _process(delta: float) -> void:
 	if not visible or not _has_snapshot:
 		return
@@ -131,16 +212,42 @@ func _process(delta: float) -> void:
 
 	var horiz_speed: float = Vector2(global_position.x - prev_pos.x, global_position.z - prev_pos.z).length() / maxf(delta, 0.001)
 	if _visual_root != null:
-		if horiz_speed > 0.35:
-			_walk_bob_t += delta * clampf(horiz_speed * 2.8, 5.5, 11.5)
-			_visual_root.position.y = absf(sin(_walk_bob_t)) * 0.045
+		if horiz_speed > 0.30:
+			_walk_bob_t += delta * clampf(horiz_speed * 2.9, 5.5, 11.5)
+			_visual_root.position.y = absf(sin(_walk_bob_t)) * 0.04
+			_apply_limb_pose(_walk_bob_t, clampf(horiz_speed / 2.2, 0.35, 1.0))
 		else:
 			_walk_bob_t += delta * 1.9
 			_visual_root.position.y = lerpf(_visual_root.position.y, sin(_walk_bob_t) * 0.008, clampf(delta * 6.0, 0.0, 1.0))
+			var relax: float = clampf(delta * 9.0, 0.0, 1.0)
+			if _limb_leg_l != null:
+				_limb_leg_l.rotation.x = lerpf(_limb_leg_l.rotation.x, 0.0, relax)
+			if _limb_leg_r != null:
+				_limb_leg_r.rotation.x = lerpf(_limb_leg_r.rotation.x, 0.0, relax)
+			if _limb_arm_r != null:
+				_limb_arm_r.rotation.x = lerpf(_limb_arm_r.rotation.x, 0.0, relax)
+			if _limb_arm_l != null:
+				_limb_arm_l.rotation.x = lerpf(_limb_arm_l.rotation.x, 0.85 if _flashlight_on else 0.0, relax)
+			if _limb_torso != null:
+				_limb_torso.rotation.y = lerpf(_limb_torso.rotation.y, 0.0, relax)
+			if _limb_head != null:
+				_limb_head.rotation.y = lerpf(_limb_head.rotation.y, 0.0, relax)
 
 
-func _disable_shadows_recursive(node: Node) -> void:
+func _prepare_driver_meshes_recursive(node: Node) -> void:
 	if node is GeometryInstance3D:
 		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if node is MeshInstance3D:
+		var mi: MeshInstance3D = node as MeshInstance3D
+		if mi.mesh != null:
+			for si: int in range(mi.mesh.get_surface_count()):
+				var mat: Material = mi.get_surface_override_material(si)
+				if mat == null:
+					mat = mi.mesh.surface_get_material(si)
+				if mat is StandardMaterial3D and mat.resource_name.begins_with("Mat_Driver"):
+					var dup: StandardMaterial3D = mat.duplicate() as StandardMaterial3D
+					dup.vertex_color_use_as_albedo = true
+					dup.roughness = maxf(dup.roughness, 0.84)
+					mi.set_surface_override_material(si, dup)
 	for child: Node in node.get_children():
-		_disable_shadows_recursive(child)
+		_prepare_driver_meshes_recursive(child)
