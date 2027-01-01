@@ -237,6 +237,11 @@ var _pass_window_hold_time: float = 0.0
 var _pass_window_press_canceled_auto: bool = false
 var _pass_window_was_moving: bool = false
 
+const GAS_PEDAL_REST_ROT_X: float = -0.34
+const GAS_PEDAL_PRESS_ROT_X: float = 0.04
+const BRAKE_PEDAL_REST_ROT_X: float = -0.32
+const BRAKE_PEDAL_PRESS_ROT_X: float = 0.02
+
 var pedal_gas_amount: float = 0.0
 var pedal_brake_amount: float = 0.0
 var _gas_pedal_pivot: Node3D = null
@@ -922,10 +927,14 @@ func _physics_process(delta: float) -> void:
 	var throttle_input: float = 0.0
 	var brake_input: float = 0.0
 	var steer_input: float = 0.0
+	var raw_fwd_in: float = 0.0
+	var raw_back_in: float = 0.0
 
 	if is_occupied and not GameState.is_map_editor_active:
 		var fwd_in: float = Input.get_action_strength("move_forward")
 		var back_in: float = Input.get_action_strength("move_backward")
+		raw_fwd_in = fwd_in
+		raw_back_in = back_in
 		steer_input = Input.get_action_strength("move_left") - Input.get_action_strength("move_right")
 		handbrake_on = parking_brake_engaged or Input.is_action_pressed("jump_handbrake")
 		if parking_brake_engaged and absf(Input.get_action_strength("move_forward") - Input.get_action_strength("move_backward")) > 0.25 and _pbrake_warn_cd <= 0.0:
@@ -988,15 +997,15 @@ func _physics_process(delta: float) -> void:
 	if engine_overheat_stalled:
 		effective_throttle = 0.0
 
-	# Animated 3D gas & brake pedals driven by live input
-	var want_gas: float = clampf(effective_throttle, 0.0, 1.0) if is_occupied else 0.0
-	var want_brk: float = clampf(brake_input, 0.0, 1.0) if is_occupied else 0.0
+	# Animated 3D gas & brake pedals driven by live input (positive X pushes pad forward -Z & down -Y)
+	var want_gas: float = clampf(raw_fwd_in, 0.0, 1.0) if is_occupied else (clampf(effective_throttle, 0.0, 1.0) if remote_driver_peer_id > 0 else 0.0)
+	var want_brk: float = clampf(maxf(brake_input, raw_back_in), 0.0, 1.0) if is_occupied else (clampf(brake_input, 0.0, 1.0) if remote_driver_peer_id > 0 else 0.0)
 	pedal_gas_amount = lerpf(pedal_gas_amount, want_gas, clampf(delta * 16.0, 0.0, 1.0))
 	pedal_brake_amount = lerpf(pedal_brake_amount, want_brk, clampf(delta * 18.0, 0.0, 1.0))
 	if _gas_pedal_pivot != null:
-		_gas_pedal_pivot.rotation.x = -pedal_gas_amount * 0.36
+		_gas_pedal_pivot.rotation.x = lerpf(GAS_PEDAL_REST_ROT_X, GAS_PEDAL_PRESS_ROT_X, pedal_gas_amount)
 	if _brake_pedal_pivot != null:
-		_brake_pedal_pivot.rotation.x = -pedal_brake_amount * 0.30
+		_brake_pedal_pivot.rotation.x = lerpf(BRAKE_PEDAL_REST_ROT_X, BRAKE_PEDAL_PRESS_ROT_X, pedal_brake_amount)
 
 	# Noticeable road-trip fuel consumption (idle + RPM/throttle load + speed drag)
 	if is_occupied and (not engine_overheat_stalled) and fuel > 0.0:
@@ -3110,13 +3119,14 @@ func _build_foot_pedals() -> void:
 	# Brake pedal (left, wider rectangular pad)
 	_brake_pedal_pivot = Node3D.new()
 	_brake_pedal_pivot.name = "BrakePedalPivot"
-	_brake_pedal_pivot.position = Vector3(-0.055, 0.16, 0.015)
+	_brake_pedal_pivot.position = Vector3(-0.065, 0.16, 0.0)
+	_brake_pedal_pivot.rotation.x = BRAKE_PEDAL_REST_ROT_X
 	root_pedals.add_child(_brake_pedal_pivot)
 	var b_arm: MeshInstance3D = MeshInstance3D.new()
 	var b_arm_m: BoxMesh = BoxMesh.new()
-	b_arm_m.size = Vector3(0.018, 0.17, 0.014)
+	b_arm_m.size = Vector3(0.018, 0.235, 0.014)
 	b_arm.mesh = b_arm_m
-	b_arm.position = Vector3(0.0, -0.085, 0.0)
+	b_arm.position = Vector3(0.0, -0.1175, 0.0)
 	b_arm.material_override = arm_mat
 	b_arm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_brake_pedal_pivot.add_child(b_arm)
@@ -3124,8 +3134,8 @@ func _build_foot_pedals() -> void:
 	var b_pad_m: BoxMesh = BoxMesh.new()
 	b_pad_m.size = Vector3(0.082, 0.058, 0.014)
 	b_pad.mesh = b_pad_m
-	b_pad.position = Vector3(0.0, -0.16, 0.012)
-	b_pad.rotation.x = 0.32
+	b_pad.position = Vector3(0.0, -0.225, 0.012)
+	b_pad.rotation.x = -0.08
 	b_pad.material_override = pad_mat
 	b_pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_brake_pedal_pivot.add_child(b_pad)
@@ -3141,13 +3151,14 @@ func _build_foot_pedals() -> void:
 	# Accelerator / gas pedal (right, taller narrow pad)
 	_gas_pedal_pivot = Node3D.new()
 	_gas_pedal_pivot.name = "GasPedalPivot"
-	_gas_pedal_pivot.position = Vector3(0.055, 0.14, 0.0)
+	_gas_pedal_pivot.position = Vector3(0.065, 0.15, 0.0)
+	_gas_pedal_pivot.rotation.x = GAS_PEDAL_REST_ROT_X
 	root_pedals.add_child(_gas_pedal_pivot)
 	var g_arm: MeshInstance3D = MeshInstance3D.new()
 	var g_arm_m: BoxMesh = BoxMesh.new()
-	g_arm_m.size = Vector3(0.016, 0.15, 0.012)
+	g_arm_m.size = Vector3(0.016, 0.215, 0.012)
 	g_arm.mesh = g_arm_m
-	g_arm.position = Vector3(0.0, -0.075, 0.0)
+	g_arm.position = Vector3(0.0, -0.1075, 0.0)
 	g_arm.material_override = arm_mat
 	g_arm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_gas_pedal_pivot.add_child(g_arm)
@@ -3155,8 +3166,8 @@ func _build_foot_pedals() -> void:
 	var g_pad_m: BoxMesh = BoxMesh.new()
 	g_pad_m.size = Vector3(0.050, 0.098, 0.014)
 	g_pad.mesh = g_pad_m
-	g_pad.position = Vector3(0.0, -0.15, 0.012)
-	g_pad.rotation.x = 0.28
+	g_pad.position = Vector3(0.0, -0.215, 0.012)
+	g_pad.rotation.x = -0.06
 	g_pad.material_override = pad_mat
 	g_pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_gas_pedal_pivot.add_child(g_pad)

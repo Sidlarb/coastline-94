@@ -407,19 +407,19 @@ func _bind_vehicle_limbs(node: Node) -> void:
 			_arm_r_rest_pos = n3.position
 		elif nm.begins_with("ShinL"):
 			_drv_shin_l = n3
-			n3.rotation = Vector3(-0.98, 0.0, 0.0)
+			n3.rotation = Vector3(-1.08, 0.0, 0.0)
 			n3.scale = Vector3.ONE
 		elif nm.begins_with("ShinR"):
 			_drv_shin_r = n3
-			n3.rotation = Vector3(-0.98, 0.0, 0.0)
+			n3.rotation = Vector3(-1.08, 0.0, 0.0)
 			n3.scale = Vector3.ONE
 		elif nm.begins_with("LegL"):
 			_drv_leg_l = n3
-			n3.rotation = Vector3(1.64, 0.0, 0.06)
+			n3.rotation = Vector3(1.76, -0.06, 0.03)
 			n3.scale = Vector3.ONE
 		elif nm.begins_with("LegR"):
 			_drv_leg_r = n3
-			n3.rotation = Vector3(1.64, -0.12, -0.05)
+			n3.rotation = Vector3(1.76, 0.02, -0.03)
 			n3.scale = Vector3.ONE
 	for child: Node in node.get_children():
 		_bind_vehicle_limbs(child)
@@ -437,33 +437,40 @@ func _update_vehicle_body(veh: Node3D, seat_idx: int, delta: float) -> void:
 	if is_instance_valid(_drv_torso):
 		_drv_torso.visible = true
 		_drv_torso.rotation.x = 0.14
-	if is_instance_valid(_drv_leg_l):
-		_drv_leg_l.visible = true
-		_drv_leg_l.rotation = Vector3(1.64, 0.0, 0.06)
-		_drv_leg_l.scale = Vector3.ONE
-	if is_instance_valid(_drv_shin_l):
-		_drv_shin_l.rotation = Vector3(-0.98, 0.0, 0.0)
-	if is_instance_valid(_drv_leg_r):
-		_drv_leg_r.visible = true
-		if seat_idx == 2:
+	var gas_val: float = 0.0
+	var brk_val: float = 0.0
+	if seat_idx == 1 and _attached_spec_id != "remote":
+		var gv: Variant = veh.get("pedal_gas_amount")
+		var bv: Variant = veh.get("pedal_brake_amount")
+		gas_val = clampf(float(gv), 0.0, 1.0) if (gv is float or gv is int) else 0.0
+		brk_val = clampf(float(bv), 0.0, 1.0) if (bv is float or bv is int) else 0.0
+	if seat_idx == 2:
+		if is_instance_valid(_drv_leg_l):
+			_drv_leg_l.visible = true
+			_drv_leg_l.rotation = Vector3(1.64, 0.0, 0.06)
+			_drv_leg_l.scale = Vector3.ONE
+		if is_instance_valid(_drv_shin_l):
+			_drv_shin_l.rotation = Vector3(-1.02, 0.0, 0.0)
+		if is_instance_valid(_drv_leg_r):
+			_drv_leg_r.visible = true
 			_drv_leg_r.rotation = Vector3(1.64, 0.0, -0.06)
 			_drv_leg_r.scale = Vector3.ONE
-			if is_instance_valid(_drv_shin_r):
-				_drv_shin_r.rotation = Vector3(-0.98, 0.0, 0.0)
-		else:
-			var brk_val: float = 0.0
-			var gas_val: float = 0.0
-			if seat_idx == 1 and _attached_spec_id != "remote":
-				var gv: Variant = veh.get("pedal_gas_amount")
-				var bv: Variant = veh.get("pedal_brake_amount")
-				gas_val = float(gv) if (gv is float or gv is int) else 0.0
-				brk_val = float(bv) if (bv is float or bv is int) else 0.0
-			_drv_leg_r.rotation = Vector3(1.64, -0.12 + brk_val * 0.24, -0.05 + brk_val * 0.05)
+		if is_instance_valid(_drv_shin_r):
+			_drv_shin_r.rotation = Vector3(-1.02, 0.0, 0.0)
+	else:
+		# Independent two-foot control: Left Foot = Brake (S), Right Foot = Gas (W)
+		if is_instance_valid(_drv_leg_l):
+			_drv_leg_l.visible = true
+			_drv_leg_l.rotation = Vector3(lerpf(1.76, 1.62, brk_val), -0.06, 0.03)
+			_drv_leg_l.scale = Vector3.ONE
+		if is_instance_valid(_drv_shin_l):
+			_drv_shin_l.rotation = Vector3(lerpf(-1.08, -0.72, brk_val), 0.0, 0.0)
+		if is_instance_valid(_drv_leg_r):
+			_drv_leg_r.visible = true
+			_drv_leg_r.rotation = Vector3(lerpf(1.76, 1.62, gas_val), 0.02, -0.03)
 			_drv_leg_r.scale = Vector3.ONE
-			if is_instance_valid(_drv_shin_r):
-				_drv_shin_r.rotation = Vector3(-0.94 + maxf(gas_val, brk_val) * 0.12, 0.0, 0.0)
-	elif is_instance_valid(_drv_shin_r):
-		_drv_shin_r.rotation = Vector3(-0.98, 0.0, 0.0)
+		if is_instance_valid(_drv_shin_r):
+			_drv_shin_r.rotation = Vector3(lerpf(-1.08, -0.70, gas_val), 0.0, 0.0)
 
 	var steer_raw: Variant = veh.get("_steer_angle")
 	if steer_raw == null:
