@@ -410,9 +410,7 @@ def build_body(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
     for rx in (-0.42, -0.14, 0.14, 0.42):
         mb.box((rx, -1.04, 0.172), (0.025, 1.20, 0.012), "dark")
 
-    # Rearview mirror
-    mb.box((0.0, 0.39, 1.17), (0.02, 0.03, 0.06), "dark")
-    mb.box((0.0, 0.38, 1.14), (0.20, 0.03, 0.065), "dark", bevel=0.008)
+    # Cohesive interior rearview mirror & air freshener are built in Godot
 
     # Front fascia: matte dark rugged grille with round Lada Niva/Panda headlights
     mb.box((0.0, 1.79, 0.46), (1.38, 0.07, 0.24), "dark", bevel=0.012)
@@ -552,20 +550,18 @@ def build_front_door(mats: dict[str, bpy.types.Material], side: float) -> bpy.ty
         (side * 0.634, -0.315, 1.168),
         (side * 0.634, 0.425, 1.168),
     ]
-    if not is_left:
-        mb.slab([rel(x, y, z) for (x, y, z) in glass_pts], 0.018, "glass")
     door_obj = mb.finalize(pivot)
     apply_smooth_polish(door_obj, angle_deg=38.0)
 
-    if is_left:
-        glass_origin_world = Vector((-0.700, 0.13, 0.670))
-        gmb = MB("DriverWindowGlass", mats)
-        gmb.slab(
-            [(x - glass_origin_world.x, y - glass_origin_world.y, z - glass_origin_world.z) for (x, y, z) in glass_pts],
-            0.018, "glass",
-        )
-        glass_obj = gmb.finalize(Vector(rel(glass_origin_world.x, glass_origin_world.y, glass_origin_world.z)))
-        glass_obj.parent = door_obj
+    glass_name = "DriverWindowGlass" if is_left else "PassengerWindowGlass"
+    glass_origin_world = Vector((side * 0.700, 0.13, 0.670))
+    gmb = MB(glass_name, mats)
+    gmb.slab(
+        [(x - glass_origin_world.x, y - glass_origin_world.y, z - glass_origin_world.z) for (x, y, z) in glass_pts],
+        0.018, "glass",
+    )
+    glass_obj = gmb.finalize(Vector(rel(glass_origin_world.x, glass_origin_world.y, glass_origin_world.z)))
+    glass_obj.parent = door_obj
 
     return door_obj
 

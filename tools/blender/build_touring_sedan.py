@@ -443,9 +443,7 @@ def build_body(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
     mb.box((0.0, -0.72, 0.16), (1.26, 0.42, 0.14), "interior", bevel=0.02)
     mb.box((0.0, -0.94, 0.42), (1.26, 0.12, 0.46), "interior", rot=(0.14, 0.0, 0.0), bevel=0.02)
 
-    # Interior rearview mirror (mounted high center windshield)
-    mb.box((0.0, 0.48, 0.935), (0.02, 0.03, 0.06), "dark")
-    mb.box((0.0, 0.47, 0.90), (0.22, 0.03, 0.068), "dark", bevel=0.008)
+    # Cohesive interior rearview mirror & air freshener are built in Godot
 
     # Front fascia: E30-inspired black slatted grille + twin retro round headlights + corner blinkers
     mb.box((0.0, 2.18, 0.34), (1.46, 0.07, 0.20), "dark", bevel=0.01)
@@ -589,21 +587,19 @@ def build_front_door(mats: dict[str, bpy.types.Material], side: float) -> bpy.ty
         (side * 0.636, -0.195, 0.928),
         (side * 0.636, 0.475, 0.928),
     ]
-    if not is_left:
-        mb.slab([rel(x, y, z) for (x, y, z) in glass_pts], 0.018, "glass")
     door_obj = mb.finalize(pivot)
     apply_smooth_polish(door_obj, angle_deg=38.0)
 
-    if is_left:
-        # Separate child DriverWindowGlass with origin on door beltline so rolling down shrinks cleanly into door
-        glass_origin_world = Vector((-0.740, 0.25, 0.520))
-        gmb = MB("DriverWindowGlass", mats)
-        gmb.slab(
-            [(x - glass_origin_world.x, y - glass_origin_world.y, z - glass_origin_world.z) for (x, y, z) in glass_pts],
-            0.018, "glass",
-        )
-        glass_obj = gmb.finalize(Vector(rel(glass_origin_world.x, glass_origin_world.y, glass_origin_world.z)))
-        glass_obj.parent = door_obj
+    # Separate child window glass with origin on door beltline so rolling down shrinks cleanly into door
+    glass_name = "DriverWindowGlass" if is_left else "PassengerWindowGlass"
+    glass_origin_world = Vector((side * 0.740, 0.25, 0.520))
+    gmb = MB(glass_name, mats)
+    gmb.slab(
+        [(x - glass_origin_world.x, y - glass_origin_world.y, z - glass_origin_world.z) for (x, y, z) in glass_pts],
+        0.018, "glass",
+    )
+    glass_obj = gmb.finalize(Vector(rel(glass_origin_world.x, glass_origin_world.y, glass_origin_world.z)))
+    glass_obj.parent = door_obj
 
     return door_obj
 

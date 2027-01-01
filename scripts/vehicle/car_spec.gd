@@ -72,7 +72,7 @@ extends Resource
 
 @export var cockpit_cam_pos: Vector3 = Vector3(-0.36, 0.84, -0.02)
 @export var steering_wheel_pos: Vector3 = Vector3(-0.36, 0.555, -0.35)
-@export var dashboard_cluster_pos: Vector3 = Vector3(-0.36, 0.625, -0.64)
+@export var dashboard_cluster_pos: Vector3 = Vector3(-0.36, 0.605, -0.492)
 @export var radio_pos: Vector3 = Vector3(0.0, 0.545, -0.515)
 @export var radio_rot_x: float = -0.18
 @export var handbrake_pos: Vector3 = Vector3(0.0, 0.30, 0.06)
@@ -103,11 +103,11 @@ extends Resource
 @export var engine_bay_scale: Vector3 = Vector3.ONE
 @export var engine_slot_pos: Vector3 = Vector3(0.0, 0.50, -1.62)
 @export var engine_block_pos: Vector3 = Vector3(0.0, 0.36, -1.62)
-@export var exhaust_slot_pos: Vector3 = Vector3(-0.46, 0.08, 2.26)
+@export var exhaust_slot_pos: Vector3 = Vector3(0.44, -0.050, 2.28)
 @export var fuel_cap_pos: Vector3 = Vector3(0.84, 0.46, 1.62)
 
-@export var door_latch_local_pos: Vector3 = Vector3(0.095, 0.22, 0.36)
-@export var window_switch_local_pos: Vector3 = Vector3(0.095, 0.115, 0.355)
+@export var door_latch_local_pos: Vector3 = Vector3(0.098, 0.165, 0.44)
+@export var window_switch_local_pos: Vector3 = Vector3(0.112, 0.055, 0.55)
 @export var window_drop_y: float = 0.40
 
 @export var mirror_l_pos: Vector3 = Vector3(-0.139, 0.335, 0.160)
@@ -118,7 +118,7 @@ extends Resource
 @export var mirror_l_rot_deg: Vector3 = Vector3(0.0, 22.0, 0.0)
 @export var mirror_r_rot_deg: Vector3 = Vector3(0.0, -35.0, 0.0)
 @export var mirror_glass_size: Vector2 = Vector2(0.140, 0.084)
-@export var rearview_mirror_pos: Vector3 = Vector3(0.0, 0.995, -0.50)
+@export var rearview_mirror_pos: Vector3 = Vector3(0.0, 1.005, -0.47)
 @export var rearview_cam_pos: Vector3 = Vector3(0.0, 0.92, 2.28)
 
 @export var wiper_l_pos: Vector3 = Vector3(-0.34, 0.58, -0.84)
@@ -189,7 +189,7 @@ static func create_spec(id: String) -> CarSpec:
 			s.front_mu_long = 1.22
 			s.rear_mu_long = 1.22
 			s.max_fuel = 48.0
-			s.fuel_economy_mult = 1.06
+			s.fuel_economy_mult = 1.08
 			s.mud_drag_mult = 1.38
 			s.mud_grip_mult = 0.78
 			s.washboard_mult = 1.32
@@ -222,7 +222,7 @@ static func create_spec(id: String) -> CarSpec:
 
 			s.cockpit_cam_pos = Vector3(-0.35, 0.78, -0.02)
 			s.steering_wheel_pos = Vector3(-0.35, 0.515, -0.34)
-			s.dashboard_cluster_pos = Vector3(-0.35, 0.535, -0.44)
+			s.dashboard_cluster_pos = Vector3(-0.35, 0.572, -0.402)
 			s.radio_pos = Vector3(0.02, 0.596, -0.50)
 			s.radio_rot_x = 0.0
 			s.handbrake_pos = Vector3(0.0, 0.28, 0.06)
@@ -249,15 +249,15 @@ static func create_spec(id: String) -> CarSpec:
 
 			s.trunk_zone_pos = Vector3(0.0, 0.28, 1.58)
 			s.trunk_zone_size = Vector3(1.08, 0.50, 1.02)
-			s.engine_bay_offset = Vector3(0.0, -0.05, 0.08)
+			s.engine_bay_offset = Vector3(0.0, -0.05, 0.02)
 			s.engine_bay_scale = Vector3(0.95, 0.88, 0.92)
-			s.engine_slot_pos = Vector3(0.0, 0.45, -1.52)
-			s.engine_block_pos = Vector3(0.0, 0.30, -1.52)
-			s.exhaust_slot_pos = Vector3(-0.45, -0.04, 2.18)
+			s.engine_slot_pos = Vector3(0.0, 0.45, -1.48)
+			s.engine_block_pos = Vector3(0.0, 0.30, -1.48)
+			s.exhaust_slot_pos = Vector3(-0.45, -0.045, 2.20)
 			s.fuel_cap_pos = Vector3(0.82, 0.40, 1.52)
 
-			s.door_latch_local_pos = Vector3(0.104, 0.165, 0.24)
-			s.window_switch_local_pos = Vector3(0.114, 0.095, 0.34)
+			s.door_latch_local_pos = Vector3(0.104, 0.180, 0.44)
+			s.window_switch_local_pos = Vector3(0.114, 0.088, 0.55)
 			s.window_drop_y = 0.36
 
 			s.mirror_l_pos = Vector3(-0.159, 0.320, 0.150)
@@ -268,7 +268,7 @@ static func create_spec(id: String) -> CarSpec:
 			s.mirror_l_rot_deg = Vector3(0.0, 22.0, 0.0)
 			s.mirror_r_rot_deg = Vector3(0.0, -35.0, 0.0)
 			s.mirror_glass_size = Vector2(0.140, 0.084)
-			s.rearview_mirror_pos = Vector3(0.0, 0.92, -0.47)
+			s.rearview_mirror_pos = Vector3(0.0, 0.925, -0.47)
 			s.rearview_cam_pos = Vector3(0.0, 0.86, 2.24)
 
 			s.wiper_l_pos = Vector3(-0.33, 0.53, -0.80)
@@ -364,7 +364,7 @@ static func create_spec(id: String) -> CarSpec:
 
 			s.cockpit_cam_pos = Vector3(-0.33, 0.96, 0.06)
 			s.steering_wheel_pos = Vector3(-0.33, 0.66, -0.26)
-			s.dashboard_cluster_pos = Vector3(-0.33, 0.665, -0.35)
+			s.dashboard_cluster_pos = Vector3(-0.33, 0.695, -0.312)
 			s.radio_pos = Vector3(0.02, 0.726, -0.43)
 			s.radio_rot_x = 0.0
 			s.handbrake_pos = Vector3(0.0, 0.36, 0.04)
@@ -395,13 +395,13 @@ static func create_spec(id: String) -> CarSpec:
 			s.engine_bay_scale = Vector3(0.84, 0.82, 0.70)
 			s.hood_prop_rod_open_angle = 1.62
 			s.hood_prop_rod_open_scale_z = 1.55
-			s.engine_slot_pos = Vector3(0.0, 0.56, -1.24)
-			s.engine_block_pos = Vector3(0.0, 0.40, -1.24)
-			s.exhaust_slot_pos = Vector3(-0.40, 0.04, 1.78)
+			s.engine_slot_pos = Vector3(0.0, 0.56, -1.22)
+			s.engine_block_pos = Vector3(0.0, 0.40, -1.22)
+			s.exhaust_slot_pos = Vector3(-0.40, 0.08, 1.78)
 			s.fuel_cap_pos = Vector3(0.77, 0.54, 1.28)
 
-			s.door_latch_local_pos = Vector3(0.102, 0.185, 0.24)
-			s.window_switch_local_pos = Vector3(0.112, 0.115, 0.34)
+			s.door_latch_local_pos = Vector3(0.102, 0.200, 0.40)
+			s.window_switch_local_pos = Vector3(0.112, 0.115, 0.51)
 			s.window_drop_y = 0.42
 
 			s.mirror_l_pos = Vector3(-0.159, 0.375, 0.150)
@@ -412,7 +412,7 @@ static func create_spec(id: String) -> CarSpec:
 			s.mirror_l_rot_deg = Vector3(0.0, 22.0, 0.0)
 			s.mirror_r_rot_deg = Vector3(0.0, -35.0, 0.0)
 			s.mirror_glass_size = Vector2(0.140, 0.084)
-			s.rearview_mirror_pos = Vector3(0.0, 1.14, -0.36)
+			s.rearview_mirror_pos = Vector3(0.0, 1.155, -0.37)
 			s.rearview_cam_pos = Vector3(0.0, 1.08, 1.86)
 
 			s.wiper_l_pos = Vector3(-0.30, 0.68, -0.66)

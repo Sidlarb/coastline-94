@@ -253,11 +253,20 @@ const MIRROR_REAR_FAR: float = 65.0
 const MIRROR_SIDE_FAR_LOW: float = 48.0
 const MIRROR_REAR_FAR_LOW: float = 58.0
 const MIRROR_LOD_THRESHOLD: float = 8.0
-const MIRROR_STRIDE_NORMAL: int = 2
-const MIRROR_STRIDE_LOW: int = 3
-const MIRROR_MIN_INTERVAL_NORMAL: float = 0.033 # ~10-11 Hz per mirror
-const MIRROR_MIN_INTERVAL_LOW: float = 0.055    # ~6 Hz per mirror
+const MIRROR_STRIDE_NORMAL: int = 1
+const MIRROR_STRIDE_LOW: int = 2
+const MIRROR_MIN_INTERVAL_NORMAL: float = 0.0 # ~45-50 Hz rearview, ~24 Hz each side mirror
+const MIRROR_MIN_INTERVAL_LOW: float = 0.016
+const MIRROR_WEIGHTED_SCHEDULE: Array[int] = [0, 1, 0, 2]
 const GRAPHICS_SETTINGS_REF: Script = preload("res://scripts/core/graphics_settings.gd")
+
+var _air_freshener_pivot: Node3D = null
+var _af_ang_x: float = 0.0
+var _af_ang_z: float = 0.0
+var _af_vel_x: float = 0.0
+var _af_vel_z: float = 0.0
+var _prev_car_vel: Vector3 = Vector3.ZERO
+var _has_prev_car_vel: bool = false
 
 static var _shared_mirror_env: Environment = null
 static var _last_shared_mirror_tint: Color = Color(-1.0, -1.0, -1.0)
@@ -687,6 +696,7 @@ func _process(delta: float) -> void:
 		var d_breeze: float = sin(float(Time.get_ticks_msec()) * 0.0033 + 1.1) * 0.05
 		var d_sway_z: float = clampf(-_steer_angle * d_spd_norm * 0.68 + d_breeze, -0.52, 0.52)
 		_dice_pivot.rotation.z = lerpf(_dice_pivot.rotation.z, d_sway_z, clampf(delta * 4.8, 0.0, 1.0))
+	_update_air_freshener(delta)
 
 	# Physical 3D analog dashboard compass needle always points True North (-Z)
 	if _compass_needle != null:
@@ -935,9 +945,10 @@ func _physics_process(delta: float) -> void:
 	if engine_overheat_stalled:
 		effective_throttle = 0.0
 
-	# Fuel consumption (cozy Grand Tour economy: ~36–45 km per 45 L tank; improved by 5-speed overdrive)
-	if is_occupied and absf(effective_throttle) > 0.05 and fuel > 0.0:
-		var burn_rate: float = (0.0055 + absf(effective_throttle) * 0.0125 + (car_speed * 0.00048)) * fuel_economy_multiplier
+	# Noticeable road-trip fuel consumption (idle + RPM/throttle load + speed drag)
+	if is_occupied and (not engine_overheat_stalled) and fuel > 0.0:
+		var rpm_load: float = clampf((engine_rpm - idle_rpm) / 4500.0, 0.0, 1.2)
+		var burn_rate: float = (0.0085 + absf(effective_throttle) * (0.052 + rpm_load * 0.038) + (car_speed * 0.00145)) * fuel_economy_multiplier
 		fuel = maxf(0.0, fuel - burn_rate * delta)
 
 	# Realistic distance-based wear & cozy thermal simulation
@@ -2093,6 +2104,15 @@ func _sync_upgrade_slot_states() -> void:
 	var show_engine_beacon: bool = is_hood_open and (not _held_upgrade_hint.is_empty()) and (_held_upgrade_hint != "exhaust")
 	if _engine_slot_beacon != null:
 		_engine_slot_beacon.visible = show_engine_beacon
+		if show_engine_beacon:
+			if _held_upgrade_hint == "engine" and _turbo_manifold_node != null:
+				_engine_slot_beacon.position = _turbo_manifold_node.position
+			elif _held_upgrade_hint == "radiator" and _alu_radiator_node != null:
+				_engine_slot_beacon.position = _alu_radiator_node.position
+			elif _held_upgrade_hint == "gearbox" and _gearbox_5spd_node != null:
+				_engine_slot_beacon.position = _gearbox_5spd_node.position
+			elif car_spec != null:
+				_engine_slot_beacon.position = car_spec.engine_slot_pos
 	if _exhaust_slot_beacon != null:
 		_exhaust_slot_beacon.visible = show_exhaust_slot
 	if _slot_beacon_mat != null and (show_engine_beacon or show_exhaust_slot):
@@ -2994,7 +3014,7 @@ func _build_dashboard_cluster() -> void:
 		return
 	_dashboard_cluster = DASHBOARD_CLUSTER_SCRIPT.new() as Node3D
 	_dashboard_cluster.name = "DashboardCluster"
-	_dashboard_cluster.position = car_spec.dashboard_cluster_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(-0.36, 0.580, -0.506)
+	_dashboard_cluster.position = car_spec.dashboard_cluster_pos if car_spec != null else Vector3(-0.36, 0.605, -0.492)
 	_dashboard_cluster.rotation = Vector3(-0.20, 0.0, 0.0)
 	visuals.add_child(_dashboard_cluster)
 
@@ -3073,10 +3093,10 @@ func _build_handbrake_lever() -> void:
 	_interact_handbrake = InteractablePart.new()
 	_interact_handbrake.name = "InteractHandbrake"
 	_interact_handbrake.part_action = "toggle_handbrake"
-	_interact_handbrake.position = Vector3(0.0, 0.05, -0.18)
+	_interact_handbrake.position = Vector3(0.0, 0.042, -0.19)
 	_handbrake_shape = CollisionShape3D.new()
 	var hbs: BoxShape3D = BoxShape3D.new()
-	hbs.size = Vector3(0.26, 0.30, 0.46)
+	hbs.size = Vector3(0.09, 0.085, 0.32)
 	_handbrake_shape.shape = hbs
 	_interact_handbrake.add_child(_handbrake_shape)
 	_handbrake_pivot.add_child(_interact_handbrake)
@@ -3489,31 +3509,165 @@ func _polish_rearview_mirror() -> void:
 		return
 	var mir_root: Node3D = Node3D.new()
 	mir_root.name = "RearviewMirrorMount"
-	mir_root.position = car_spec.rearview_mirror_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.0, 0.99, -0.49)
+	mir_root.position = car_spec.rearview_mirror_pos if car_spec != null else Vector3(0.0, 1.005, -0.47)
 	visuals.add_child(mir_root)
 	var dark_mat: StandardMaterial3D = StandardMaterial3D.new()
 	dark_mat.albedo_color = Color(0.11, 0.12, 0.13)
 	dark_mat.roughness = 0.78
+
+	# Ceiling mounting pad
+	var pad: MeshInstance3D = MeshInstance3D.new()
+	var pbm: BoxMesh = BoxMesh.new()
+	pbm.size = Vector3(0.044, 0.016, 0.044)
+	pad.mesh = pbm
+	pad.position = Vector3(0.0, 0.020, -0.012)
+	pad.material_override = dark_mat
+	pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mir_root.add_child(pad)
+
+	# Slim angled stalk connecting pad cleanly to mirror housing
 	var stalk: MeshInstance3D = MeshInstance3D.new()
 	var sbm: BoxMesh = BoxMesh.new()
-	sbm.size = Vector3(0.025, 0.085, 0.025)
+	sbm.size = Vector3(0.016, 0.048, 0.016)
 	stalk.mesh = sbm
-	stalk.position = Vector3(0.0, 0.04, -0.01)
+	stalk.position = Vector3(0.0, -0.008, -0.004)
+	stalk.rotation.x = 0.28
 	stalk.material_override = dark_mat
 	stalk.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mir_root.add_child(stalk)
-	var glass: MeshInstance3D = MeshInstance3D.new()
-	var gbm: BoxMesh = BoxMesh.new()
-	gbm.size = Vector3(0.175, 0.052, 0.006)
-	glass.mesh = gbm
-	glass.position = Vector3(0.0, -0.030, 0.026)
-	var gmat: StandardMaterial3D = StandardMaterial3D.new()
-	gmat.albedo_color = Color(0.55, 0.62, 0.68)
-	gmat.metallic = 0.85
-	gmat.roughness = 0.12
-	glass.material_override = gmat
-	glass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mir_root.add_child(glass)
+
+	# Cohesive mirror shell housing (recessed bezel rim wraps live mirror glass cleanly)
+	var body: MeshInstance3D = MeshInstance3D.new()
+	var bbm: BoxMesh = BoxMesh.new()
+	bbm.size = Vector3(0.184, 0.056, 0.024)
+	body.mesh = bbm
+	body.position = Vector3(0.0, -0.038, 0.002)
+	body.material_override = dark_mat
+	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mir_root.add_child(body)
+
+	var rail_defs: Array = [
+		[Vector3(0.184, 0.006, 0.008), Vector3(0.0, -0.013, 0.014)],
+		[Vector3(0.184, 0.006, 0.008), Vector3(0.0, -0.063, 0.014)],
+		[Vector3(0.009, 0.056, 0.008), Vector3(-0.0875, -0.038, 0.014)],
+		[Vector3(0.009, 0.056, 0.008), Vector3(0.0875, -0.038, 0.014)],
+	]
+	for rd: Array in rail_defs:
+		var rail: MeshInstance3D = MeshInstance3D.new()
+		var rbm: BoxMesh = BoxMesh.new()
+		rbm.size = rd[0] as Vector3
+		rail.mesh = rbm
+		rail.position = rd[1] as Vector3
+		rail.material_override = dark_mat
+		rail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mir_root.add_child(rail)
+
+	_build_air_freshener(mir_root)
+
+
+func _build_air_freshener(mir_root: Node3D) -> void:
+	_air_freshener_pivot = Node3D.new()
+	_air_freshener_pivot.name = "AirFreshenerPivot"
+	_air_freshener_pivot.position = Vector3(0.0, -0.066, 0.002)
+	mir_root.add_child(_air_freshener_pivot)
+
+	var cord: MeshInstance3D = MeshInstance3D.new()
+	var cm: CylinderMesh = CylinderMesh.new()
+	cm.top_radius = 0.0018
+	cm.bottom_radius = 0.0018
+	cm.height = 0.062
+	cm.radial_segments = 6
+	cord.mesh = cm
+	cord.position = Vector3(0.0, -0.031, 0.0)
+	var cord_mat: StandardMaterial3D = StandardMaterial3D.new()
+	cord_mat.albedo_color = Color(0.14, 0.14, 0.15)
+	cord_mat.roughness = 0.9
+	cord.material_override = cord_mat
+	cord.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_air_freshener_pivot.add_child(cord)
+
+	var tex: ImageTexture = _make_air_freshener_texture()
+	var card_mat: StandardMaterial3D = StandardMaterial3D.new()
+	card_mat.albedo_texture = tex
+	card_mat.roughness = 0.88
+	card_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var card: MeshInstance3D = MeshInstance3D.new()
+	card.name = "AirFreshenerCard"
+	var qm: QuadMesh = QuadMesh.new()
+	qm.size = Vector2(0.052, 0.072)
+	card.mesh = qm
+	card.position = Vector3(0.0, -0.094, 0.0)
+	card.material_override = card_mat
+	card.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_air_freshener_pivot.add_child(card)
+
+
+func _make_air_freshener_texture() -> ImageTexture:
+	var w: int = 128
+	var h: int = 176
+	var img: Image = Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var bg: Color = Color(0.95, 0.94, 0.91, 1.0)
+	var ink: Color = Color(0.09, 0.09, 0.10, 1.0)
+	img.fill(bg)
+	# Crisp retro outer border
+	for y: int in range(h):
+		for x: int in range(w):
+			if x < 8 or x >= w - 8 or y < 8 or y >= h - 8:
+				if x < 4 or x >= w - 4 or y < 4 or y >= h - 4:
+					img.set_pixel(x, y, bg)
+				else:
+					img.set_pixel(x, y, ink)
+	# Bold minimalist diagonal X emblem in card center
+	for y: int in range(34, 126):
+		for x: int in range(20, w - 20):
+			var nx: float = float(x - w / 2) / 40.0
+			var ny: float = float(y - 80) / 44.0
+			if absf(nx - ny) < 0.22 or absf(nx + ny) < 0.22:
+				img.set_pixel(x, y, ink)
+	# Small hole dot at top + crisp retro bottom badge bar ("94")
+	for y: int in range(13, 25):
+		for x: int in range(58, 70):
+			var dx: float = float(x - 64)
+			var dy: float = float(y - 19)
+			if dx * dx + dy * dy <= 25.0:
+				img.set_pixel(x, y, ink)
+	for y: int in range(138, 158):
+		for x: int in range(22, w - 22):
+			img.set_pixel(x, y, ink)
+	# Crisp white "94" cutout inside bottom bar
+	for y: int in range(142, 154):
+		for x: int in range(52, 62):
+			if y == 142 or y == 147 or y == 153 or (x == 52 and y <= 147) or x == 61:
+				img.set_pixel(x, y, bg)
+		for x: int in range(66, 76):
+			if (x == 66 and y <= 148) or y == 148 or x == 74:
+				img.set_pixel(x, y, bg)
+	return ImageTexture.create_from_image(img)
+
+
+func _update_air_freshener(delta: float) -> void:
+	if _air_freshener_pivot == null:
+		return
+	var dt: float = minf(delta, 0.05)
+	if dt <= 0.0001:
+		return
+	var accel_l: Vector3 = Vector3.ZERO
+	if _has_prev_car_vel:
+		var accel_w: Vector3 = (linear_velocity - _prev_car_vel) / dt
+		if accel_w.length() < 28.0:
+			accel_l = global_basis.inverse() * accel_w
+	_prev_car_vel = linear_velocity
+	_has_prev_car_vel = true
+
+	var breeze_z: float = sin(float(Time.get_ticks_msec()) * 0.0021) * 0.14
+	var acc_z: float = -26.0 * _af_ang_z - 3.8 * _af_vel_z + clampf(-accel_l.x * 1.15, -14.0, 14.0) + breeze_z
+	var acc_x: float = -26.0 * _af_ang_x - 3.8 * _af_vel_x + clampf(accel_l.z * 0.95, -12.0, 12.0)
+	_af_vel_z += acc_z * dt
+	_af_vel_x += acc_x * dt
+	_af_ang_z = clampf(_af_ang_z + _af_vel_z * dt, -0.46, 0.46)
+	_af_ang_x = clampf(_af_ang_x + _af_vel_x * dt, -0.36, 0.36)
+	_air_freshener_pivot.rotation = Vector3(_af_ang_x, 0.0, _af_ang_z)
 
 
 func _build_brake_bounce_light() -> void:
@@ -3542,7 +3696,7 @@ func _build_brake_bounce_light() -> void:
 func _build_interior_door_latch() -> void:
 	if _door_pivot_l == null:
 		return
-	var latch_pos: Vector3 = car_spec.door_latch_local_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.098, 0.145, 0.24)
+	var latch_pos: Vector3 = car_spec.door_latch_local_pos if car_spec != null else Vector3(0.098, 0.165, 0.44)
 	var latch_root: Node3D = Node3D.new()
 	latch_root.name = "InteriorDoorLatchL"
 	latch_root.position = latch_pos
@@ -3597,7 +3751,7 @@ func _build_interior_door_latch() -> void:
 func _build_interior_door_latch_r() -> void:
 	if _door_pivot_r == null:
 		return
-	var l_pos: Vector3 = car_spec.door_latch_local_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.098, 0.145, 0.24)
+	var l_pos: Vector3 = car_spec.door_latch_local_pos if car_spec != null else Vector3(0.098, 0.165, 0.44)
 	var latch_pos: Vector3 = Vector3(-l_pos.x, l_pos.y, l_pos.z)
 	var latch_root: Node3D = Node3D.new()
 	latch_root.name = "InteriorDoorLatchR"
@@ -3746,9 +3900,9 @@ func _build_working_mirrors() -> void:
 		_add_mirror_unit(
 			"RearviewMirror",
 			rear_mount,
-			Vector3(0.0, -0.030, 0.032),
+			Vector3(0.0, -0.038, 0.0145),
 			Vector3.ZERO,
-			Vector2(0.156, 0.044),
+			Vector2(0.166, 0.044),
 			chassis,
 			rv_cam_pos,
 			Vector3(-3.0, 180.0, 0.0),
@@ -4048,11 +4202,13 @@ func _update_mirrors(delta: float) -> void:
 		_mirror_prime_remaining -= 1
 	else:
 		_mirror_slot_accum = 0.0
-		for offset: int in range(count):
-			var cand: int = (_mirror_rr_idx + offset) % count
-			if _is_mirror_in_cockpit_view(cand):
+		var sched_len: int = MIRROR_WEIGHTED_SCHEDULE.size()
+		for offset: int in range(sched_len):
+			var slot_i: int = (_mirror_rr_idx + offset) % sched_len
+			var cand: int = MIRROR_WEIGHTED_SCHEDULE[slot_i]
+			if cand < count and _is_mirror_in_cockpit_view(cand):
 				selected = cand
-				_mirror_rr_idx = (cand + 1) % count
+				_mirror_rr_idx = (slot_i + 1) % sched_len
 				break
 
 	if selected < 0:
@@ -4450,8 +4606,9 @@ func _build_performance_upgrade_nodes() -> void:
 	if chassis == null:
 		chassis = self
 
-	var eb_off: Vector3 = car_spec.engine_bay_offset if (car_spec != null and car_spec_id != "wagon") else Vector3.ZERO
-	var eb_scl: Vector3 = car_spec.engine_bay_scale if (car_spec != null and car_spec_id != "wagon") else Vector3.ONE
+	var eb_off: Vector3 = car_spec.engine_bay_offset if car_spec != null else Vector3.ZERO
+	var eb_scl: Vector3 = car_spec.engine_bay_scale if car_spec != null else Vector3.ONE
+	var ex_pos: Vector3 = car_spec.exhaust_slot_pos if car_spec != null else Vector3(0.44, -0.050, 2.28)
 
 	_turbo_manifold_node = MODEL_PART_TURBO.instantiate() as Node3D
 	_turbo_manifold_node.name = "InstalledTurboManifold"
@@ -4476,14 +4633,14 @@ func _build_performance_upgrade_nodes() -> void:
 
 	_sport_exhaust_node = MODEL_PART_EXHAUST.instantiate() as Node3D
 	_sport_exhaust_node.name = "InstalledSportExhaust"
-	_sport_exhaust_node.position = car_spec.exhaust_slot_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.44, -0.050, 2.28)
+	_sport_exhaust_node.position = ex_pos
 	_sport_exhaust_node.visible = false
 	chassis.add_child(_sport_exhaust_node)
 
 	_interact_exhaust_slot = InteractablePart.new()
 	_interact_exhaust_slot.name = "InteractExhaustSlot"
 	_interact_exhaust_slot.part_action = "install_exhaust"
-	_interact_exhaust_slot.position = Vector3(0.44, 0.14, 2.52)
+	_interact_exhaust_slot.position = ex_pos + Vector3(0.0, 0.14, 0.22)
 	_interact_exhaust_slot.collision_layer = 0
 	_interact_exhaust_slot.collision_mask = 0
 	_exhaust_slot_shape = CollisionShape3D.new()
@@ -4503,9 +4660,9 @@ func _build_performance_upgrade_nodes() -> void:
 	_engine_slot_beacon = MeshInstance3D.new()
 	_engine_slot_beacon.name = "EngineSlotBeacon"
 	var eng_bm: BoxMesh = BoxMesh.new()
-	eng_bm.size = Vector3(0.86, 0.24, 0.92)
+	eng_bm.size = Vector3(0.66, 0.22, 0.68)
 	_engine_slot_beacon.mesh = eng_bm
-	_engine_slot_beacon.position = Vector3(0.0, 0.54, -1.62)
+	_engine_slot_beacon.position = car_spec.engine_slot_pos if car_spec != null else Vector3(0.0, 0.50, -1.62)
 	_engine_slot_beacon.material_override = _slot_beacon_mat
 	_engine_slot_beacon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_engine_slot_beacon.visible = false
@@ -4516,7 +4673,7 @@ func _build_performance_upgrade_nodes() -> void:
 	var exh_bm: BoxMesh = BoxMesh.new()
 	exh_bm.size = Vector3(0.36, 0.22, 0.48)
 	_exhaust_slot_beacon.mesh = exh_bm
-	_exhaust_slot_beacon.position = Vector3(0.44, 0.10, 2.38)
+	_exhaust_slot_beacon.position = ex_pos + Vector3(0.0, 0.08, 0.08)
 	_exhaust_slot_beacon.material_override = _slot_beacon_mat
 	_exhaust_slot_beacon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_exhaust_slot_beacon.visible = false
@@ -4593,8 +4750,8 @@ func _build_driver_window_controls() -> void:
 	if _driver_window_glass != null:
 		_driver_window_base_pos = _driver_window_glass.position
 
-	# Retro 90s power-window rocker switch mounted flush on driver door armrest
-	var sw_pos: Vector3 = car_spec.window_switch_local_pos if (car_spec != null and car_spec_id != "wagon") else Vector3(0.112, 0.030, 0.34)
+	# Retro 90s power-window rocker switch mounted flush on driver door armrest (clear of dashboard)
+	var sw_pos: Vector3 = car_spec.window_switch_local_pos if car_spec != null else Vector3(0.112, 0.055, 0.55)
 	var switch_mount: Node3D = Node3D.new()
 	switch_mount.name = "DriverWindowSwitchMount"
 	switch_mount.position = sw_pos

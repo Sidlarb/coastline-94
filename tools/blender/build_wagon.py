@@ -672,10 +672,8 @@ def build_wagon_body(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
     mb.add_box((0.0, 0.30, 1.096), (0.026, 0.044, 0.022), "Mat_Dark")
     mb.add_strut((0.0, 0.30, 1.102), (0.0, 0.14, 1.24), 0.007, 0.007, "Mat_Chrome", bevel_width=0.0)
 
-    # Interior dark headliner + rearview mirror mount (for hanging pine air freshener!)
+    # Interior dark headliner (cohesive rearview mirror & air freshener are built in Godot)
     mb.add_box((0.0, -0.87, 1.022), (1.22, 2.44, 0.018), "Mat_Dark")
-    mb.add_box((0.0, 0.44, 1.010), (0.05, 0.05, 0.036), "Mat_Dark")
-    mb.add_box((0.0, 0.48, 0.960), (0.17, 0.036, 0.052), "Mat_Dark", bevel_width=0.005)
 
     # --- LOWERED RETRO 90s INTERIOR with genuine hollow recessed glovebox cavity (x=0.19..0.57, z=0.385..0.510, y=0.53..0.75) ---
     mb.add_box((-0.26, 0.70, 0.48), (0.90, 0.34, 0.22), "Mat_Dark", bevel_width=0.014)  # Left/center dash
@@ -909,43 +907,29 @@ def build_wagon_front_door(mats: dict[str, bpy.types.Material], side: float) -> 
     mb.add_strut(rel(side * 0.646, 0.37, 1.028), rel(side * 0.648, -0.135, 1.028), 0.038, 0.036, "Mat_Body", bevel_width=0.004)
     mb.add_strut(rel(side * 0.764, -0.135, 0.560), rel(side * 0.648, -0.135, 1.028), 0.036, 0.036, "Mat_Dark", bevel_width=0.003)
 
-    # Flush tinted front door window glass
+    # Flush tinted front door window glass (separate child mesh on both doors for roll-down animation)
     glass_pts = [
-        (-0.754 * (-side), -0.125, 0.575),
-        (-0.750 * (-side), 0.720, 0.575),
-        (-0.648 * (-side), 0.365, 1.012),
-        (-0.650 * (-side), -0.125, 1.012),
+        (side * 0.754, -0.125, 0.575),
+        (side * 0.750, 0.720, 0.575),
+        (side * 0.648, 0.365, 1.012),
+        (side * 0.650, -0.125, 1.012),
     ]
-    if side < 0:
-        door_obj = mb.finalize()
-        apply_smooth_polish(door_obj, angle_deg=38.0)
-        glass_origin_world = Vector((-0.752, 0.30, 0.568))
-        glass_mb = MeshBuilder("DriverWindowGlass", [mats["glass"]])
-        glass_mb.add_slab_4pt(
-            [
-                (x - glass_origin_world.x, y - glass_origin_world.y, z - glass_origin_world.z)
-                for (x, y, z) in glass_pts
-            ],
-            0.018,
-            "Mat_Glass",
-        )
-        glass_obj = glass_mb.finalize()
-        glass_obj.parent = door_obj
-        glass_obj.location = Vector(rel(glass_origin_world.x, glass_origin_world.y, glass_origin_world.z))
-        return door_obj
-
-    mb.add_slab_4pt(
+    door_obj = mb.finalize()
+    apply_smooth_polish(door_obj, angle_deg=38.0)
+    glass_name = "DriverWindowGlass" if side < 0 else "PassengerWindowGlass"
+    glass_origin_world = Vector((side * 0.752, 0.30, 0.568))
+    glass_mb = MeshBuilder(glass_name, [mats["glass"]])
+    glass_mb.add_slab_4pt(
         [
-            rel(side * 0.754, -0.125, 0.575),
-            rel(side * 0.750, 0.720, 0.575),
-            rel(side * 0.648, 0.365, 1.012),
-            rel(side * 0.650, -0.125, 1.012),
+            (x - glass_origin_world.x, y - glass_origin_world.y, z - glass_origin_world.z)
+            for (x, y, z) in glass_pts
         ],
         0.018,
         "Mat_Glass",
     )
-    door_obj = mb.finalize()
-    apply_smooth_polish(door_obj, angle_deg=38.0)
+    glass_obj = glass_mb.finalize()
+    glass_obj.parent = door_obj
+    glass_obj.location = Vector(rel(glass_origin_world.x, glass_origin_world.y, glass_origin_world.z))
     return door_obj
 
 
