@@ -428,6 +428,11 @@ func _apply_seated_pose(blend: float) -> void:
 		var lap_r: Vector3 = hip_origin + Vector3(0.11, 0.075, -0.28) * inv_sc
 		var pole_pl: Vector3 = hip_origin + Vector3(-0.30, 0.14, -0.06) * inv_sc
 		var pole_pr: Vector3 = hip_origin + Vector3(0.30, 0.14, -0.06) * inv_sc
+		if _window_arm_blend > 0.001:
+			var p_sill_h: Vector3 = hip_origin + Vector3(0.39, 0.265, -0.28) * inv_sc
+			var p_sill_e: Vector3 = hip_origin + Vector3(0.52, 0.260, -0.02) * inv_sc
+			lap_r = lap_r.lerp(p_sill_h, _window_arm_blend)
+			pole_pr = pole_pr.lerp(p_sill_e, _window_arm_blend)
 		if _handbrake_blend > 0.001:
 			var hb_l: Vector3 = hip_origin + Vector3(-0.34, 0.06, -0.24) * inv_sc
 			lap_l = lap_l.lerp(hb_l, _handbrake_blend)
@@ -436,12 +441,17 @@ func _apply_seated_pose(blend: float) -> void:
 		_solve_two_bone_arm(_seated_arm_r, _seated_forearm_r, sh_r, lap_r, pole_pr, ARM_L1, ARM_L2)
 		return
 
-	# Driver seat: bent elbows gripping steering wheel + optional window-sill rest / handbrake reach
-	var steer_dy: float = clampf(_target_steer * 0.055, -0.05, 0.05)
-	var grip_l: Vector3 = hip_origin + Vector3(-0.155, 0.265 + steer_dy, -0.40) * inv_sc
-	var grip_r: Vector3 = hip_origin + Vector3(0.155, 0.265 - steer_dy, -0.40) * inv_sc
-	var pole_l: Vector3 = hip_origin + Vector3(-0.34, 0.16, -0.10) * inv_sc
-	var pole_r: Vector3 = hip_origin + Vector3(0.34, 0.16, -0.10) * inv_sc
+	# Driver seat: full 1:1 steering rim rotation (matches SteeringWheelPivot _target_steer * 2.4)
+	var wheel_rz: float = _target_steer * 2.4
+	var rim_r: float = 0.155
+	var cos_w: float = cos(wheel_rz)
+	var sin_w: float = sin(wheel_rz)
+	var w_center: Vector3 = hip_origin + Vector3(0.0, 0.255, -0.40) * inv_sc
+	var grip_l: Vector3 = w_center + Vector3(-rim_r * cos_w, -rim_r * sin_w + 0.015, 0.0) * inv_sc
+	var grip_r: Vector3 = w_center + Vector3(rim_r * cos_w, rim_r * sin_w + 0.015, 0.0) * inv_sc
+	var lock_b: float = absf(sin_w)
+	var pole_l: Vector3 = hip_origin + Vector3(-0.34 - lock_b * 0.08, 0.12 + lock_b * 0.06, -0.14) * inv_sc
+	var pole_r: Vector3 = hip_origin + Vector3(0.34 + lock_b * 0.08, 0.12 + lock_b * 0.06, -0.14) * inv_sc
 
 	if _window_arm_blend > 0.001:
 		var sill_h: Vector3 = hip_origin + Vector3(-0.37, 0.30, -0.31) * inv_sc

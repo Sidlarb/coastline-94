@@ -83,4 +83,13 @@ func get_highlight_meshes() -> Array[MeshInstance3D]:
 					var mesh_sw: MeshInstance3D = child_sw as MeshInstance3D
 					if mesh_sw != null:
 						result.append(mesh_sw)
+	elif part_action == "passenger_window_switch":
+		var pr_sw: Node = get_parent()
+		if pr_sw != null:
+			var mount_r: Node = pr_sw.find_child("PassengerWindowSwitchMount", true, false)
+			if mount_r != null:
+				for child_swr: Node in mount_r.find_children("*", "MeshInstance3D", true, false):
+					var mesh_swr: MeshInstance3D = child_swr as MeshInstance3D
+					if mesh_swr != null:
+						result.append(mesh_swr)
 	return result

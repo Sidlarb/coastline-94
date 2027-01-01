@@ -43,6 +43,8 @@ var _target_trunk: bool = false
 var _target_steam: bool = false
 var _target_horn: bool = false
 var _target_window_open: float = 0.0
+var _target_pass_window_open: float = 0.0
+var _smoothed_pass_window_open: float = 0.0
 var _smoothed_window_open: float = 0.0
 var _window_drop_y: float = 0.40
 var _driver_occupant_id: int = 0
@@ -70,6 +72,8 @@ var _door_l_pivot: Node3D = null
 var _door_r_pivot: Node3D = null
 var _driver_window_glass: Node3D = null
 var _driver_window_base_pos: Vector3 = Vector3.ZERO
+var _passenger_window_glass: Node3D = null
+var _pass_window_base_pos: Vector3 = Vector3.ZERO
 var _steering_wheel: Node3D = null
 var _engine_bay_model: Node3D = null
 var _hood_prop_rod: Node3D = null
@@ -216,6 +220,7 @@ func apply_snapshot(state: Dictionary, now_sec: float) -> void:
 	_target_steam = bool(state.get("overheat_steam", false))
 	_target_horn = bool(state.get("horn", false))
 	_target_window_open = clampf(float(state.get("driver_window_open", _target_window_open)), 0.0, 1.0)
+	_target_pass_window_open = clampf(float(state.get("passenger_window_open", _target_pass_window_open)), 0.0, 1.0)
 	set_nametag_visible(not bool(state.get("on_foot", false)))
 
 	var incoming_spec: String = str(state.get("spec_id", "wagon"))
@@ -400,6 +405,11 @@ func _animate_hinges_and_wheels(delta: float) -> void:
 		_driver_window_glass.scale.y = lerpf(1.0, 0.01, _smoothed_window_open)
 		_driver_window_glass.position.y = _driver_window_base_pos.y - _smoothed_window_open * 0.018
 		_driver_window_glass.visible = _smoothed_window_open < 0.995
+	_smoothed_pass_window_open = lerpf(_smoothed_pass_window_open, _target_pass_window_open, clampf(delta * 7.5, 0.0, 1.0))
+	if _passenger_window_glass != null:
+		_passenger_window_glass.scale.y = lerpf(1.0, 0.01, _smoothed_pass_window_open)
+		_passenger_window_glass.position.y = _pass_window_base_pos.y - _smoothed_pass_window_open * 0.018
+		_passenger_window_glass.visible = _smoothed_pass_window_open < 0.995
 
 	if _hood_prop_rod != null and _hood_pivot != null:
 		var hood_open_t: float = clampf(_hood_pivot.rotation.x / 1.08, 0.0, 1.0)
@@ -534,6 +544,7 @@ func _rebuild_visuals(spec_id: String) -> void:
 	_door_l_pivot = null
 	_door_r_pivot = null
 	_driver_window_glass = null
+	_passenger_window_glass = null
 	_steering_wheel = null
 	_engine_bay_model = null
 	_hood_prop_rod = null
@@ -608,6 +619,9 @@ func _rebuild_visuals(spec_id: String) -> void:
 	_door_r_pivot.position = spec.get("door_r_pivot_pos") as Vector3
 	_visual_root.add_child(_door_r_pivot)
 	_spawn_model(_door_r_pivot, str(spec.get("door_fr_model_path")), "DoorFRModel")
+	_passenger_window_glass = _door_r_pivot.find_child("PassengerWindowGlass", true, false) as Node3D
+	if _passenger_window_glass != null:
+		_pass_window_base_pos = _passenger_window_glass.position
 	_build_door_mirror_glass(_door_r_pivot, spec.get("mirror_r_pos") as Vector3, spec.get("mirror_r_rot_deg") as Vector3)
 
 	_build_remote_interactables(spec)
@@ -876,6 +890,8 @@ func get_part_prompt(action: String) -> String:
 			return "[E] Close %s's Trunk" % display_name if _target_trunk else "[E] Open %s's Trunk" % display_name
 		"driver_window_switch":
 			return "[E] Close %s's Driver Window" % display_name if _target_window_open > 0.5 else "[E] Roll Down %s's Driver Window" % display_name
+		"passenger_window_switch":
+			return "[E] Close %s's Passenger Window" % display_name if _target_pass_window_open > 0.5 else "[E] Roll Down %s's Passenger Window" % display_name
 		"enter_driver_seat":
 			return "[E] Drive %s's %s" % [display_name, car_label]
 		"enter_passenger_seat":
@@ -1094,6 +1110,8 @@ func _make_remote_area(parent: Node3D, node_name: String, action: String, pos: V
 func _build_remote_interactables(spec: Resource) -> void:
 	_make_remote_area(_door_l_pivot, "RemoteDoorLArea", "toggle_door_l", Vector3(0.0, 0.04, 0.45), Vector3(0.18, 0.50, 0.86))
 	_make_remote_area(_door_l_pivot, "RemoteWindowSwitchArea", "driver_window_switch", spec.get("window_switch_local_pos") as Vector3, Vector3(0.12, 0.12, 0.14))
+	var psw_l: Vector3 = spec.get("window_switch_local_pos") as Vector3
+	_make_remote_area(_door_r_pivot, "RemotePassWindowSwitchArea", "passenger_window_switch", Vector3(-psw_l.x, psw_l.y, psw_l.z), Vector3(0.12, 0.12, 0.14))
 	_make_remote_area(_door_r_pivot, "RemoteDoorRArea", "toggle_door_r", Vector3(0.0, 0.04, 0.45), Vector3(0.18, 0.50, 0.86))
 	_make_remote_area(_hood_pivot, "RemoteHoodArea", "toggle_hood", spec.get("hood_interact_offset") as Vector3, spec.get("hood_col_size") as Vector3)
 	_make_remote_area(_trunk_pivot, "RemoteTrunkArea", "toggle_trunk", spec.get("trunk_interact_offset") as Vector3, Vector3(1.36, 0.58, 0.36))

@@ -118,13 +118,15 @@ static func encode_state(d: Dictionary) -> PackedByteArray:
 	buf.put_u16(seq)
 
 	var win_open: float = clampf(float(d.get("driver_window_open", 0.0)), 0.0, 1.0)
+	var pass_win_open: float = clampf(float(d.get("passenger_window_open", 0.0)), 0.0, 1.0)
 	var seated_owner_id: int = int(d.get("seated_owner_id", 0))
 	var seat_index: int = clampi(int(d.get("seat_index", 0)), 0, 2)
 	var head_yaw: float = clampf(_safe_float(float(d.get("head_yaw", 0.0))), -HEAD_YAW_MAX_RAD, HEAD_YAW_MAX_RAD)
+	var packed_seat_pass: int = (seat_index & 0x03) | (clampi(int(round(pass_win_open * 15.0)), 0, 15) << 4)
 
 	buf.put_u8(clampi(int(round(win_open * 255.0)), 0, 255))
 	buf.put_32(seated_owner_id)
-	buf.put_u8(seat_index)
+	buf.put_u8(packed_seat_pass)
 	buf.put_8(clampi(int(round((head_yaw / HEAD_YAW_MAX_RAD) * 127.0)), -127, 127))
 
 	if on_foot:
@@ -170,6 +172,7 @@ static func decode_state(bytes: PackedByteArray) -> Dictionary:
 	var seq: int = buf.get_u16()
 
 	var win_open: float = 0.0
+	var pass_win_open: float = 0.0
 	var seated_owner_id: int = 0
 	var seat_index: int = 0
 	var head_yaw: float = 0.0
@@ -177,7 +180,9 @@ static func decode_state(bytes: PackedByteArray) -> Dictionary:
 	if has_ext:
 		win_open = float(buf.get_u8()) / 255.0
 		seated_owner_id = buf.get_32()
-		seat_index = clampi(buf.get_u8(), 0, 2)
+		var raw_seat_pass: int = buf.get_u8()
+		seat_index = clampi(raw_seat_pass & 0x03, 0, 2)
+		pass_win_open = float((raw_seat_pass >> 4) & 0x0F) / 15.0
 		head_yaw = (float(buf.get_8()) / 127.0) * HEAD_YAW_MAX_RAD
 
 	var on_foot: bool = (flags & FLAG_ON_FOOT) != 0
@@ -206,6 +211,7 @@ static func decode_state(bytes: PackedByteArray) -> Dictionary:
 		"paint_color": Color(pr, pg, pb),
 		"seq": seq,
 		"driver_window_open": win_open,
+		"passenger_window_open": pass_win_open,
 		"seated_owner_id": seated_owner_id,
 		"seat_index": seat_index,
 		"head_yaw": head_yaw,

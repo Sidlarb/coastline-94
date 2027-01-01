@@ -1397,6 +1397,7 @@ func _build_local_state_dict() -> Dictionary:
 	var hood: bool = false
 	var trunk: bool = false
 	var driver_window_open: float = 0.0
+	var passenger_window_open: float = 0.0
 	var window_arm: bool = false
 	var handbrake_anim: bool = false
 	var seated_owner_id: int = 0
@@ -1420,6 +1421,7 @@ func _build_local_state_dict() -> Dictionary:
 		hood = bool(car.get("is_hood_open"))
 		trunk = bool(car.get("is_trunk_open"))
 		driver_window_open = float(car.get("driver_window_open"))
+		passenger_window_open = float(car.get("passenger_window_open"))
 		window_arm = bool(car.get("window_arm_resting"))
 		handbrake_anim = float(car.get("handbrake_anim_timer")) > 0.0
 		spec_id = str(car.get("car_spec_id"))
@@ -1440,6 +1442,7 @@ func _build_local_state_dict() -> Dictionary:
 			on_foot = false
 			seated_owner_id = my_id
 			seat_index = 2
+			window_arm = bool(car.get("passenger_window_arm_resting"))
 			head_yaw = float(car.call("get_cockpit_look_yaw")) if car.has_method("get_cockpit_look_yaw") else 0.0
 		var paint_mats_var: Variant = car.get("_body_paint_mats")
 		if paint_mats_var is Array and not (paint_mats_var as Array).is_empty():
@@ -1479,6 +1482,7 @@ func _build_local_state_dict() -> Dictionary:
 		"hood": hood,
 		"trunk": trunk,
 		"driver_window_open": driver_window_open,
+		"passenger_window_open": passenger_window_open,
 		"window_arm": window_arm,
 		"handbrake_anim": handbrake_anim,
 		"seated_owner_id": seated_owner_id,

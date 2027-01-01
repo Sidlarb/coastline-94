@@ -42,6 +42,7 @@ var _arm_l_rest_pos: Vector3 = Vector3.ZERO
 var _arm_r_rest_pos: Vector3 = Vector3.ZERO
 var _smoothed_steer: float = 0.0
 var _window_arm_blend: float = 0.0
+var _pass_window_arm_blend: float = 0.0
 var _vice_blend_l: float = 0.0
 var _vice_blend_r: float = 0.0
 var _last_vice_l_veh: Vector3 = Vector3.ZERO
@@ -156,6 +157,7 @@ func _process(delta: float) -> void:
 	if is_instance_valid(_driver_root):
 		_driver_root.visible = false
 	_window_arm_blend = 0.0
+	_pass_window_arm_blend = 0.0
 	_vice_blend_l = 0.0
 	_vice_blend_r = 0.0
 	if is_instance_valid(player):
@@ -405,19 +407,19 @@ func _bind_vehicle_limbs(node: Node) -> void:
 			_arm_r_rest_pos = n3.position
 		elif nm.begins_with("ShinL"):
 			_drv_shin_l = n3
-			n3.rotation = Vector3(-1.42, 0.0, 0.0)
+			n3.rotation = Vector3(-0.98, 0.0, 0.0)
 			n3.scale = Vector3.ONE
 		elif nm.begins_with("ShinR"):
 			_drv_shin_r = n3
-			n3.rotation = Vector3(-1.42, 0.0, 0.0)
+			n3.rotation = Vector3(-0.98, 0.0, 0.0)
 			n3.scale = Vector3.ONE
 		elif nm.begins_with("LegL"):
 			_drv_leg_l = n3
-			n3.rotation = Vector3(1.60, 0.0, 0.06)
+			n3.rotation = Vector3(1.64, 0.0, 0.06)
 			n3.scale = Vector3.ONE
 		elif nm.begins_with("LegR"):
 			_drv_leg_r = n3
-			n3.rotation = Vector3(1.60, 0.0, -0.06)
+			n3.rotation = Vector3(1.64, -0.12, -0.05)
 			n3.scale = Vector3.ONE
 	for child: Node in node.get_children():
 		_bind_vehicle_limbs(child)
@@ -437,16 +439,31 @@ func _update_vehicle_body(veh: Node3D, seat_idx: int, delta: float) -> void:
 		_drv_torso.rotation.x = 0.14
 	if is_instance_valid(_drv_leg_l):
 		_drv_leg_l.visible = true
-		_drv_leg_l.rotation = Vector3(1.60, 0.0, 0.06)
+		_drv_leg_l.rotation = Vector3(1.64, 0.0, 0.06)
 		_drv_leg_l.scale = Vector3.ONE
 	if is_instance_valid(_drv_shin_l):
-		_drv_shin_l.rotation = Vector3(-1.42, 0.0, 0.0)
+		_drv_shin_l.rotation = Vector3(-0.98, 0.0, 0.0)
 	if is_instance_valid(_drv_leg_r):
 		_drv_leg_r.visible = true
-		_drv_leg_r.rotation = Vector3(1.60, 0.0, -0.06)
-		_drv_leg_r.scale = Vector3.ONE
-	if is_instance_valid(_drv_shin_r):
-		_drv_shin_r.rotation = Vector3(-1.42, 0.0, 0.0)
+		if seat_idx == 2:
+			_drv_leg_r.rotation = Vector3(1.64, 0.0, -0.06)
+			_drv_leg_r.scale = Vector3.ONE
+			if is_instance_valid(_drv_shin_r):
+				_drv_shin_r.rotation = Vector3(-0.98, 0.0, 0.0)
+		else:
+			var brk_val: float = 0.0
+			var gas_val: float = 0.0
+			if seat_idx == 1 and _attached_spec_id != "remote":
+				var gv: Variant = veh.get("pedal_gas_amount")
+				var bv: Variant = veh.get("pedal_brake_amount")
+				gas_val = float(gv) if (gv is float or gv is int) else 0.0
+				brk_val = float(bv) if (bv is float or bv is int) else 0.0
+			_drv_leg_r.rotation = Vector3(1.64, -0.12 + brk_val * 0.24, -0.05 + brk_val * 0.05)
+			_drv_leg_r.scale = Vector3.ONE
+			if is_instance_valid(_drv_shin_r):
+				_drv_shin_r.rotation = Vector3(-0.94 + maxf(gas_val, brk_val) * 0.12, 0.0, 0.0)
+	elif is_instance_valid(_drv_shin_r):
+		_drv_shin_r.rotation = Vector3(-0.98, 0.0, 0.0)
 
 	var steer_raw: Variant = veh.get("_steer_angle")
 	if steer_raw == null:
@@ -457,9 +474,11 @@ func _update_vehicle_body(veh: Node3D, seat_idx: int, delta: float) -> void:
 	if is_instance_valid(_drv_head):
 		_drv_head.rotation.y = lerpf(_drv_head.rotation.y, clampf(_smoothed_steer * 0.55, -0.32, 0.32), clampf(delta * 7.0, 0.0, 1.0))
 
-	# Smoothly blend window-sill arm rest
+	# Smoothly blend window-sill arm rest (driver left / passenger right)
 	var want_win_arm: bool = (seat_idx == 1) and (_attached_spec_id != "remote") and bool(veh.get("window_arm_resting"))
 	_window_arm_blend = move_toward(_window_arm_blend, 1.0 if want_win_arm else 0.0, delta * 4.2)
+	var want_pass_arm: bool = (seat_idx == 2) and (_attached_spec_id != "remote") and bool(veh.get("passenger_window_arm_resting"))
+	_pass_window_arm_blend = move_toward(_pass_window_arm_blend, 1.0 if want_pass_arm else 0.0, delta * 4.2)
 
 	# Compute smooth handbrake reach envelope (0..1)
 	var hb_timer: float = float(veh.get("handbrake_anim_timer")) if (_attached_spec_id != "remote" and veh.get("handbrake_anim_timer") != null) else 0.0
@@ -492,11 +511,25 @@ func _update_vehicle_body(veh: Node3D, seat_idx: int, delta: float) -> void:
 	var hip_v: Vector3 = _driver_root.position
 
 	if seat_idx == 2:
-		# Passenger seat: relaxed bent arms resting naturally on lap/thighs (or holding vice prop / pulling handbrake)
+		# Passenger seat: relaxed bent arms resting naturally on lap/thighs (or open right window sill / vice / handbrake)
 		var lap_l_v: Vector3 = hip_v + Vector3(-0.11, 0.075, -0.28)
 		var lap_r_v: Vector3 = hip_v + Vector3(0.11, 0.075, -0.28)
 		var pole_pl_v: Vector3 = hip_v + Vector3(-0.30, 0.14, -0.06)
 		var pole_pr_v: Vector3 = hip_v + Vector3(0.30, 0.14, -0.06)
+		if _pass_window_arm_blend > 0.001:
+			var p_sill_h: Vector3 = Vector3(0.75, 0.580, -0.20)
+			var p_sill_e: Vector3 = Vector3(0.88, 0.575, 0.06)
+			if spec != null:
+				var psh_var: Variant = spec.get("window_sill_hand_l_pos")
+				var pse_var: Variant = spec.get("window_sill_elbow_l_pos")
+				if psh_var is Vector3:
+					var lh: Vector3 = psh_var as Vector3
+					p_sill_h = Vector3(-lh.x, lh.y, lh.z)
+				if pse_var is Vector3:
+					var le: Vector3 = pse_var as Vector3
+					p_sill_e = Vector3(-le.x, le.y, le.z)
+			lap_r_v = lap_r_v.lerp(p_sill_h, _pass_window_arm_blend)
+			pole_pr_v = pole_pr_v.lerp(p_sill_e, _pass_window_arm_blend)
 		if _vice_blend_l > 0.001:
 			lap_l_v = lap_l_v.lerp(_last_vice_l_veh, _vice_blend_l)
 			pole_pl_v = pole_pl_v.lerp(hip_v + Vector3(-0.32, 0.04, -0.10), _vice_blend_l)
@@ -511,21 +544,19 @@ func _update_vehicle_body(veh: Node3D, seat_idx: int, delta: float) -> void:
 		_solve_arm_from_vehicle(veh, _drv_arm_r, _drv_forearm_r, sh_r, lap_r_v, pole_pr_v)
 		return
 
-	# Driver seat: natural two-segment bent arms to steering wheel rim (9 & 3)
+	# Driver seat: full 1:1 steering rim tracking (all the way to full lock, zero clamp!)
 	var wheel: Node3D = veh.find_child("SteeringWheelPivot", true, false) as Node3D
 	var grip_l_v: Vector3 = hip_v + Vector3(-0.16, 0.26, -0.40)
 	var grip_r_v: Vector3 = hip_v + Vector3(0.16, 0.26, -0.40)
+	var lock_bias: float = 0.0
 	if wheel != null:
 		var wheel_local_xform: Transform3D = veh.global_transform.affine_inverse() * wheel.global_transform
-		var wheel_pos: Vector3 = wheel_local_xform.origin
-		var wheel_eul: Vector3 = wheel_local_xform.basis.get_euler()
-		var clamped_z: float = clampf(wheel.rotation.z, -0.48, 0.48)
-		var wheel_basis: Basis = Basis.from_euler(Vector3(wheel_eul.x, wheel_eul.y, clamped_z))
-		grip_l_v = wheel_pos + wheel_basis * Vector3(-0.155, 0.015, 0.015)
-		grip_r_v = wheel_pos + wheel_basis * Vector3(0.155, 0.015, 0.015)
+		grip_l_v = wheel_local_xform * Vector3(-0.155, 0.015, 0.015)
+		grip_r_v = wheel_local_xform * Vector3(0.155, 0.015, 0.015)
+		lock_bias = absf(sin(wheel.rotation.z))
 
-	var pole_l_v: Vector3 = hip_v + Vector3(-0.30, 0.06, -0.18)
-	var pole_r_v: Vector3 = hip_v + Vector3(0.30, 0.06, -0.18)
+	var pole_l_v: Vector3 = hip_v + Vector3(-0.30 - lock_bias * 0.08, 0.06 + lock_bias * 0.06, -0.18)
+	var pole_r_v: Vector3 = hip_v + Vector3(0.30 + lock_bias * 0.08, 0.06 + lock_bias * 0.06, -0.18)
 
 	# Window-sill casual left-arm rest (right arm continues steering one-handed)
 	if _window_arm_blend > 0.001:
@@ -604,9 +635,18 @@ func _solve_two_bone_arm(arm: Node3D, forearm: Node3D, sh_p: Vector3, target_p: 
 	if raw_d < 0.001:
 		return
 	var fwd_dir: Vector3 = to_t / raw_d
-	var d: float = clampf(raw_d, 0.08, (l1 + l2) * 0.992)
+	var max_reach: float = (l1 + l2) * 0.992
+	var eff_sh: Vector3 = sh_p
+	var d: float = raw_d
+	if raw_d > max_reach:
+		# Subtle natural shoulder protraction so hands stay 1:1 glued to steering rim at full lock
+		var pull: float = minf(raw_d - max_reach, 0.20)
+		eff_sh = sh_p + fwd_dir * pull
+		d = clampf((target_p - eff_sh).length(), 0.08, max_reach)
+	else:
+		d = clampf(raw_d, 0.08, max_reach)
 
-	var pole_vec: Vector3 = pole_p - sh_p
+	var pole_vec: Vector3 = pole_p - eff_sh
 	var bend_dir: Vector3 = pole_vec - fwd_dir * pole_vec.dot(fwd_dir)
 	if bend_dir.length_squared() < 0.0001:
 		bend_dir = Vector3.DOWN - fwd_dir * Vector3.DOWN.dot(fwd_dir)
@@ -617,7 +657,7 @@ func _solve_two_bone_arm(arm: Node3D, forearm: Node3D, sh_p: Vector3, target_p: 
 	var cos_a: float = clampf((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d), -1.0, 1.0)
 	var sin_a: float = sqrt(maxf(0.0, 1.0 - cos_a * cos_a))
 	var upper_dir: Vector3 = (fwd_dir * cos_a + bend_dir * sin_a).normalized()
-	var elbow_p: Vector3 = sh_p + upper_dir * l1
+	var elbow_p: Vector3 = eff_sh + upper_dir * l1
 
 	var u_y: Vector3 = -upper_dir
 	var u_x: Vector3 = bend_dir.cross(u_y)
@@ -625,11 +665,11 @@ func _solve_two_bone_arm(arm: Node3D, forearm: Node3D, sh_p: Vector3, target_p: 
 		u_x = Vector3.RIGHT
 	u_x = u_x.normalized()
 	var u_z: Vector3 = u_x.cross(u_y).normalized()
-	arm.position = sh_p
+	arm.position = eff_sh
 	arm.basis = Basis(u_x, u_y, u_z)
 
 	if is_instance_valid(forearm):
-		var clamped_target: Vector3 = sh_p + fwd_dir * d
+		var clamped_target: Vector3 = eff_sh + fwd_dir * d
 		var fore_dir: Vector3 = (clamped_target - elbow_p).normalized()
 		var f_y_p: Vector3 = -fore_dir
 		var f_z_p: Vector3 = u_x.cross(f_y_p)
