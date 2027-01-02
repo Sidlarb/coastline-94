@@ -43,6 +43,7 @@ var _arm_r_rest_pos: Vector3 = Vector3.ZERO
 var _smoothed_steer: float = 0.0
 var _window_arm_blend: float = 0.0
 var _pass_window_arm_blend: float = 0.0
+var _handbrake_hold_blend: float = 0.0
 var _vice_blend_l: float = 0.0
 var _vice_blend_r: float = 0.0
 var _last_vice_l_veh: Vector3 = Vector3.ZERO
@@ -158,6 +159,7 @@ func _process(delta: float) -> void:
 		_driver_root.visible = false
 	_window_arm_blend = 0.0
 	_pass_window_arm_blend = 0.0
+	_handbrake_hold_blend = 0.0
 	_vice_blend_l = 0.0
 	_vice_blend_r = 0.0
 	if is_instance_valid(player):
@@ -344,6 +346,7 @@ func _clear_vehicle_node() -> void:
 	_drv_shin_r = null
 	_arm_l_rest_pos = Vector3.ZERO
 	_arm_r_rest_pos = Vector3.ZERO
+	_handbrake_hold_blend = 0.0
 	_attached_vehicle = null
 	_attached_spec_id = ""
 	_attached_seat_idx = 1
@@ -481,24 +484,28 @@ func _update_vehicle_body(veh: Node3D, seat_idx: int, delta: float) -> void:
 	if is_instance_valid(_drv_head):
 		_drv_head.rotation.y = lerpf(_drv_head.rotation.y, clampf(_smoothed_steer * 0.55, -0.32, 0.32), clampf(delta * 7.0, 0.0, 1.0))
 
-	# Smoothly blend window-sill arm rest (driver left / passenger right)
-	var want_win_arm: bool = (seat_idx == 1) and (_attached_spec_id != "remote") and bool(veh.get("window_arm_resting"))
-	_window_arm_blend = move_toward(_window_arm_blend, 1.0 if want_win_arm else 0.0, delta * 4.2)
-	var want_pass_arm: bool = (seat_idx == 2) and (_attached_spec_id != "remote") and bool(veh.get("passenger_window_arm_resting"))
-	_pass_window_arm_blend = move_toward(_pass_window_arm_blend, 1.0 if want_pass_arm else 0.0, delta * 4.2)
-
-	# Compute smooth handbrake reach envelope (0..1)
+	# Compute smooth handbrake reach envelope (0..1): click toggle pulse + continuous keyboard hold
 	var hb_timer: float = float(veh.get("handbrake_anim_timer")) if (_attached_spec_id != "remote" and veh.get("handbrake_anim_timer") != null) else 0.0
 	var hb_seat: int = int(veh.get("handbrake_anim_seat")) if (_attached_spec_id != "remote" and veh.get("handbrake_anim_seat") != null) else 0
-	var hb_blend: float = 0.0
+	var click_hb_blend: float = 0.0
 	if hb_timer > 0.0 and hb_seat == seat_idx:
 		var t_norm: float = clampf(1.0 - (hb_timer / 0.68), 0.0, 1.0)
 		if t_norm < 0.24:
-			hb_blend = smoothstep(0.0, 0.24, t_norm)
+			click_hb_blend = smoothstep(0.0, 0.24, t_norm)
 		elif t_norm < 0.66:
-			hb_blend = 1.0
+			click_hb_blend = 1.0
 		else:
-			hb_blend = 1.0 - smoothstep(0.66, 1.0, t_norm)
+			click_hb_blend = 1.0 - smoothstep(0.66, 1.0, t_norm)
+	var hb_key_held: bool = (seat_idx == 1) and (_attached_spec_id != "remote") and bool(veh.get("handbrake_key_held"))
+	_handbrake_hold_blend = move_toward(_handbrake_hold_blend, 1.0 if hb_key_held else 0.0, delta * (8.5 if hb_key_held else 6.5))
+	var hb_blend: float = maxf(click_hb_blend, _handbrake_hold_blend if seat_idx == 1 else 0.0)
+
+	# Smoothly blend window-sill arm rest (fast retract when driver operates handbrake so wheel never steers hands-free)
+	var want_win_arm: bool = (seat_idx == 1) and (_attached_spec_id != "remote") and bool(veh.get("window_arm_resting")) and (not hb_key_held) and not (hb_timer > 0.0 and hb_seat == 1)
+	var win_rate: float = 12.0 if ((not want_win_arm) and (hb_blend > 0.01 or hb_key_held)) else 4.2
+	_window_arm_blend = move_toward(_window_arm_blend, 1.0 if want_win_arm else 0.0, delta * win_rate)
+	var want_pass_arm: bool = (seat_idx == 2) and (_attached_spec_id != "remote") and bool(veh.get("passenger_window_arm_resting"))
+	_pass_window_arm_blend = move_toward(_pass_window_arm_blend, 1.0 if want_pass_arm else 0.0, delta * 4.2)
 
 	# Compute active vice prop targets (cigarette/bottle on right hand, coffee mug on left hand)
 	var vice_l: Dictionary = _get_vice_prop_target_veh(veh, false)

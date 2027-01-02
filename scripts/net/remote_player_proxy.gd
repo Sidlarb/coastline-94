@@ -535,8 +535,10 @@ func _process(delta: float) -> void:
 			_attached_seat_index = 0
 			visible = false
 			return
-		_window_arm_blend = move_toward(_window_arm_blend, 1.0 if _target_window_arm else 0.0, delta * 4.5)
-		_handbrake_blend = move_toward(_handbrake_blend, 1.0 if _target_handbrake_anim else 0.0, delta * 6.0)
+		var want_win_arm: bool = _target_window_arm and not (_attached_seat_index == 1 and _target_handbrake_anim)
+		var win_rate: float = 11.0 if (_attached_seat_index == 1 and _target_handbrake_anim) else 4.5
+		_window_arm_blend = move_toward(_window_arm_blend, 1.0 if want_win_arm else 0.0, delta * win_rate)
+		_handbrake_blend = move_toward(_handbrake_blend, 1.0 if _target_handbrake_anim else 0.0, delta * 6.5)
 		_sync_seated_transform(clampf(delta * 14.0, 0.0, 1.0))
 		return
 	if not _has_snapshot:

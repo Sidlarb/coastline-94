@@ -1423,7 +1423,9 @@ func _build_local_state_dict() -> Dictionary:
 		driver_window_open = float(car.get("driver_window_open"))
 		passenger_window_open = float(car.get("passenger_window_open"))
 		window_arm = bool(car.get("window_arm_resting"))
-		handbrake_anim = float(car.get("handbrake_anim_timer")) > 0.0
+		handbrake_anim = (float(car.get("handbrake_anim_timer")) > 0.0) or bool(car.get("handbrake_key_held"))
+		if bool(car.get("is_occupied")) and handbrake_anim:
+			window_arm = false
 		spec_id = str(car.get("car_spec_id"))
 		var temp_c: float = float(car.get("engine_temp"))
 		overheat_steam = bool(car.get("engine_overheat_stalled")) or temp_c >= 105.0
@@ -1464,6 +1466,9 @@ func _build_local_state_dict() -> Dictionary:
 			on_foot = false
 			seated_owner_id = int(player.get("remote_vehicle_owner_id"))
 			seat_index = int(player.get("remote_vehicle_seat_index"))
+			if seat_index == 1 and Input.is_action_pressed("jump_handbrake"):
+				handbrake_anim = true
+				window_arm = false
 			head_yaw = float(player.call("get_remote_seat_look_yaw")) if player.has_method("get_remote_seat_look_yaw") else 0.0
 	var rv: Node = get_tree().get_first_node_in_group("road_vices")
 	if rv != null:

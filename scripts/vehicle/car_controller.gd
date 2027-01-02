@@ -207,6 +207,7 @@ var driver_window_open: float = 0.0
 var window_arm_resting: bool = false
 var handbrake_anim_timer: float = 0.0
 var handbrake_anim_seat: int = 0
+var handbrake_key_held: bool = false
 var _driver_window_glass: Node3D = null
 var _driver_window_base_pos: Vector3 = Vector3.ZERO
 var _window_switch_area: InteractablePart = null
@@ -676,8 +677,20 @@ func _process(delta: float) -> void:
 		for gch: Node in _glovebox_anchor.get_children():
 			if gch is RigidBody3D:
 				(gch as RigidBody3D).collision_layer = 16 if is_glovebox_open else 0
+	var want_hb_key: bool = false
+	if is_occupied and not GameState.is_map_editor_active:
+		want_hb_key = Input.is_action_pressed("jump_handbrake")
+	elif remote_driver_peer_id > 0:
+		want_hb_key = bool(_remote_drive_input.get("handbrake", false))
+	if want_hb_key != handbrake_key_held:
+		handbrake_key_held = want_hb_key
+		if is_occupied and not parking_brake_engaged:
+			AudioManager.play_sfx("handbrake_pull" if handbrake_key_held else "handbrake_release", -8.0, 1.05)
+	if handbrake_key_held and window_arm_resting:
+		window_arm_resting = false
 	if _handbrake_pivot != null:
-		_handbrake_pivot.rotation.x = lerpf(_handbrake_pivot.rotation.x, 0.62 if parking_brake_engaged else 0.0, clampf(delta * 12.0, 0.0, 1.0))
+		var lever_raised: bool = parking_brake_engaged or handbrake_key_held
+		_handbrake_pivot.rotation.x = lerpf(_handbrake_pivot.rotation.x, 0.62 if lever_raised else 0.0, clampf(delta * 14.0, 0.0, 1.0))
 	if handbrake_anim_timer > 0.0:
 		handbrake_anim_timer = maxf(0.0, handbrake_anim_timer - delta)
 		if handbrake_anim_timer <= 0.0:
@@ -939,7 +952,7 @@ func _physics_process(delta: float) -> void:
 		raw_fwd_in = fwd_in
 		raw_back_in = back_in
 		steer_input = Input.get_action_strength("move_left") - Input.get_action_strength("move_right")
-		handbrake_on = parking_brake_engaged or Input.is_action_pressed("jump_handbrake")
+		handbrake_on = parking_brake_engaged or handbrake_key_held or Input.is_action_pressed("jump_handbrake")
 		if parking_brake_engaged and absf(Input.get_action_strength("move_forward") - Input.get_action_strength("move_backward")) > 0.25 and _pbrake_warn_cd <= 0.0:
 			GameState.show_toast("Handbrake is ON! Look at the center console lever and [Left Click] to release.")
 			_pbrake_warn_cd = 3.2
@@ -1932,7 +1945,8 @@ func interact_part(action: String, player: Node3D) -> void:
 		"toggle_handbrake":
 			toggle_parking_brake()
 		"toggle_window_arm":
-			if is_occupied and (not is_door_l_open) and driver_window_open >= 0.70:
+			var hb_busy: bool = handbrake_key_held or (handbrake_anim_timer > 0.0 and handbrake_anim_seat == 1)
+			if is_occupied and (not is_door_l_open) and driver_window_open >= 0.70 and (not hb_busy):
 				window_arm_resting = not window_arm_resting
 				AudioManager.play_sfx("radio_click", -10.0, 1.05 if window_arm_resting else 0.88)
 		"toggle_passenger_window_arm":
@@ -2315,6 +2329,7 @@ func try_exit_car() -> void:
 	if _window_btn_held != 0:
 		_on_window_switch_released(_window_btn_held)
 	window_arm_resting = false
+	handbrake_key_held = false
 	handbrake_anim_timer = 0.0
 	handbrake_anim_seat = 0
 	is_occupied = false
@@ -3318,6 +3333,7 @@ func reset_upgrades_to_stock() -> void:
 	radio_station_id = 0
 	window_arm_resting = false
 	passenger_window_arm_resting = false
+	handbrake_key_held = false
 	handbrake_anim_timer = 0.0
 	handbrake_anim_seat = 0
 	_recalculate_performance_stats()
@@ -3512,8 +3528,10 @@ func set_parking_brake(engaged: bool, play_audio: bool = true) -> void:
 		return
 	parking_brake_engaged = engaged
 	sleeping = false
-	handbrake_on = parking_brake_engaged or (is_occupied and Input.is_action_pressed("jump_handbrake"))
+	handbrake_on = parking_brake_engaged or handbrake_key_held or (is_occupied and Input.is_action_pressed("jump_handbrake"))
 	if is_occupied:
+		if window_arm_resting:
+			window_arm_resting = false
 		handbrake_anim_timer = HANDBRAKE_ANIM_DURATION
 		handbrake_anim_seat = 1
 	elif is_passenger_occupied:
@@ -3672,6 +3690,7 @@ func recover_to_nearest_road(player_node: Node3D = null) -> bool:
 	sleeping = false
 	parking_brake_engaged = true
 	handbrake_on = true
+	handbrake_key_held = false
 	radio_on = false
 	radio_station_id = 0
 	AudioManager.reset_radio_off()
@@ -3777,41 +3796,85 @@ func _build_air_freshener(mir_root: Node3D) -> void:
 	var card_mat: StandardMaterial3D = StandardMaterial3D.new()
 	card_mat.albedo_texture = tex
 	card_mat.roughness = 0.88
-	card_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	card_mat.cull_mode = BaseMaterial3D.CULL_BACK
+	card_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	card_mat.alpha_scissor_threshold = 0.5
+
+	var qm: QuadMesh = QuadMesh.new()
+	qm.size = Vector2(0.052, 0.072)
 
 	var card: MeshInstance3D = MeshInstance3D.new()
 	card.name = "AirFreshenerCard"
-	var qm: QuadMesh = QuadMesh.new()
-	qm.size = Vector2(0.052, 0.072)
 	card.mesh = qm
-	card.position = Vector3(0.0, -0.094, 0.0)
+	card.position = Vector3(0.0, -0.094, 0.0009)
 	card.material_override = card_mat
 	card.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_air_freshener_pivot.add_child(card)
+
+	var card_back: MeshInstance3D = MeshInstance3D.new()
+	card_back.name = "AirFreshenerCardBack"
+	card_back.mesh = qm
+	card_back.position = Vector3(0.0, 0.0, -0.0018)
+	card_back.rotation.y = PI
+	card_back.material_override = card_mat
+	card_back.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	card.add_child(card_back)
 
 
 func _make_air_freshener_texture() -> ImageTexture:
 	var w: int = 128
 	var h: int = 176
 	var img: Image = Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var clear: Color = Color(0.0, 0.0, 0.0, 0.0)
 	var bg: Color = Color(0.95, 0.94, 0.91, 1.0)
 	var ink: Color = Color(0.09, 0.09, 0.10, 1.0)
-	img.fill(bg)
-	# Crisp retro outer border
+	img.fill(clear)
+	# Crisp rounded-rectangle card silhouette + inner border
+	var corner_r: float = 14.0
+	var cx: float = float(w) * 0.5
+	var cy: float = float(h) * 0.5
+	var hx: float = float(w) * 0.5 - corner_r
+	var hy: float = float(h) * 0.5 - corner_r
 	for y: int in range(h):
 		for x: int in range(w):
-			if x < 8 or x >= w - 8 or y < 8 or y >= h - 8:
-				if x < 4 or x >= w - 4 or y < 4 or y >= h - 4:
-					img.set_pixel(x, y, bg)
-				else:
-					img.set_pixel(x, y, ink)
-	# Bold minimalist diagonal X emblem in card center
-	for y: int in range(34, 126):
-		for x: int in range(20, w - 20):
-			var nx: float = float(x - w / 2) / 40.0
-			var ny: float = float(y - 80) / 44.0
-			if absf(nx - ny) < 0.22 or absf(nx + ny) < 0.22:
+			var qx: float = maxf(absf(float(x) + 0.5 - cx) - hx, 0.0)
+			var qy: float = maxf(absf(float(y) + 0.5 - cy) - hy, 0.0)
+			var dist_out: float = sqrt(qx * qx + qy * qy) - corner_r
+			if dist_out > 0.0:
+				img.set_pixel(x, y, clear)
+			elif dist_out > -4.0:
+				img.set_pixel(x, y, bg)
+			elif dist_out > -8.5:
 				img.set_pixel(x, y, ink)
+			else:
+				img.set_pixel(x, y, bg)
+	# Bold centered retro "37" centerpiece (y = 38..122, uniform ~12 px strokes)
+	# Digit "3" (x = 22..59)
+	for y: int in range(38, 123):
+		for x: int in range(22, 60):
+			var in_top: bool = y <= 49 and x >= 23 and x <= 57
+			var in_mid: bool = y >= 74 and y <= 85 and x >= 32 and x <= 57
+			var in_bot: bool = y >= 111 and x >= 23 and x <= 57
+			var in_spine_top: bool = x >= 47 and x <= 59 and y >= 42 and y <= 77
+			var in_spine_bot: bool = x >= 47 and x <= 59 and y >= 82 and y <= 118
+			if in_top or in_mid or in_bot or in_spine_top or in_spine_bot:
+				# Subtle rounded notches on outer right corners & middle pinch
+				var corner_cut: bool = (x > 55 and y < 42) or (x > 55 and y > 118) or (x > 56 and y >= 77 and y <= 82)
+				if not corner_cut:
+					img.set_pixel(x, y, ink)
+	# Digit "7" (x = 69..106)
+	for y: int in range(38, 50):
+		for x: int in range(69, 107):
+			img.set_pixel(x, y, ink)
+	for y: int in range(49, 57):
+		for x: int in range(69, 78):
+			img.set_pixel(x, y, ink)
+	for y: int in range(46, 123):
+		var t: float = float(y - 46) / 76.0
+		var lx: int = clampi(int(round(lerpf(94.0, 74.0, t))), 69, 106)
+		var rx: int = clampi(lx + 12, 69, 106)
+		for x: int in range(lx, rx + 1):
+			img.set_pixel(x, y, ink)
 	# Small hole dot at top + crisp retro bottom badge bar ("94")
 	for y: int in range(13, 25):
 		for x: int in range(58, 70):
@@ -5177,11 +5240,12 @@ func _update_driver_window(delta: float) -> void:
 		_window_switch_area.collision_layer = 16 if sw_ready else 0
 		_window_switch_shape.disabled = not sw_ready
 
-	var sill_ready: bool = is_occupied and (not is_door_l_open) and driver_window_open >= 0.70
+	var hb_busy_win: bool = handbrake_key_held or (handbrake_anim_timer > 0.0 and handbrake_anim_seat == 1)
+	var sill_ready: bool = is_occupied and (not is_door_l_open) and driver_window_open >= 0.70 and (not hb_busy_win)
 	if _window_sill_area != null and _window_sill_shape != null:
 		_window_sill_area.collision_layer = 16 if sill_ready else 0
 		_window_sill_shape.disabled = not sill_ready
-	if window_arm_resting and ((not is_occupied) or is_door_l_open or driver_window_open < 0.65):
+	if window_arm_resting and ((not is_occupied) or is_door_l_open or driver_window_open < 0.65 or hb_busy_win):
 		window_arm_resting = false
 
 	if not is_occupied and _window_btn_held != 0:
