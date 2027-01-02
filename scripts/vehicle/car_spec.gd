@@ -141,6 +141,7 @@ extends Resource
 @export var engine_col_size: Vector3 = Vector3(1.56, 0.36, 1.44)
 @export var roof_col_pos: Vector3 = Vector3(0.0, 1.05, 0.88)
 @export var roof_col_size: Vector3 = Vector3(1.28, 0.07, 2.52)
+@export var roof_col_enabled: bool = true
 @export var trunk_lip_pos: Vector3 = Vector3(0.0, 0.22, 2.26)
 @export var center_of_mass: Vector3 = Vector3(0.0, 0.16, -0.04)
 
@@ -351,9 +352,9 @@ static func create_spec(id: String) -> CarSpec:
 			s.wheel_mesh_y = 0.04
 
 			s.hood_pivot_pos = Vector3(0.0, 0.66, -0.68)
-			s.trunk_pivot_pos = Vector3(0.0, 1.20, 1.72)
-			s.trunk_interact_offset = Vector3(0.0, -0.34, 0.08)
-			s.trunk_open_angle_x = 1.22
+			s.trunk_pivot_pos = Vector3(0.0, 0.24, 1.72)
+			s.trunk_interact_offset = Vector3(0.0, 0.24, 0.14)
+			s.trunk_open_angle_x = 1.50
 			s.hood_interact_offset = Vector3(0.0, 0.0, -0.54)
 			s.hood_col_size = Vector3(1.36, 0.14, 1.08)
 			s.door_l_pivot_pos = Vector3(-0.74, 0.36, -0.60)
@@ -372,11 +373,11 @@ static func create_spec(id: String) -> CarSpec:
 			s.handbrake_pos = Vector3(0.0, 0.36, 0.04)
 			s.pbrake_led_pos = Vector3(-0.18, 0.63, -0.34)
 			s.glovebox_pos = Vector3(0.34, 0.57, -0.35)
-			s.charm_pos = Vector3(0.02, 1.12, -0.38)
-			s.dice_pos = Vector3(-0.08, 1.12, -0.38)
+			s.charm_pos = Vector3(0.02, 1.155, -0.43)
+			s.dice_pos = Vector3(-0.08, 1.155, -0.43)
 			s.compass_pos = Vector3(0.22, 0.708, -0.46)
 			s.compass_rot_x = 0.0
-			s.dome_light_pos = Vector3(0.0, 1.16, 0.14)
+			s.dome_light_pos = Vector3(0.0, 1.182, 0.36)
 
 			s.seat_l_pos = Vector3(-0.38, 0.56, 0.14)
 			s.seat_r_pos = Vector3(0.38, 0.56, 0.14)
@@ -388,7 +389,7 @@ static func create_spec(id: String) -> CarSpec:
 			s.window_sill_interact_local_pos = Vector3(0.05, 0.310, 0.40)
 			s.exit_l_pos = Vector3(-1.72, 0.28, 0.18)
 			s.exit_r_pos = Vector3(1.62, 0.28, -0.04)
-			s.push_door_l_pos = Vector3(-0.64, 1.22, -0.36)
+			s.push_door_l_pos = Vector3(-0.64, 1.14, -0.44)
 			s.push_rear_pos = Vector3(0.0, 0.28, 1.98)
 			s.push_front_pos = Vector3(0.0, 0.28, -1.94)
 
@@ -415,7 +416,7 @@ static func create_spec(id: String) -> CarSpec:
 			s.mirror_l_rot_deg = Vector3(0.0, 22.0, 0.0)
 			s.mirror_r_rot_deg = Vector3(0.0, -35.0, 0.0)
 			s.mirror_glass_size = Vector2(0.140, 0.084)
-			s.rearview_mirror_pos = Vector3(0.0, 1.155, -0.37)
+			s.rearview_mirror_pos = Vector3(0.0, 1.160, -0.425)
 			s.rearview_cam_pos = Vector3(0.0, 1.08, 1.86)
 
 			s.wiper_l_pos = Vector3(-0.30, 0.68, -0.66)
@@ -439,6 +440,7 @@ static func create_spec(id: String) -> CarSpec:
 			s.engine_col_size = Vector3(1.40, 0.38, 1.06)
 			s.roof_col_pos = Vector3(0.0, 1.22, 0.62)
 			s.roof_col_size = Vector3(1.22, 0.07, 1.88)
+			s.roof_col_enabled = false
 			s.trunk_lip_pos = Vector3(0.0, 0.28, 1.78)
 			s.center_of_mass = Vector3(0.0, 0.22, -0.02)
 

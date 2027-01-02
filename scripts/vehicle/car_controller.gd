@@ -639,10 +639,16 @@ func _process(delta: float) -> void:
 	if _enter_exit_cooldown > 0.0:
 		_enter_exit_cooldown = maxf(0.0, _enter_exit_cooldown - delta)
 
-	# Smooth animated hinges (-2.35 rad lifts tailgate high above standing eye-level; sedan trunk opens -0.95 rad)
+	# Smooth animated hinges (wagon lifts -2.35 rad, sedan opens -0.95 rad, compact_4x4 half-tailgate drops +1.50 rad)
 	var trunk_propped: bool = (not is_trunk_open) and _has_long_trunk_cargo()
-	var open_trunk_ang: float = -car_spec.trunk_open_angle_x if (car_spec != null and car_spec.spec_id == "touring_sedan") else -2.35
-	var target_trunk_x: float = open_trunk_ang if is_trunk_open else (-0.62 if trunk_propped else 0.0)
+	var open_trunk_ang: float = -2.35
+	var prop_trunk_ang: float = -0.62
+	if car_spec != null and car_spec.spec_id == "touring_sedan":
+		open_trunk_ang = -car_spec.trunk_open_angle_x
+	elif car_spec != null and car_spec.spec_id == "compact_4x4":
+		open_trunk_ang = car_spec.trunk_open_angle_x
+		prop_trunk_ang = 0.45
+	var target_trunk_x: float = open_trunk_ang if is_trunk_open else (prop_trunk_ang if trunk_propped else 0.0)
 	var target_hood_x: float = 1.08 if is_hood_open else 0.0
 	_trunk_lid_pivot.rotation.x = lerpf(_trunk_lid_pivot.rotation.x, target_trunk_x, clampf(delta * 7.5, 0.0, 1.0))
 	_hood_pivot.rotation.x = lerpf(_hood_pivot.rotation.x, target_hood_x, clampf(delta * 7.5, 0.0, 1.0))
@@ -2128,11 +2134,14 @@ func apply_upgrade(upgrade_id: String) -> bool:
 			_apply_rally_bar_visibility()
 			GameState.show_toast("Installed: Rally Fog Light Bar! (Wider, longer amber beam)")
 		"roof_rack":
-			if _roof_rack_visuals != null:
+			if _roof_rack_visuals != null and car_spec_id != "compact_4x4":
 				_roof_rack_visuals.visible = true
 			if _roof_cargo_shape != null:
-				_roof_cargo_shape.disabled = false
-			GameState.show_toast("Installed: Roof Rack! Now you can haul timber & surfboards.")
+				_roof_cargo_shape.disabled = (car_spec_id == "compact_4x4")
+			if car_spec_id == "compact_4x4":
+				GameState.show_toast("Open-top Safari 4x4 — load cargo straight into the rear bed!")
+			else:
+				GameState.show_toast("Installed: Roof Rack! Now you can haul timber & surfboards.")
 	return true
 
 
@@ -2262,9 +2271,9 @@ func _sync_persistent_upgrades() -> void:
 					_headlight_right.light_color = Color(1.0, 0.90, 0.72)
 					_apply_rally_bar_visibility()
 				"roof_rack":
-					if _roof_rack_visuals != null:
+					if _roof_rack_visuals != null and car_spec_id != "compact_4x4":
 						_roof_rack_visuals.visible = true
-					if _roof_cargo_shape != null:
+					if _roof_cargo_shape != null and car_spec_id != "compact_4x4":
 						_roof_cargo_shape.disabled = false
 	_recalculate_performance_stats()
 
@@ -5604,8 +5613,12 @@ func _apply_car_spec() -> void:
 		_wiper_r.position = car_spec.wiper_r_pos
 	if _roof_rack_visuals != null:
 		_roof_rack_visuals.position = car_spec.roof_rack_pos
+		if car_spec_id == "compact_4x4":
+			_roof_rack_visuals.visible = false
 	if _roof_cargo_zone != null:
 		_roof_cargo_zone.position = car_spec.roof_cargo_pos
+		if car_spec_id == "compact_4x4" and _roof_cargo_shape != null:
+			_roof_cargo_shape.disabled = true
 
 	var col_floor: CollisionShape3D = get_node_or_null("ColFloor") as CollisionShape3D
 	if col_floor != null and col_floor.shape is BoxShape3D:
@@ -5625,6 +5638,7 @@ func _apply_car_spec() -> void:
 		rbox.size = car_spec.roof_col_size
 		col_roof.shape = rbox
 		col_roof.position = car_spec.roof_col_pos
+		col_roof.disabled = not car_spec.roof_col_enabled
 	var col_bulkhead: CollisionShape3D = get_node_or_null("ColFrontBulkhead") as CollisionShape3D
 	if col_bulkhead != null and col_bulkhead.shape is BoxShape3D:
 		col_bulkhead.disabled = not car_spec.bulkhead_enabled

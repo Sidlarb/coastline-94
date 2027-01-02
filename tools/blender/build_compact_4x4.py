@@ -29,7 +29,7 @@ AUDIT_DIR = os.environ.get(
 AUDIT_PNG = os.path.join(AUDIT_DIR, "blender_compact4x4_audit.png")
 
 HOOD_PIVOT = Vector((0.0, 0.68, 0.66))
-TAILGATE_PIVOT = Vector((0.0, -1.72, 1.20))
+TAILGATE_PIVOT = Vector((0.0, -1.72, 0.24))
 DOOR_FL_PIVOT = Vector((-0.74, 0.60, 0.36))
 DOOR_FR_PIVOT = Vector((0.74, 0.60, 0.36))
 WHEELS = [
@@ -84,6 +84,7 @@ def create_materials() -> dict[str, bpy.types.Material]:
         "body": make_material("Mat_Body", (0.78, 0.60, 0.16, 1.0), roughness=0.46, metallic=0.10),
         "trim": make_material("Mat_Trim", (0.86, 0.83, 0.74, 1.0), roughness=0.62, metallic=0.02),
         "dark": make_material("Mat_Dark", (0.14, 0.14, 0.16, 1.0), roughness=0.90, metallic=0.04),
+        "rollbar": make_material("Mat_RollBar", (0.11, 0.115, 0.125, 1.0), roughness=0.42, metallic=0.55),
         "chrome": make_material("Mat_Chrome", (0.82, 0.84, 0.86, 1.0), roughness=0.28, metallic=0.86),
         "glass": make_material("Mat_Glass", (0.46, 0.70, 0.78, 1.0), roughness=0.10, metallic=0.08, alpha=0.34),
         "interior": make_material("Mat_Interior", (0.34, 0.30, 0.24, 1.0), roughness=0.92),
@@ -191,6 +192,65 @@ class MB:
             bres = bmesh.ops.bevel(self.bm, geom=edges, offset=bevel, segments=1, profile=0.5, affect="EDGES", clamp_overlap=True)
             bfaces = [g for g in bres.get("faces", []) if isinstance(g, bmesh.types.BMFace)]
             self._assign(bfaces, key, False)
+
+    def add_tubular_roll_bar(
+        self,
+        y_pos: float,
+        base_x: float = 0.692,
+        top_x: float = 0.615,
+        base_z: float = 0.665,
+        top_z: float = 1.215,
+        radius: float = 0.032,
+        corner_r: float = 0.14,
+        tube_segs: int = 12,
+        arc_segs: int = 6,
+        key: str = "rollbar",
+    ) -> None:
+        # Clean XZ-plane U-shaped hoop with curved upper corners (zero twist!)
+        pts: list[Vector] = [Vector((-base_x, y_pos, base_z))]
+        lc = Vector((-top_x + corner_r, y_pos, top_z - corner_r))
+        for i in range(arc_segs + 1):
+            ang = math.pi - (math.pi * 0.5) * (float(i) / float(arc_segs))
+            pts.append(lc + Vector((math.cos(ang) * corner_r, 0.0, math.sin(ang) * corner_r)))
+        rc = Vector((top_x - corner_r, y_pos, top_z - corner_r))
+        for i in range(arc_segs + 1):
+            ang = math.pi * 0.5 - (math.pi * 0.5) * (float(i) / float(arc_segs))
+            pts.append(rc + Vector((math.cos(ang) * corner_r, 0.0, math.sin(ang) * corner_r)))
+        pts.append(Vector((base_x, y_pos, base_z)))
+
+        b_axis = Vector((0.0, 1.0, 0.0))
+        rings: list[list[bmesh.types.BMVert]] = []
+        for idx, p in enumerate(pts):
+            if idx == 0:
+                t_vec = (pts[1] - pts[0]).normalized()
+            elif idx == len(pts) - 1:
+                t_vec = (pts[-1] - pts[-2]).normalized()
+            else:
+                t_vec = ((pts[idx + 1] - pts[idx]).normalized() + (pts[idx] - pts[idx - 1]).normalized()).normalized()
+            n_vec = b_axis.cross(t_vec).normalized()
+            ring = []
+            for s in range(tube_segs):
+                theta = (2.0 * math.pi * float(s)) / float(tube_segs)
+                offset = n_vec * (math.cos(theta) * radius) + b_axis * (math.sin(theta) * radius)
+                ring.append(self.bm.verts.new(tuple(p + offset)))
+            rings.append(ring)
+
+        tube_faces: list[bmesh.types.BMFace] = []
+        for ri in range(len(rings) - 1):
+            ra, rb = rings[ri], rings[ri + 1]
+            for s in range(tube_segs):
+                sn = (s + 1) % tube_segs
+                tube_faces.append(self.bm.faces.new([ra[s], ra[sn], rb[sn], rb[s]]))
+        tube_faces.append(self.bm.faces.new(list(reversed(rings[0]))))
+        tube_faces.append(self.bm.faces.new(rings[-1]))
+        self._assign(tube_faces, key, smooth=True)
+
+        # Bolted square mounting footplates seated directly on top tub rails
+        for sx in (-1.0, 1.0):
+            self.box((sx * base_x, y_pos, base_z + 0.011), (0.082, 0.092, 0.022), "dark", bevel=0.004)
+            for bx_o in (-0.026, 0.026):
+                for by_o in (-0.028, 0.028):
+                    self.cyl((sx * base_x + bx_o, y_pos + by_o, base_z + 0.024), 0.006, 0.006, 0.008, 6, "chrome")
 
     def cyl(
         self,
@@ -330,64 +390,42 @@ def build_body(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
     _build_side_wall(mb, -1.0)
     _build_side_wall(mb, 1.0)
 
-    # Smoothly crowned upright retro 4x4 roof loft (eliminates sharp boxy corners)
-    roof_pts = [
-        (-0.640, 1.185),
-        (-0.590, 1.215),
-        (-0.480, 1.232),
-        (-0.240, 1.238),
-        (0.240, 1.238),
-        (0.480, 1.232),
-        (0.590, 1.215),
-        (0.640, 1.185),
-    ]
-    roof_y_slices = [
-        (-1.68, 0.996, -0.010),
-        (-1.58, 1.00, 0.0),
-        (-0.58, 1.00, 0.0),
-        (0.36, 1.00, 0.0),
-        (0.46, 0.996, -0.010),
-    ]
-    rings = [
-        [(x * x_scl, yv, z + z_off) for (x, z) in roof_pts]
-        for (yv, x_scl, z_off) in roof_y_slices
-    ]
-    for i in range(len(rings) - 1):
-        mb.loft_rings(rings[i], rings[i + 1], "body", cap_ends=(i == 0 or i == len(rings) - 2), smooth=True)
-    # Simple black utility roof rails seated on crowned roof
+    # --- OPEN-TOP SAFARI CONVERSION (zero roof, zero rear pillars, zero rear side windows) ---
+    # Finished matte-dark protective top rail caps & inner side liners along open rear tub
     for s in (-1.0, 1.0):
-        mb.box((s * 0.54, -0.60, 1.270), (0.04, 1.82, 0.04), "dark", bevel=0.008)
-        mb.box((s * 0.54, 0.24, 1.242), (0.045, 0.08, 0.055), "dark")
-        mb.box((s * 0.54, -1.44, 1.242), (0.045, 0.08, 0.055), "dark")
+        mb.box((s * 0.700, -1.04, 0.668), (0.098, 1.40, 0.022), "dark", bevel=0.006)
+        mb.box((s * 0.652, -1.04, 0.410), (0.018, 1.38, 0.50), "body", bevel=0.003)
+    # Finished dark rear cargo sill top trim
+    mb.box((0.0, -1.72, 0.240), (1.42, 0.090, 0.022), "dark", bevel=0.004)
 
-    # Upright boxy A, B, D pillars tucked cleanly into curved roof
+    # Solid beveled front windshield frame (A-pillars + top header bar + dark weatherstrip)
     for s in (-1.0, 1.0):
-        # A-pillar
         mb.slab(
             [
-                (s * 0.70, 0.64, 0.65), (s * 0.64, 0.64, 0.65),
-                (s * 0.58, 0.44, 1.190), (s * 0.635, 0.44, 1.190),
+                (s * 0.704, 0.64, 0.65), (s * 0.638, 0.64, 0.65),
+                (s * 0.580, 0.44, 1.205), (s * 0.642, 0.44, 1.205),
             ],
-            0.052, "body",
+            0.060, "body",
         )
-        # B-pillar
-        mb.box((s * 0.68, -0.34, 0.92), (0.06, 0.08, 0.55), "dark")
-        # Upright D-pillar
-        mb.box((s * 0.68, -1.64, 0.92), (0.08, 0.14, 0.55), "body", bevel=0.01)
-        # Rear panoramic boxy side window
-        mb.slab(
-            [
-                (s * 0.69, -0.38, 0.67), (s * 0.69, -1.60, 0.67),
-                (s * 0.63, -1.60, 1.17), (s * 0.63, -0.38, 1.17),
-            ],
-            0.02, "glass",
-        )
+        # Inner dark weatherstrip along each A-pillar
+        mb.add_strut((s * 0.636, 0.635, 0.662), (s * 0.580, 0.445, 1.182), 0.022, 0.026, "dark", bevel=0.002)
+    # Solid beveled body-colored top windshield header bar (supports rearview mirror + '37' air freshener)
+    mb.box((0.0, 0.44, 1.205), (1.29, 0.070, 0.062), "body", bevel=0.012, segments=2, smooth=True)
+    # Bottom & top windshield dark rubber weatherstrip trim
+    mb.box((0.0, 0.635, 0.662), (1.30, 0.042, 0.024), "dark", bevel=0.004)
+    mb.box((0.0, 0.445, 1.178), (1.18, 0.036, 0.022), "dark", bevel=0.004)
 
-    # Steep upright windshield
+    # Steep upright windshield glass
     mb.slab(
-        [(-0.65, 0.63, 0.66), (0.65, 0.63, 0.66), (0.59, 0.44, 1.19), (-0.59, 0.44, 1.19)],
-        0.025, "glass",
+        [(-0.64, 0.63, 0.665), (0.64, 0.63, 0.665), (0.585, 0.44, 1.182), (-0.585, 0.44, 1.182)],
+        0.024, "glass",
     )
+
+    # EXACTLY 2 smooth matte-black tubular Safari roll bars (NO roof, NO canvas, NO extra bars!)
+    # Bar 1 (Main Hoop): B-pillar line directly behind front seats
+    mb.add_tubular_roll_bar(y_pos=-0.36, base_x=0.692, top_x=0.615, base_z=0.665, top_z=1.215, radius=0.032, corner_r=0.14)
+    # Bar 2 (Rear Hoop): Rear cargo bed corners
+    mb.add_tubular_roll_bar(y_pos=-1.62, base_x=0.692, top_x=0.615, base_z=0.665, top_z=1.215, radius=0.032, corner_r=0.14)
 
     # Interior: boxy dash with genuine hollow recessed glovebox cavity (x=0.15..0.53, z=0.505..0.635, y=0.35..0.56)
     mb.box((-0.25, 0.50, 0.58), (0.80, 0.30, 0.22), "dark", bevel=0.015)
@@ -456,18 +494,16 @@ def build_hood(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
 
 def build_tailgate(mats: dict[str, bpy.types.Material]) -> bpy.types.Object:
     mb = MB("Compact4x4Tailgate", mats)
-    # Local origin at TAILGATE_PIVOT (0.0, -1.72, 1.20) -> extends down -Z to -0.78
-    mb.box((0.0, -0.02, -0.60), (1.28, 0.07, 0.42), "body", bevel=0.016, segments=2, smooth=True)
-    mb.box((0.0, -0.02, -0.04), (1.28, 0.07, 0.08), "body", bevel=0.012, segments=2, smooth=True)
-    mb.box((-0.60, -0.02, -0.24), (0.09, 0.07, 0.34), "body")
-    mb.box((0.60, -0.02, -0.24), (0.09, 0.07, 0.34), "body")
-    mb.box((0.0, -0.02, -0.24), (1.12, 0.025, 0.34), "glass")
+    # Local origin at bottom-hinged TAILGATE_PIVOT (0.0, -1.72, 0.24) -> extends UP +Z to +0.42 (world 0.66)
+    mb.box((0.0, -0.02, 0.21), (1.28, 0.072, 0.42), "body", bevel=0.014, segments=2, smooth=True)
+    # Protective matte-dark top rail cap matching tub side rails
+    mb.box((0.0, -0.02, 0.428), (1.28, 0.085, 0.022), "dark", bevel=0.005)
     # Tailgate license plate & handle
-    mb.box((0.0, -0.06, -0.58), (0.38, 0.025, 0.12), "trim")
-    mb.box((0.0, -0.06, -0.45), (0.18, 0.03, 0.04), "dark")
-    # External rear-mounted spare tire (iconic compact 4x4 silhouette!)
-    mb.cyl((0.26, -0.17, -0.56), 0.28, 0.28, 0.18, 16, "tire", rot=(math.pi * 0.5, 0.0, 0.0))
-    mb.cyl((0.26, -0.25, -0.56), 0.15, 0.15, 0.04, 12, "rim", rot=(math.pi * 0.5, 0.0, 0.0))
+    mb.box((-0.30, -0.06, 0.18), (0.36, 0.024, 0.12), "trim")
+    mb.box((-0.30, -0.06, 0.32), (0.18, 0.030, 0.040), "dark", bevel=0.004)
+    # External rear-mounted spare tire (iconic compact 4x4 safari silhouette!)
+    mb.cyl((0.26, -0.17, 0.24), 0.28, 0.28, 0.18, 16, "tire", rot=(math.pi * 0.5, 0.0, 0.0))
+    mb.cyl((0.26, -0.25, 0.24), 0.15, 0.15, 0.04, 12, "rim", rot=(math.pi * 0.5, 0.0, 0.0))
     obj = mb.finalize(TAILGATE_PIVOT)
     apply_smooth_polish(obj, angle_deg=38.0)
     return obj
@@ -492,10 +528,8 @@ def build_front_door(mats: dict[str, bpy.types.Material], side: float) -> bpy.ty
     mb.box(rel(side * 0.664, 0.13, 0.38), (0.025, 0.86, 0.50), "interior")
     mb.box(rel(side * 0.636, 0.15, 0.44), (0.055, 0.44, 0.05), "dark", bevel=0.008)
 
-    # Tapered upper window frame matching exact A/B pillar & roof tumblehome (zero protrusion!)
-    mb.add_strut(rel(side * 0.702, 0.570, 0.665), rel(side * 0.632, 0.435, 1.182), 0.036, 0.038, "dark", bevel=0.003)
-    mb.add_strut(rel(side * 0.632, 0.435, 1.182), rel(side * 0.632, -0.330, 1.182), 0.036, 0.036, "dark", bevel=0.003)
-    mb.add_strut(rel(side * 0.704, -0.330, 0.665), rel(side * 0.632, -0.330, 1.182), 0.036, 0.038, "dark", bevel=0.003)
+    # Sleek matte-dark rubber window belt-seal along top door edge (frameless open-top Safari door)
+    mb.box(rel(side * 0.705, 0.13, 0.668), (0.074, 0.93, 0.018), "dark", bevel=0.004)
 
     # Sleek 90s oval recessed side mirror angled inward toward the driver (L: +22°, R: -35°)
     mirror_rim_world = (side * 0.895, 0.44, 0.735)
@@ -545,10 +579,10 @@ def build_front_door(mats: dict[str, bpy.types.Material], side: float) -> bpy.ty
     mb._assign(shell_faces, "dark", smooth=True)
 
     glass_pts = [
-        (side * 0.698, 0.545, 0.675),
-        (side * 0.700, -0.315, 0.675),
-        (side * 0.634, -0.315, 1.168),
-        (side * 0.634, 0.425, 1.168),
+        (side * 0.698, 0.560, 0.672),
+        (side * 0.700, -0.315, 0.672),
+        (side * 0.634, -0.315, 1.142),
+        (side * 0.634, 0.442, 1.148),
     ]
     door_obj = mb.finalize(pivot)
     apply_smooth_polish(door_obj, angle_deg=38.0)
@@ -660,7 +694,7 @@ def render_audit(out_path: str, hood: bpy.types.Object, gate: bpy.types.Object, 
     tmps = []
     for lbl, pos, tgt, opn in views:
         hood.rotation_euler = (math.radians(52.0), 0.0, 0.0) if opn else (0.0, 0.0, 0.0)
-        gate.rotation_euler = (math.radians(-92.0), 0.0, 0.0) if opn else (0.0, 0.0, 0.0)
+        gate.rotation_euler = (math.radians(86.0), 0.0, 0.0) if opn else (0.0, 0.0, 0.0)
         dfl.rotation_euler = (0.0, 0.0, math.radians(-58.0)) if opn else (0.0, 0.0, 0.0)
         dfr.rotation_euler = (0.0, 0.0, math.radians(58.0)) if opn else (0.0, 0.0, 0.0)
         cam.location = pos

@@ -567,7 +567,12 @@ func _rebuild_visuals(spec_id: String) -> void:
 	_window_drop_y = float(spec.get("window_drop_y"))
 	_hood_prop_open_angle = float(spec.get("hood_prop_rod_open_angle"))
 	_hood_prop_open_scale_z = float(spec.get("hood_prop_rod_open_scale_z"))
-	_trunk_open_angle_x = -float(spec.get("trunk_open_angle_x")) if spec_id == "touring_sedan" else -2.35
+	if spec_id == "touring_sedan":
+		_trunk_open_angle_x = -float(spec.get("trunk_open_angle_x"))
+	elif spec_id == "compact_4x4":
+		_trunk_open_angle_x = float(spec.get("trunk_open_angle_x"))
+	else:
+		_trunk_open_angle_x = -2.35
 
 	_visual_root = Node3D.new()
 	_visual_root.name = "RemoteCarVisuals"
