@@ -487,6 +487,8 @@ func _exit_tree() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if (not is_occupied and not is_passenger_occupied) or GameState.is_map_editor_active:
 		return
+	if GameState.is_admin_panel_open and (event is InputEventMouseMotion or event is InputEventMouseButton):
+		return
 
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var mm: InputEventMouseMotion = event as InputEventMouseMotion
@@ -1727,7 +1729,42 @@ func _recover_flipped_car() -> void:
 	AudioManager.reset_radio_off()
 	reset_physics_interpolation()
 	_chase_pivot.reset_physics_interpolation()
+	AudioManager.play_sfx("radio_click", -7.0, 1.1)
 	GameState.show_toast("Car uprighted!")
+
+
+func admin_refill_fuel() -> void:
+	fuel = max_fuel
+	GameState.car_fuel = fuel
+	push_telemetry_now()
+	AudioManager.play_sfx("glug", -5.0, 1.02)
+	GameState.show_toast("Fuel refilled to 100%% (%.0f L)" % max_fuel)
+
+
+func admin_repair_engine() -> void:
+	engine_condition = 100.0
+	_condition_warned = false
+	_sputter_timer = 0.0
+	engine_heat = minf(engine_heat, 88.0)
+	engine_temp = engine_heat
+	engine_overheat_stalled = false
+	GameState.car_condition = 100.0
+	push_telemetry_now()
+	AudioManager.play_sfx("wrench", -5.0, 1.05)
+	GameState.show_toast("Engine repaired to 100%")
+
+
+func admin_flip_unstuck() -> void:
+	var keep_yaw: float = global_basis.get_euler().y
+	global_position = global_position + Vector3(0.0, 1.0, 0.0)
+	rotation = Vector3(0.0, keep_yaw, 0.0)
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
+	reset_physics_interpolation()
+	if _chase_pivot != null:
+		_chase_pivot.reset_physics_interpolation()
+	AudioManager.play_sfx("radio_click", -7.0, 1.1)
+	GameState.show_toast("Car flipped & unstuck!")
 
 
 func _update_trunk_cargo(delta: float) -> void:
@@ -2955,6 +2992,8 @@ func get_effective_darkness() -> float:
 			w_boost = 0.38
 		"rain":
 			w_boost = 0.22
+		"overcast":
+			w_boost = 0.14
 		"mist":
 			w_boost = 0.10
 	return clampf(darkness + w_boost, 0.0, 1.0)
@@ -2962,6 +3001,15 @@ func get_effective_darkness() -> float:
 
 func get_headlight_beam_scale() -> float:
 	return lerpf(0.015, 1.0, pow(get_effective_darkness(), 0.85))
+
+
+func refresh_headlight_intensity_now() -> void:
+	if headlights_on:
+		_update_headlight_intensity()
+
+
+func sync_wipers_for_weather_change(new_weather: String) -> void:
+	wipers_on = (new_weather == "rain" or new_weather == "storm")
 
 
 func _update_headlight_intensity() -> void:
@@ -3556,6 +3604,11 @@ func toggle_parking_brake() -> void:
 
 
 func _update_cockpit_interaction() -> void:
+	if GameState.is_admin_panel_open:
+		if _cockpit_target != null or not _cockpit_highlighted.is_empty():
+			_clear_cockpit_highlight()
+			GameState.set_interaction_prompt("")
+		return
 	if _cockpit_camera == null:
 		return
 	var origin: Vector3 = _cockpit_camera.global_position

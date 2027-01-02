@@ -39,6 +39,8 @@ var _ping_accum: float = 0.0
 var _hud_accum: float = 0.0
 var _last_sync_tod: float = -999.0
 var _last_sync_weather: String = ""
+var _last_sync_frozen: bool = false
+var _last_sync_speed: float = 1.0
 var _last_local_pos: Vector3 = Vector3.ZERO
 var _joining_in_progress: bool = false
 var _pending_safe_join_sep: bool = false
@@ -369,6 +371,8 @@ func _on_steam_lobby_created(connect_result: int, lobby_id: int) -> void:
 	_world_sync_accum = 0.0
 	_last_sync_tod = -999.0
 	_last_sync_weather = ""
+	_last_sync_frozen = false
+	_last_sync_speed = 1.0
 	_ensure_proxy_root()
 	_set_world_traffic_suppressed(true)
 	_refresh_hud_pill()
@@ -436,6 +440,8 @@ func host_convoy(player_name: String, port: int = DEFAULT_PORT) -> Dictionary:
 	_world_sync_accum = 0.0
 	_last_sync_tod = -999.0
 	_last_sync_weather = ""
+	_last_sync_frozen = false
+	_last_sync_speed = 1.0
 	save_net_prefs(_local_player_name, _last_address, _last_port)
 
 	_ensure_proxy_root()
@@ -471,6 +477,7 @@ func join_convoy(player_name: String, address: String, port: int = DEFAULT_PORT)
 
 func disconnect_convoy() -> void:
 	var was_active: bool = is_online()
+	var was_host: bool = is_host()
 	_joining_in_progress = false
 	_pending_safe_join_sep = false
 	_join_sep_done = false
@@ -500,6 +507,10 @@ func disconnect_convoy() -> void:
 
 	if was_active:
 		_set_world_traffic_suppressed(false)
+		if not was_host:
+			GameState.time_frozen = false
+			GameState.time_speed_scale = 1.0
+			GameState.admin_world_state_changed.emit()
 		GameState.show_toast("Disconnected from convoy.")
 	_refresh_hud_pill()
 
@@ -779,7 +790,9 @@ func _process(delta: float) -> void:
 			_world_sync_accum += delta
 			var tod_changed: bool = absf(GameState.time_of_day - _last_sync_tod) > 0.25
 			var w_changed: bool = GameState.weather_mode != _last_sync_weather
-			if _world_sync_accum >= WORLD_SYNC_INTERVAL or tod_changed or w_changed:
+			var frz_changed: bool = GameState.time_frozen != _last_sync_frozen
+			var spd_changed: bool = absf(GameState.time_speed_scale - _last_sync_speed) > 0.01
+			if _world_sync_accum >= WORLD_SYNC_INTERVAL or tod_changed or w_changed or frz_changed or spd_changed:
 				_world_sync_accum = 0.0
 				_broadcast_world_sync(0)
 		elif not _joining_in_progress:
@@ -944,7 +957,16 @@ func rx_peer_rtt(rtt_ms: int) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
-func rx_world_sync(expedition_id: String, world_seed: int, time_of_day: float, weather_mode: String, host_pos: Vector3, route_checksum: int = 0) -> void:
+func rx_world_sync(
+	expedition_id: String,
+	world_seed: int,
+	time_of_day: float,
+	weather_mode: String,
+	host_pos: Vector3,
+	route_checksum: int = 0,
+	time_frozen: bool = false,
+	time_speed_scale: float = 1.0
+) -> void:
 	if is_host():
 		return
 	var canon_exp_id: String = _canonical_expedition_id(expedition_id)
@@ -957,9 +979,12 @@ func rx_world_sync(expedition_id: String, world_seed: int, time_of_day: float, w
 			cur_exp_id = _canonical_expedition_id(str(rules.get("expedition_id")))
 			cur_seed = int(rules.get("world_seed"))
 
+	var clamped_speed: float = clampf(time_speed_scale, 0.0, 50.0)
 	if cur_exp_id != canon_exp_id or cur_seed != world_seed:
 		GameState.time_of_day = time_of_day
 		GameState.weather_mode = weather_mode
+		GameState.time_frozen = time_frozen
+		GameState.time_speed_scale = clamped_speed
 		_last_local_pos = host_pos
 		_pending_safe_join_sep = true
 		_join_sep_done = false
@@ -978,8 +1003,12 @@ func rx_world_sync(expedition_id: String, world_seed: int, time_of_day: float, w
 
 	GameState.time_of_day = time_of_day
 	GameState.weather_mode = weather_mode
+	GameState.time_frozen = time_frozen
+	GameState.time_speed_scale = clamped_speed
 	var atm: Node = get_tree().get_first_node_in_group("atmosphere_controller")
-	if atm != null and atm.has_method("set_time_and_weather"):
+	if atm != null and atm.has_method("set_admin_world_state"):
+		atm.call("set_admin_world_state", time_of_day, weather_mode, time_frozen, clamped_speed, true)
+	elif atm != null and atm.has_method("set_time_and_weather"):
 		atm.call("set_time_and_weather", time_of_day, weather_mode)
 
 
@@ -1139,6 +1168,13 @@ func _on_server_disconnected() -> void:
 	GameState.show_toast("Convoy host closed the session.")
 
 
+func broadcast_admin_world_state_now() -> void:
+	if not is_online() or not is_host() or multiplayer == null:
+		return
+	_world_sync_accum = 0.0
+	_broadcast_world_sync(0)
+
+
 func _broadcast_world_sync(target_peer_id: int) -> void:
 	var exp_id: String = _canonical_expedition_id(GameState.expedition_id)
 	var seed_val: int = GameState.world_seed
@@ -1151,14 +1187,18 @@ func _broadcast_world_sync(target_peer_id: int) -> void:
 			seed_val = int(rules.get("world_seed"))
 	var tod: float = GameState.time_of_day
 	var weather: String = GameState.weather_mode
+	var frozen: bool = GameState.time_frozen
+	var speed_scale: float = clampf(GameState.time_speed_scale, 0.0, 50.0)
 	var host_pos: Vector3 = _get_local_reference_pos()
 	_last_sync_tod = tod
 	_last_sync_weather = weather
+	_last_sync_frozen = frozen
+	_last_sync_speed = speed_scale
 
 	if target_peer_id > 0:
-		rx_world_sync.rpc_id(target_peer_id, exp_id, seed_val, tod, weather, host_pos, route_checksum)
+		rx_world_sync.rpc_id(target_peer_id, exp_id, seed_val, tod, weather, host_pos, route_checksum, frozen, speed_scale)
 	else:
-		rx_world_sync.rpc(exp_id, seed_val, tod, weather, host_pos, route_checksum)
+		rx_world_sync.rpc(exp_id, seed_val, tod, weather, host_pos, route_checksum, frozen, speed_scale)
 
 
 func is_local_player_stopped() -> bool:

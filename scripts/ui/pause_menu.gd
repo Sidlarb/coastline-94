@@ -4,6 +4,7 @@ extends Control
 const GRAPHICS_SETTINGS_SCRIPT: Script = preload("res://scripts/core/graphics_settings.gd")
 
 var _paper_map: Control = null
+var _admin_panel: Control = null
 var _card: PanelContainer = null
 var _main_panel: VBoxContainer = null
 var _audio_panel: VBoxContainer = null
@@ -78,6 +79,10 @@ func set_paper_map_ref(paper_map: Control) -> void:
 	_paper_map = paper_map
 
 
+func set_admin_panel_ref(panel: Control) -> void:
+	_admin_panel = panel
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if GameState.is_map_editor_active:
 		return
@@ -86,6 +91,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		var ke: InputEventKey = event as InputEventKey
 		is_esc = ke.pressed and not ke.echo and ke.keycode == KEY_ESCAPE
 	if not is_esc:
+		return
+
+	if not visible and _admin_panel != null and _admin_panel.visible:
+		_admin_panel.call("close_panel")
+		get_viewport().set_input_as_handled()
 		return
 
 	if not visible and _paper_map != null and _paper_map.visible:
@@ -144,6 +154,21 @@ func close_menu() -> void:
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	AudioManager.play_sfx("radio_click", -10.0, 1.08)
+
+
+func close_menu_for_overlay() -> void:
+	visible = false
+	if _convoy_timer != null:
+		_convoy_timer.stop()
+	get_tree().paused = false
+	if DisplayServer.get_name() != "headless":
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func _on_admin_panel_pressed() -> void:
+	close_menu_for_overlay()
+	if _admin_panel != null and _admin_panel.has_method("open_panel"):
+		_admin_panel.call("open_panel")
 
 
 func show_main_panel() -> void:
@@ -417,6 +442,15 @@ func _build_ui() -> void:
 	btn_reset_game.add_theme_color_override("font_color", Color(1.0, 0.56, 0.44))
 	btn_reset_game.pressed.connect(_on_reset_game_pressed)
 	_main_panel.add_child(btn_reset_game)
+
+	var btn_admin: Button = _make_menu_button("Admin Panel [F9]")
+	btn_admin.name = "BtnAdminPanel"
+	btn_admin.custom_minimum_size = Vector2(0.0, 32.0)
+	btn_admin.add_theme_font_size_override("font_size", 13)
+	btn_admin.add_theme_stylebox_override("normal", _make_button_style(Color(0.11, 0.12, 0.14, 0.88), Color(0.62, 0.56, 0.42, 0.36)))
+	btn_admin.add_theme_color_override("font_color", Color(0.84, 0.82, 0.74))
+	btn_admin.pressed.connect(_on_admin_panel_pressed)
+	_main_panel.add_child(btn_admin)
 
 	var btn_quit: Button = _make_menu_button("Quit to Desktop")
 	btn_quit.pressed.connect(_on_quit_pressed)

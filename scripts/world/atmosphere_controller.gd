@@ -238,7 +238,9 @@ func _blend_color_script(target: Dictionary, instant: bool) -> Dictionary:
 
 
 func _process(delta: float) -> void:
-	GameState.time_of_day = fposmod(GameState.time_of_day + delta * hours_per_real_second, 24.0)
+	if not GameState.time_frozen:
+		var speed_mult: float = clampf(GameState.time_speed_scale, 0.0, 50.0)
+		GameState.time_of_day = fposmod(GameState.time_of_day + delta * hours_per_real_second * speed_mult, 24.0)
 	if not GameState.is_map_editor_active:
 		var h_cur: float = fposmod(GameState.time_of_day, 24.0)
 		var is_late_night: bool = (h_cur >= 22.0 or h_cur < 5.0)
@@ -288,7 +290,8 @@ func _process(delta: float) -> void:
 				_leaf_particles.emitting = autumn_w_amb >= 0.45 and GameState.weather_mode != "rain" and GameState.weather_mode != "storm"
 
 	_hud_timer += delta
-	if _hud_timer >= 0.5:
+	var hud_interval: float = 0.2 if (not GameState.time_frozen and GameState.time_speed_scale > 1.5) else 0.5
+	if _hud_timer >= hud_interval:
 		_hud_timer = 0.0
 		_emit_hud_update()
 
@@ -321,7 +324,25 @@ func set_time_and_weather(hour: float, weather: String) -> void:
 	if _rain_particles != null:
 		_rain_particles.emitting = weather == "rain" or weather == "storm"
 		_rain_particles.amount_ratio = 1.0 if weather == "storm" else 0.56
+	AudioManager.update_weather_audio(GameState.weather_mode, GameState.is_driving)
+	for car: Node in get_tree().get_nodes_in_group("player_vehicle"):
+		if is_instance_valid(car) and car.has_method("refresh_headlight_intensity_now"):
+			car.call("refresh_headlight_intensity_now")
 	_emit_hud_update()
+	GameState.admin_world_state_changed.emit()
+
+
+func set_admin_world_state(hour: float, weather: String, frozen: bool, speed_scale: float, sync_wipers: bool = true) -> void:
+	var prev_weather: String = GameState.weather_mode
+	GameState.time_frozen = frozen
+	GameState.time_speed_scale = clampf(speed_scale, 0.0, 50.0)
+	set_time_and_weather(hour, weather)
+	if sync_wipers and weather != prev_weather:
+		for car: Node in get_tree().get_nodes_in_group("player_vehicle"):
+			if is_instance_valid(car) and car.has_method("sync_wipers_for_weather_change"):
+				var is_occ: bool = bool(car.get("is_occupied")) or bool(car.get("is_passenger_occupied"))
+				if is_occ:
+					car.call("sync_wipers_for_weather_change", weather)
 
 
 func rest_until_morning() -> void:
@@ -451,6 +472,8 @@ func _apply_atmosphere() -> void:
 		weather_dim = 0.42
 	elif GameState.weather_mode == "rain":
 		weather_dim = 0.58
+	elif GameState.weather_mode == "overcast":
+		weather_dim = 0.72
 	elif GameState.weather_mode == "mist":
 		weather_dim = 0.78
 
@@ -499,6 +522,8 @@ func _apply_atmosphere() -> void:
 			var light_col: Color = dawn_moon.lerp(zone_sun_tint, sun_up).lerp(sunset_col, golden * 0.82)
 			if GameState.weather_mode == "rain":
 				light_col = light_col.lerp(Color(0.58, 0.68, 0.78), 0.42)
+			elif GameState.weather_mode == "overcast":
+				light_col = light_col.lerp(Color(0.76, 0.80, 0.85), 0.38)
 			elif GameState.weather_mode == "storm":
 				light_col = light_col.lerp(Color(0.46, 0.58, 0.74), 0.62)
 			if _lightning_flash > 0.01:
@@ -513,6 +538,9 @@ func _apply_atmosphere() -> void:
 			elif GameState.weather_mode == "rain":
 				_sun_light.shadow_opacity = 0.34
 				_sun_light.shadow_blur = 2.8
+			elif GameState.weather_mode == "overcast":
+				_sun_light.shadow_opacity = 0.48
+				_sun_light.shadow_blur = 2.4
 			elif GameState.weather_mode == "mist":
 				_sun_light.shadow_opacity = 0.62
 				_sun_light.shadow_blur = 2.1
@@ -672,6 +700,9 @@ func _apply_atmosphere() -> void:
 	elif GameState.weather_mode == "rain":
 		top_col = top_col.lerp(Color(0.22, 0.29, 0.38), 0.50)
 		hor_col = hor_col.lerp(Color(0.42, 0.48, 0.56), 0.52)
+	elif GameState.weather_mode == "overcast":
+		top_col = top_col.lerp(Color(0.46, 0.52, 0.58), 0.48)
+		hor_col = hor_col.lerp(Color(0.62, 0.66, 0.70), 0.52)
 	elif GameState.weather_mode == "mist":
 		hor_col = hor_col.lerp(Color(0.66, 0.73, 0.72), 0.44)
 	if _lightning_flash > 0.01:
@@ -683,6 +714,8 @@ func _apply_atmosphere() -> void:
 	var cloud_cov: float = 0.42 + highland_t * 0.14
 	if GameState.weather_mode == "mist":
 		cloud_cov = 0.68
+	elif GameState.weather_mode == "overcast":
+		cloud_cov = 0.86
 	elif GameState.weather_mode == "rain":
 		cloud_cov = 0.80
 	elif GameState.weather_mode == "storm":
@@ -709,6 +742,8 @@ func _apply_atmosphere() -> void:
 				day_tint = day_tint.lerp(Color(0.20, 0.26, 0.34), 0.86)
 			elif GameState.weather_mode == "rain":
 				day_tint = day_tint.lerp(Color(0.36, 0.43, 0.52), 0.76)
+			elif GameState.weather_mode == "overcast":
+				day_tint = day_tint.lerp(Color(0.54, 0.59, 0.66), 0.65)
 			var hor_tint: Color = hor_col.lerp(Color(1.0, 0.56, 0.30), golden * 0.72)
 			var dusk_cloud_dim: float = smoothstep(0.10, 0.85, night_factor)
 			sky_shader_mat.set_shader_parameter("atm_day_tint", day_tint)
@@ -748,7 +783,7 @@ func _apply_atmosphere() -> void:
 	env.tonemap_exposure = lerpf(lerpf(1.06, 1.02, sun_up), 0.90, deep_night)
 	env.tonemap_white = 6.0
 	env.adjustment_enabled = true
-	env.adjustment_saturation = lerpf(1.22, 1.12, highland_t * 0.75) * (0.86 if GameState.weather_mode == "storm" else (0.90 if GameState.weather_mode == "rain" else 1.0))
+	env.adjustment_saturation = lerpf(1.22, 1.12, highland_t * 0.75) * (0.86 if GameState.weather_mode == "storm" else (0.90 if GameState.weather_mode == "rain" else (0.94 if GameState.weather_mode == "overcast" else 1.0)))
 	env.adjustment_contrast = lerpf(1.06, 1.09, highland_t)
 	env.adjustment_brightness = lerpf(1.00, 0.98, night_factor * 0.40)
 	env.ssao_enabled = _ssao_preset_enabled
@@ -778,6 +813,8 @@ func _apply_atmosphere() -> void:
 		base_fog = lerpf(base_fog, 0.00026, smoothstep(0.62, 0.88, clim_elev))
 	if GameState.weather_mode == "mist":
 		base_fog += 0.0014
+	elif GameState.weather_mode == "overcast":
+		base_fog += 0.0005
 	elif GameState.weather_mode == "rain":
 		base_fog += 0.0016
 	elif GameState.weather_mode == "storm":
@@ -831,6 +868,9 @@ func _apply_atmosphere() -> void:
 		if GameState.weather_mode == "mist":
 			f_near = f_near.lerp(Color(0.70, 0.77, 0.76), 0.50)
 			f_mid = f_mid.lerp(Color(0.54, 0.64, 0.66), 0.50)
+		elif GameState.weather_mode == "overcast":
+			f_near = f_near.lerp(Color(0.62, 0.66, 0.70), 0.35)
+			f_mid = f_mid.lerp(Color(0.48, 0.54, 0.60), 0.35)
 		elif GameState.weather_mode == "rain":
 			f_near = f_near.lerp(Color(0.42, 0.48, 0.56), 0.55)
 			f_mid = f_mid.lerp(Color(0.28, 0.36, 0.46), 0.55)

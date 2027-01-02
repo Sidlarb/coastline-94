@@ -26,6 +26,7 @@ signal active_vehicle_changed(car: Node)
 signal camera_mode_changed(is_third_person: bool)
 signal upgrade_installed(upgrade_id: String, level: int)
 signal atmosphere_updated(time_str: String, weather_label: String, stage_label: String)
+signal admin_world_state_changed()
 signal cassette_unlocked(track_id: int)
 signal car_paint_changed(paint_id: String)
 signal dashboard_charm_changed(equipped: bool)
@@ -48,7 +49,10 @@ var is_driving: bool = false
 var is_third_person_camera: bool = false
 var current_stage: int = 1 # 1 = Körfez, 2 = Çamlık Geçidi, 3 = Liman & Fener
 var time_of_day: float = 16.5 # 0.0..24.0
-var weather_mode: String = "sunny" # "sunny", "mist", "rain"
+var weather_mode: String = "sunny" # "sunny", "overcast", "mist", "rain", "storm"
+var is_admin_panel_open: bool = false
+var time_frozen: bool = false
+var time_speed_scale: float = 1.0
 var car_fuel: float = 32.0
 var car_condition: float = 100.0
 var trip_odometer_km: float = 0.0
@@ -150,10 +154,6 @@ func _unhandled_input(event: InputEvent) -> void:
 				else:
 					DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 					show_toast("Fullscreen")
-				get_viewport().set_input_as_handled()
-			elif ke.keycode == KEY_F9:
-				add_money(5000)
-				show_toast("Test Cash: +$5,000")
 				get_viewport().set_input_as_handled()
 
 
@@ -723,6 +723,9 @@ func reset_all_progress(exp_id: String = "", new_seed: int = -1) -> void:
 	expedition_repairs_count = 0
 	_last_tel_fuel = -1.0
 	_was_overheating = false
+	is_admin_panel_open = false
+	time_frozen = false
+	time_speed_scale = 1.0
 	_loaded_world_snapshot = {}
 
 	var am: Node = get_node_or_null("/root/AudioManager")
@@ -768,6 +771,9 @@ func start_expedition(exp_id: String, new_seed: int) -> void:
 	expedition_repairs_count = 0
 	_last_tel_fuel = -1.0
 	_was_overheating = false
+	is_admin_panel_open = false
+	time_frozen = false
+	time_speed_scale = 1.0
 	start_new_grand_tour(new_seed)
 
 
@@ -802,6 +808,9 @@ func start_new_grand_tour(new_seed: int) -> void:
 	buzz_level = 0.0
 	is_driving = false
 	is_seated_on_bench = false
+	is_admin_panel_open = false
+	time_frozen = false
+	time_speed_scale = 1.0
 	_loaded_world_snapshot = {}
 	var am: Node = get_node_or_null("/root/AudioManager")
 	if am != null and am.has_method("reset_radio_off"):
@@ -835,6 +844,8 @@ func get_weather_label() -> String:
 			return "Rainy"
 		"mist":
 			return "Misty"
+		"overcast":
+			return "Overcast"
 		_:
 			return "Sunny"
 

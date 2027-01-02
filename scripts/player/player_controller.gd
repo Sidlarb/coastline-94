@@ -125,6 +125,8 @@ func _process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if GameState.is_map_editor_active:
 		return
+	if GameState.is_admin_panel_open and (event is InputEventMouseMotion or event is InputEventMouseButton):
+		return
 
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event as InputEventMouseButton

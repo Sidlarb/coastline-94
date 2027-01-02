@@ -4,6 +4,7 @@ extends CanvasLayer
 const PAPER_MAP_SCRIPT: Script = preload("res://scripts/ui/paper_map.gd")
 const ROADBOOK_SCRIPT: Script = preload("res://scripts/ui/roadbook_overlay.gd")
 const PAUSE_MENU_SCRIPT: Script = preload("res://scripts/ui/pause_menu.gd")
+const ADMIN_PANEL_SCRIPT: Script = preload("res://scripts/ui/admin_panel.gd")
 const EXPEDITION_SCORECARD_SCRIPT: Script = preload("res://scripts/ui/expedition_scorecard.gd")
 
 var _toast_timer: float = 0.0
@@ -11,6 +12,7 @@ var _hud_refresh_timer: float = 0.0
 var _paper_map: Control = null
 var _is_grand_tour: bool = false
 var _pause_menu: PauseMenu = null
+var _admin_panel: Control = null
 var _scorecard: Control = null
 var _nav_label: Label = null
 var _radio_label: Label = null
@@ -148,6 +150,12 @@ func _ready() -> void:
 	_pause_menu = PAUSE_MENU_SCRIPT.new() as PauseMenu
 	_pause_menu.set_paper_map_ref(_paper_map)
 	add_child(_pause_menu)
+
+	_admin_panel = ADMIN_PANEL_SCRIPT.new() as Control
+	if _admin_panel.has_method("set_pause_menu_ref"):
+		_admin_panel.call("set_pause_menu_ref", _pause_menu)
+	_pause_menu.set_admin_panel_ref(_admin_panel)
+	add_child(_admin_panel)
 
 	_scorecard = EXPEDITION_SCORECARD_SCRIPT.new() as Control
 	add_child(_scorecard)
