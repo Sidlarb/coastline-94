@@ -385,8 +385,9 @@ func _update_interaction(delta: float) -> void:
 	if _held_item is UpgradePart:
 		held_upg_id = (_held_item as UpgradePart).upgrade_id
 	var player_car: Node = GameState.get_active_vehicle(global_position)
-	if player_car != null and player_car.has_method("set_held_upgrade_hint"):
-		player_car.call("set_held_upgrade_hint", held_upg_id)
+	for veh: Node in get_tree().get_nodes_in_group("player_vehicle"):
+		if veh != null and veh.has_method("set_held_upgrade_hint"):
+			veh.call("set_held_upgrade_hint", held_upg_id if veh == player_car else "")
 	if active_nozzle_kind != "":
 		_update_active_nozzle(delta)
 		return

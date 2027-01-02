@@ -317,6 +317,9 @@ var _interact_exhaust_slot: InteractablePart = null
 var _exhaust_slot_shape: CollisionShape3D = null
 var _engine_slot_beacon: MeshInstance3D = null
 var _exhaust_slot_beacon: MeshInstance3D = null
+var _engine_beacon_mesh: BoxMesh = null
+var _exhaust_beacon_mesh: BoxMesh = null
+var _upgrade_slot_aabbs: Dictionary = {}
 var _slot_beacon_mat: StandardMaterial3D = null
 var _dice_pivot: Node3D = null
 var _sticker_group: Node3D = null
@@ -2171,23 +2174,44 @@ func _sync_upgrade_slot_states() -> void:
 		_interact_push_rear.collision_layer = 16 if push_rear_ready else 0
 		_push_rear_shape.disabled = not push_rear_ready
 
-	var show_engine_beacon: bool = is_hood_open and (not _held_upgrade_hint.is_empty()) and (_held_upgrade_hint != "exhaust")
+	var can_install_under_hood: bool = (not _held_upgrade_hint.is_empty()) and (_held_upgrade_hint != "exhaust") and (_held_upgrade_hint == "repair" or int(upgrade_levels.get(_held_upgrade_hint, 1)) < 2)
+	var show_engine_beacon: bool = is_hood_open and can_install_under_hood
 	if _engine_slot_beacon != null:
 		_engine_slot_beacon.visible = show_engine_beacon
 		if show_engine_beacon:
-			if _held_upgrade_hint == "engine" and _turbo_manifold_node != null:
-				_engine_slot_beacon.position = _turbo_manifold_node.position
-			elif _held_upgrade_hint == "radiator" and _alu_radiator_node != null:
-				_engine_slot_beacon.position = _alu_radiator_node.position
-			elif _held_upgrade_hint == "gearbox" and _gearbox_5spd_node != null:
-				_engine_slot_beacon.position = _gearbox_5spd_node.position
+			var slot_key: String = _held_upgrade_hint if _upgrade_slot_aabbs.has(_held_upgrade_hint) else "default"
+			var slot_aabb: AABB = _upgrade_slot_aabbs.get(slot_key, AABB()) as AABB
+			if slot_aabb.size.length_squared() > 0.0001:
+				var slot_center: Vector3 = slot_aabb.get_center()
+				_engine_slot_beacon.position = slot_center
+				_engine_slot_beacon.rotation = Vector3.ZERO
+				if _engine_beacon_mesh != null:
+					_engine_beacon_mesh.size = slot_aabb.size + Vector3(0.02, 0.02, 0.02)
+				if _interact_engine_slot != null and _engine_slot_shape != null:
+					_interact_engine_slot.position = slot_center
+					var eng_box: BoxShape3D = _engine_slot_shape.shape as BoxShape3D
+					if eng_box != null:
+						eng_box.size = slot_aabb.size + Vector3(0.16, 0.16, 0.16)
 			elif car_spec != null:
 				_engine_slot_beacon.position = car_spec.engine_slot_pos
 	if _exhaust_slot_beacon != null:
 		_exhaust_slot_beacon.visible = show_exhaust_slot
+		if show_exhaust_slot and _upgrade_slot_aabbs.has("exhaust"):
+			var ex_aabb: AABB = _upgrade_slot_aabbs["exhaust"] as AABB
+			if ex_aabb.size.length_squared() > 0.0001:
+				var ex_center: Vector3 = ex_aabb.get_center()
+				_exhaust_slot_beacon.position = ex_center
+				_exhaust_slot_beacon.rotation = Vector3.ZERO
+				if _exhaust_beacon_mesh != null:
+					_exhaust_beacon_mesh.size = ex_aabb.size + Vector3(0.02, 0.02, 0.02)
+				if _interact_exhaust_slot != null and _exhaust_slot_shape != null:
+					_interact_exhaust_slot.position = ex_center
+					var exh_box: BoxShape3D = _exhaust_slot_shape.shape as BoxShape3D
+					if exh_box != null:
+						exh_box.size = ex_aabb.size + Vector3(0.20, 0.20, 0.20)
 	if _slot_beacon_mat != null and (show_engine_beacon or show_exhaust_slot):
-		var pulse: float = 0.14 + 0.10 * sin(float(Time.get_ticks_msec()) * 0.008)
-		_slot_beacon_mat.albedo_color = Color(1.0, 0.78, 0.24, pulse)
+		var pulse: float = 0.20 + 0.10 * sin(float(Time.get_ticks_msec()) * 0.008)
+		_slot_beacon_mat.albedo_color = Color(1.0, 0.78, 0.20, pulse)
 
 
 func set_held_upgrade_hint(upgrade_id: String) -> void:
@@ -4789,7 +4813,7 @@ func _build_performance_upgrade_nodes() -> void:
 
 	_gearbox_5spd_node = MODEL_PART_GEARBOX.instantiate() as Node3D
 	_gearbox_5spd_node.name = "InstalledGearbox5Spd"
-	_gearbox_5spd_node.position = eb_off + Vector3(0.0, 0.29 * eb_scl.y, -1.08 * eb_scl.z)
+	_gearbox_5spd_node.position = eb_off + Vector3(0.0, 0.29 * eb_scl.y, -1.225 * eb_scl.z)
 	_gearbox_5spd_node.scale = eb_scl
 	_gearbox_5spd_node.visible = false
 	chassis.add_child(_gearbox_5spd_node)
@@ -4822,9 +4846,9 @@ func _build_performance_upgrade_nodes() -> void:
 
 	_engine_slot_beacon = MeshInstance3D.new()
 	_engine_slot_beacon.name = "EngineSlotBeacon"
-	var eng_bm: BoxMesh = BoxMesh.new()
-	eng_bm.size = Vector3(0.66, 0.22, 0.68)
-	_engine_slot_beacon.mesh = eng_bm
+	_engine_beacon_mesh = BoxMesh.new()
+	_engine_beacon_mesh.size = Vector3(0.66, 0.22, 0.68)
+	_engine_slot_beacon.mesh = _engine_beacon_mesh
 	_engine_slot_beacon.position = car_spec.engine_slot_pos if car_spec != null else Vector3(0.0, 0.50, -1.62)
 	_engine_slot_beacon.material_override = _slot_beacon_mat
 	_engine_slot_beacon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -4833,10 +4857,10 @@ func _build_performance_upgrade_nodes() -> void:
 
 	_exhaust_slot_beacon = MeshInstance3D.new()
 	_exhaust_slot_beacon.name = "ExhaustSlotBeacon"
-	var exh_bm: BoxMesh = BoxMesh.new()
-	exh_bm.size = Vector3(0.36, 0.22, 0.48)
-	_exhaust_slot_beacon.mesh = exh_bm
-	_exhaust_slot_beacon.position = ex_pos + Vector3(0.0, 0.08, 0.08)
+	_exhaust_beacon_mesh = BoxMesh.new()
+	_exhaust_beacon_mesh.size = Vector3(0.36, 0.22, 0.48)
+	_exhaust_slot_beacon.mesh = _exhaust_beacon_mesh
+	_exhaust_slot_beacon.position = ex_pos
 	_exhaust_slot_beacon.material_override = _slot_beacon_mat
 	_exhaust_slot_beacon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_exhaust_slot_beacon.visible = false
@@ -4867,6 +4891,93 @@ func _setup_engine_bay_visuals() -> void:
 	_upgraded_silicone_hoses_node = _engine_bay_model.find_child("Upgraded_SiliconeHoses", true, false) as Node3D
 	_upgraded_turbo_piping_node = _engine_bay_model.find_child("Upgraded_TurboPiping", true, false) as Node3D
 	_hood_prop_rod_node = _engine_bay_model.find_child("Hood_PropRod", true, false) as Node3D
+	_cache_upgrade_slot_aabbs()
+
+
+func _get_local_transform_to_car(node: Node3D) -> Transform3D:
+	var xform: Transform3D = Transform3D.IDENTITY
+	var cur: Node = node
+	while cur != null and cur != self:
+		if cur is Node3D:
+			xform = (cur as Node3D).transform * xform
+		cur = cur.get_parent()
+	return xform
+
+
+func _compute_node_aabb_in_car(target: Node3D) -> AABB:
+	if target == null:
+		return AABB()
+	var merged: AABB = AABB()
+	var has_bounds: bool = false
+	var stack: Array[Node] = [target]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D:
+			var mi: MeshInstance3D = cur as MeshInstance3D
+			if mi.mesh != null:
+				var m_aabb: AABB = mi.mesh.get_aabb()
+				var to_car: Transform3D = _get_local_transform_to_car(mi)
+				for ci: int in range(8):
+					var pt: Vector3 = to_car * m_aabb.get_endpoint(ci)
+					if not has_bounds:
+						merged = AABB(pt, Vector3.ZERO)
+						has_bounds = true
+					else:
+						merged = merged.expand(pt)
+		for child: Node in cur.get_children():
+			stack.append(child)
+	return merged if has_bounds else AABB()
+
+
+func _cache_upgrade_slot_aabbs() -> void:
+	_upgrade_slot_aabbs.clear()
+	if _engine_slot_shape != null and _engine_slot_shape.shape is BoxShape3D:
+		_engine_slot_shape.shape = (_engine_slot_shape.shape as BoxShape3D).duplicate()
+
+	if _turbo_manifold_node != null:
+		var tb: AABB = _compute_node_aabb_in_car(_turbo_manifold_node)
+		if tb.size.length_squared() > 0.0001:
+			_upgrade_slot_aabbs["engine"] = tb
+	if _alu_radiator_node != null:
+		var rb: AABB = _compute_node_aabb_in_car(_alu_radiator_node)
+		if rb.size.length_squared() > 0.0001:
+			_upgrade_slot_aabbs["radiator"] = rb
+	if _gearbox_5spd_node != null:
+		var gb: AABB = _compute_node_aabb_in_car(_gearbox_5spd_node)
+		if gb.size.length_squared() > 0.0001:
+			_upgrade_slot_aabbs["gearbox"] = gb
+	if _sport_exhaust_node != null:
+		var exb: AABB = _compute_node_aabb_in_car(_sport_exhaust_node)
+		if exb.size.length_squared() > 0.0001:
+			_upgrade_slot_aabbs["exhaust"] = exb
+
+	var def_aabb: AABB = _compute_node_aabb_in_car(_engine_core_node)
+	if def_aabb.size.length_squared() <= 0.0001:
+		var fallback_pos: Vector3 = car_spec.engine_slot_pos if car_spec != null else Vector3(0.0, 0.50, -1.62)
+		def_aabb = AABB(fallback_pos - Vector3(0.24, 0.14, 0.28), Vector3(0.48, 0.28, 0.56))
+	_upgrade_slot_aabbs["default"] = def_aabb
+
+	# Immediately align engine & exhaust slot hitboxes/beacons to real mount AABBs
+	if _engine_slot_beacon != null:
+		_engine_slot_beacon.position = def_aabb.get_center()
+		_engine_slot_beacon.rotation = Vector3.ZERO
+	if _engine_beacon_mesh != null:
+		_engine_beacon_mesh.size = def_aabb.size + Vector3(0.02, 0.02, 0.02)
+	if _interact_engine_slot != null:
+		_interact_engine_slot.position = def_aabb.get_center()
+	if _engine_slot_shape != null and _engine_slot_shape.shape is BoxShape3D:
+		(_engine_slot_shape.shape as BoxShape3D).size = def_aabb.size + Vector3(0.16, 0.16, 0.16)
+	if _upgrade_slot_aabbs.has("exhaust"):
+		var ex_init: AABB = _upgrade_slot_aabbs["exhaust"] as AABB
+		if _exhaust_slot_beacon != null:
+			_exhaust_slot_beacon.position = ex_init.get_center()
+			_exhaust_slot_beacon.rotation = Vector3.ZERO
+		if _exhaust_beacon_mesh != null:
+			_exhaust_beacon_mesh.size = ex_init.size + Vector3(0.02, 0.02, 0.02)
+		if _interact_exhaust_slot != null:
+			_interact_exhaust_slot.position = ex_init.get_center()
+		if _exhaust_slot_shape != null and _exhaust_slot_shape.shape is BoxShape3D:
+			(_exhaust_slot_shape.shape as BoxShape3D).size = ex_init.size + Vector3(0.20, 0.20, 0.20)
 
 
 func _update_engine_bay_animation(delta: float) -> void:
